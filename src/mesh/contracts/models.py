@@ -1,5 +1,6 @@
 """Pydantic v2 contract models for mesh v0.1 (frozen)."""
 
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -8,12 +9,15 @@ from mesh.contracts.enums import (
     VERDICT_REASON_CODES,
     BenchmarkCategory,
     OutputKind,
+    PaperSourceKind,
     ReasonCode,
     ToleranceMode,
     VerdictKind,
 )
 
-SchemaVersion = Literal["1.0"]
+SchemaVersion = Literal["1.0", "1.1"]
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 class _ContractModel(BaseModel):
@@ -23,8 +27,26 @@ class _ContractModel(BaseModel):
 class PaperInfo(_ContractModel):
     """Paper-level metadata stored on ClaimsFile."""
 
-    arxiv_id: str
+    arxiv_id: str | None = None
     title: str
+    source_kind: PaperSourceKind | None = None
+    source_sha256: str | None = None
+    doi: str | None = None
+
+    @model_validator(mode="after")
+    def _check_paper_identity(self) -> Self:
+        if self.source_kind == PaperSourceKind.PDF_UPLOAD:
+            if not self.source_sha256 or not _SHA256_HEX_RE.match(self.source_sha256):
+                msg = (
+                    "PaperInfo with source_kind='pdf_upload' requires a valid 64-character "
+                    "hex source_sha256."
+                )
+                raise ValueError(msg)
+        else:
+            if not self.arxiv_id or not self.arxiv_id.strip():
+                msg = "PaperInfo requires a non-empty arxiv_id unless source_kind='pdf_upload'."
+                raise ValueError(msg)
+        return self
 
 
 class RepoRef(_ContractModel):
@@ -192,9 +214,10 @@ class VerdictsFile(_ContractModel):
 
     schema_version: SchemaVersion
     job_id: str
-    arxiv_id: str
+    arxiv_id: str | None = None
     created_at: str
     verdicts: list[Verdict]
+    paper_id: str | None = None
 
 
 class BenchmarkCase(_ContractModel):

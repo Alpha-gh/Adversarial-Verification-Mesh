@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.1",
+  "paper": {
+    "arxiv_id": null,
+    "title": "Sample Journal Reproducibility Study",
+    "source_kind": "pdf_upload",
+    "source_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "doi": "10.1000/sample.2026.01"
+  },
+  "repo": {
+    "url": "https://github.com/example-org/sample-journal-repo",
+    "commit": "9f3c2ab1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9"
+  },
+  "claims": [
+    {
+      "schema_version": "1.1",
+      "claim_id": "pdf:0123456789ab#tab2.r3.c2",
+      "paper_ref": {
+        "table": "Table 2",
+        "row_label": "ResNet-20",
+        "column_label": "CIFAR-10 Acc (%)",
+        "cell_text": "91.2",
+        "cell_unit": "percent"
+      },
+      "dataset": "CIFAR-10",
+      "metric": "accuracy",
+      "reported": 0.912,
+      "reported_resolution": 0.001,
+      "tolerance": {
+        "mode": "abs",
+        "value": 0.005
+      },
+      "entry": {
+        "argv": ["python", "eval.py", "--ckpt", "resnet20.pt"],
+        "cwd": ".",
+        "timeout_s": 600,
+        "seed": 42,
+        "deterministic": true,
+        "output": {
+          "kind": "regex",
+          "pattern": "Test acc: ([0-9.]+)"
+        }
+      },
+      "needs": {
+        "gpu": false,
+        "artifacts": ["hf://example-org/resnet20/resnet20.pt"]
+      },
+      "provenance": {
+        "model": "stub-pdf-extractor-v0",
+        "prompt_hash": "cd34ef56ab127890",
+        "confidence": 0.9
+      }
+    }
+  ],
+  "skipped": [
+    {
+      "hint": "Table 3 row 2: private clinical dataset not publicly available.",
+      "reason_code": "PRIVATE_DATA"
+    }
+  ],
+  "extraction_trace": {
+    "model": "stub-pdf-extractor-v0",
+    "prompt_hash": "cd34ef56ab127890",
+    "tokens": 980,
+    "cost": 0.0
+  }
+}

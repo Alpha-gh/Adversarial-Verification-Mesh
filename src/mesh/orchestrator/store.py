@@ -98,6 +98,10 @@ class JobRecord(SQLModel, table=True):
     created_at: str
     updated_at: str
     artifact_dir: str
+    source_kind: str = Field(default="arxiv")
+    source_sha256: str | None = Field(default=None)
+    repo_url: str | None = Field(default=None)
+    confirm_public: bool = Field(default=False)
 
     @property
     def job_state(self) -> JobState:
@@ -150,6 +154,10 @@ class JobStore:
         arxiv_id: str,
         runs_dir: Path,
         job_id: str | None = None,
+        source_kind: str = "arxiv",
+        source_sha256: str | None = None,
+        repo_url: str | None = None,
+        confirm_public: bool = False,
     ) -> JobRecord:
         resolved_id = job_id or uuid4().hex[:12]
         artifact_root = (runs_dir / resolved_id).resolve()
@@ -165,6 +173,10 @@ class JobStore:
             created_at=now,
             updated_at=now,
             artifact_dir=str(artifact_root),
+            source_kind=source_kind,
+            source_sha256=source_sha256,
+            repo_url=repo_url,
+            confirm_public=confirm_public,
         )
         with Session(self._engine) as session:
             session.add(record)

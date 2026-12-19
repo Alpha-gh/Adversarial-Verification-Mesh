@@ -21,6 +21,7 @@ from mesh.orchestrator import (
     OverlayValidationError,
     PdfIntakeError,
     PdfTooLargeError,
+    PublicConfirmationRequiredError,
     load_settings,
     read_status_events,
     read_trace_events,
@@ -180,6 +181,8 @@ def create_app(
         file: UploadFile = File(...),  # noqa: B008
         arxiv_url: str | None = Form(default=None),
         arxiv_id: str | None = Form(default=None),
+        repo_url: str | None = Form(default=None),
+        confirm_public: bool = Form(default=False),
     ) -> JobStatusResponse:
         if arxiv_url is not None and arxiv_url.strip():
             raise HTTPException(
@@ -200,10 +203,12 @@ def create_app(
                 data,
                 filename=file.filename or "paper.pdf",
                 arxiv_id_override=arxiv_id,
+                repo_url=repo_url,
+                confirm_public=confirm_public,
             )
         except PdfTooLargeError as exc:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
-        except (InvalidInputURLError, PdfIntakeError) as exc:
+        except (InvalidInputURLError, PdfIntakeError, PublicConfirmationRequiredError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         with contextlib.suppress(BudgetExceededError):

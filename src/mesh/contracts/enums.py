@@ -92,3 +92,10 @@ class BenchmarkCategory(StrEnum):
 
     SEEDED_ERROR = "seeded_error"
     VALID_CONTROL = "valid_control"
+
+
+class PaperSourceKind(StrEnum):
+    """Origin kind of a paper submitted to the mesh pipeline."""
+
+    ARXIV = "arxiv"
+    PDF_UPLOAD = "pdf_upload"

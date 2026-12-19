@@ -14,7 +14,6 @@ from mesh.api import create_app
 from mesh.cli import app
 from mesh.contracts import ClaimsFile
 from mesh.orchestrator import (
-    ArxivIdNotFoundError,
     InvalidInputURLError,
     InvalidPdfError,
     MeshSettings,
@@ -23,6 +22,7 @@ from mesh.orchestrator import (
     PdfParseTimeoutError,
     PdfSettings,
     PdfTooLargeError,
+    PublicConfirmationRequiredError,
     extract_arxiv_stamp,
     read_trace_events,
     validate_and_inspect_pdf,
@@ -126,11 +126,11 @@ def test_pdf_with_no_stamp_rejected_before_extractor(tmp_path: Path) -> None:
     settings = MeshSettings(runs_dir=tmp_path, db_path=tmp_path / "mesh.db")
     orch = Orchestrator(settings, extractor=spy)
 
-    with pytest.raises(ArxivIdNotFoundError) as exc_info:
+    with pytest.raises(PublicConfirmationRequiredError) as exc_info:
         orch.create_job_from_pdf(NO_STAMP_PDF)
 
     msg = str(exc_info.value)
-    assert "only arxiv" in msg.lower()
+    assert "--confirm-public" in msg
     assert "--arxiv-id" in msg
     assert spy.calls == []
 

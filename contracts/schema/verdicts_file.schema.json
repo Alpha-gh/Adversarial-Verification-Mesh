@@ -191,7 +191,10 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "1.0",
+          "enum": [
+            "1.0",
+            "1.1"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -267,8 +270,16 @@
   "description": "Wrapper around Stage 2 verdicts plus minimal job metadata.",
   "properties": {
     "arxiv_id": {
-      "title": "Arxiv Id",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Arxiv Id"
     },
     "created_at": {
       "title": "Created At",
@@ -278,8 +289,23 @@
       "title": "Job Id",
       "type": "string"
     },
+    "paper_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Paper Id"
+    },
     "schema_version": {
-      "const": "1.0",
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
       "title": "Schema Version",
       "type": "string"
     },
@@ -294,7 +320,6 @@
   "required": [
     "schema_version",
     "job_id",
-    "arxiv_id",
     "created_at",
     "verdicts"
   ],

@@ -4,6 +4,7 @@ from mesh.contracts.enums import (
     VERDICT_REASON_CODES,
     BenchmarkCategory,
     OutputKind,
+    PaperSourceKind,
     ReasonCode,
     ToleranceMode,
     VerdictKind,
@@ -28,7 +29,7 @@ from mesh.contracts.models import (
     Verdict,
     VerdictsFile,
 )
-from mesh.contracts.protocols import ClaimExtractor, ClaimRunner, Reporter
+from mesh.contracts.protocols import ClaimExtractor, ClaimRunner, PdfClaimExtractor, Reporter
 
 __all__ = [
     "VERDICT_REASON_CODES",
@@ -46,6 +47,8 @@ __all__ = [
     "OutputSpec",
     "PaperInfo",
     "PaperRef",
+    "PaperSourceKind",
+    "PdfClaimExtractor",
     "Provenance",
     "ReasonCode",
     "RepoRef",

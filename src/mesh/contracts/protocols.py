@@ -1,5 +1,6 @@
 """Structural stage interfaces for the mesh pipeline."""
 
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from mesh.contracts.models import Claim, ClaimsFile, RunConfig, Verdict, VerdictsFile
@@ -10,6 +11,19 @@ class ClaimExtractor(Protocol):
     """Stage 1 interface: extract structured claims from a public arXiv URL."""
 
     def extract(self, arxiv_url: str) -> ClaimsFile: ...
+
+
+@runtime_checkable
+class PdfClaimExtractor(Protocol):
+    """Optional Stage 1 extension: extract claims directly from a local PDF file."""
+
+    def extract_pdf(
+        self,
+        pdf_path: Path,
+        *,
+        repo_url: str | None = None,
+        source_sha256: str | None = None,
+    ) -> ClaimsFile: ...
 
 
 @runtime_checkable

@@ -14,13 +14,18 @@ from mesh.contracts import (
     ClaimRunner,
     ClaimsFile,
     EnvSnapshot,
+    PdfClaimExtractor,
     Reporter,
     SkippedItem,
     Verdict,
     VerdictKind,
     VerdictsFile,
 )
-from mesh.orchestrator.guard import extract_arxiv_id, validate_arxiv_url
+from mesh.orchestrator.guard import (
+    extract_arxiv_id,
+    validate_arxiv_url,
+    validate_github_repo_url,
+)
 from mesh.orchestrator.overlays import (
     OVERLAY_VERDICT_FILENAME,
     OverlayState,
@@ -53,6 +58,10 @@ class ApprovalRequiredError(RuntimeError):
     """Raised when attempting to execute a job without --execute and recorded approval."""
 
 
+class PublicConfirmationRequiredError(ValueError):
+    """Raised when a non-arXiv PDF is submitted without explicit --confirm-public."""
+
+
 class BudgetExceededError(RuntimeError):
     """Raised when a job exceeds a configured budget limit."""
 
@@ -61,11 +70,18 @@ class BudgetExceededError(RuntimeError):
         self.reason = reason
 
 
-def skipped_to_verdict(item: SkippedItem, index: int, arxiv_id: str) -> Verdict:
+def skipped_to_verdict(
+    item: SkippedItem,
+    index: int,
+    arxiv_id: str | None,
+    *,
+    paper_prefix: str | None = None,
+) -> Verdict:
     """Convert a Stage 1 SkippedItem into an UNVERIFIABLE_NO_ARTIFACTS Verdict."""
+    resolved_prefix = paper_prefix if paper_prefix is not None else f"arxiv:{arxiv_id}"
     return Verdict(
         schema_version="1.0",
-        claim_id=f"arxiv:{arxiv_id}#skipped.{index}",
+        claim_id=f"{resolved_prefix}#skipped.{index}",
         verdict=VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
         reason_code=item.reason_code,
         reported=None,
@@ -172,9 +188,12 @@ class Orchestrator:
         *,
         filename: str | None = None,
         arxiv_id_override: str | None = None,
+        repo_url: str | None = None,
+        confirm_public: bool = False,
         job_id: str | None = None,
     ) -> tuple[JobRecord, PdfIntakeResult]:
-        """Validate an uploaded arXiv PDF, persist it under input/, and queue the job."""
+        """Validate an uploaded PDF, persist it under input/, and queue the job."""
+        validated_repo_url = validate_github_repo_url(repo_url) if repo_url is not None else None
         if isinstance(source, Path):
             data = load_pdf_bytes_from_path(source, max_bytes=self.settings.pdf.max_bytes)
             resolved_name = filename or source.name
@@ -187,18 +206,35 @@ class Orchestrator:
             filename=resolved_name,
             pdf_settings=self.settings.pdf,
             arxiv_id_override=arxiv_id_override,
+            allow_non_arxiv=True,
+        )
+        if intake.source_kind == "pdf_upload" and not confirm_public:
+            msg = (
+                "No arXiv identifier stamp found on page 1. To process a non-arXiv PDF, "
+                "pass --confirm-public to confirm you may share this paper's text with the LLM "
+                "(or pass --arxiv-id <id> if this is an arXiv paper without a standard stamp)."
+            )
+            raise PublicConfirmationRequiredError(msg)
+
+        stored_arxiv_id = (
+            intake.arxiv_id if intake.arxiv_id is not None else f"pdf:{intake.sha256[:12]}"
         )
         job = self.store.create_job(
             arxiv_url=intake.canonical_url,
-            arxiv_id=intake.arxiv_id,
+            arxiv_id=stored_arxiv_id,
             runs_dir=self.settings.runs_dir,
             job_id=job_id,
+            source_kind=intake.source_kind,
+            source_sha256=intake.sha256,
+            repo_url=validated_repo_url,
+            confirm_public=confirm_public,
         )
         stored_path = store_pdf_input(
             data,
             filename=intake.filename,
             input_dir=job.artifacts.input_dir,
         )
+        repo_note = f", repo_url={validated_repo_url}" if validated_repo_url else ""
         append_trace_event(
             job.artifacts.trace_path,
             from_state=JobState.QUEUED,
@@ -206,7 +242,8 @@ class Orchestrator:
             detail=(
                 f"stored input PDF {stored_path.name} "
                 f"(sha256={intake.sha256}, size_bytes={intake.size_bytes}, "
-                f"pages={intake.page_count}, id_source={intake.source})"
+                f"pages={intake.page_count}, id_source={intake.source}, "
+                f"source_kind={intake.source_kind}, confirm_public={confirm_public}{repo_note})"
             ),
         )
         return job, intake
@@ -230,7 +267,24 @@ class Orchestrator:
 
         started = time.monotonic()
         try:
-            claims_file = self.extractor.extract(job.arxiv_url)
+            if job.source_kind == "pdf_upload":
+                if not isinstance(self.extractor, PdfClaimExtractor):
+                    msg = (
+                        f"Configured extractor {type(self.extractor).__name__} does not implement "
+                        "PdfClaimExtractor.extract_pdf required for non-arXiv PDF uploads."
+                    )
+                    raise RuntimeError(msg)
+                pdf_files = sorted(job.artifacts.input_dir.glob("*.pdf"))
+                if not pdf_files:
+                    msg = f"Missing uploaded PDF under {job.artifacts.input_dir}"
+                    raise FileNotFoundError(msg)
+                claims_file = self.extractor.extract_pdf(
+                    pdf_files[0],
+                    repo_url=job.repo_url,
+                    source_sha256=job.source_sha256,
+                )
+            else:
+                claims_file = self.extractor.extract(job.arxiv_url)
         except Exception as exc:
             self._fail(job_id, "EXTRACTION_ERROR", str(exc))
             raise
@@ -336,15 +390,31 @@ class Orchestrator:
             self._fail(job_id, "RUNNER_ERROR", str(exc))
             raise
 
+        if job.source_kind == "pdf_upload":
+            short_sha = (job.source_sha256 or claims_file.paper.source_sha256 or "")[:12]
+            paper_prefix: str | None = f"pdf:{short_sha}"
+            verdict_arxiv_id: str | None = None
+            verdict_paper_id: str | None = paper_prefix
+        else:
+            paper_prefix = None
+            verdict_arxiv_id = claims_file.paper.arxiv_id
+            verdict_paper_id = None
+
         verdicts.extend(
-            skipped_to_verdict(item, index=idx, arxiv_id=claims_file.paper.arxiv_id)
+            skipped_to_verdict(
+                item,
+                index=idx,
+                arxiv_id=claims_file.paper.arxiv_id,
+                paper_prefix=paper_prefix,
+            )
             for idx, item in enumerate(claims_file.skipped)
         )
 
         verdicts_file = VerdictsFile(
-            schema_version="1.0",
+            schema_version=claims_file.schema_version,
             job_id=job_id,
-            arxiv_id=claims_file.paper.arxiv_id,
+            arxiv_id=verdict_arxiv_id,
+            paper_id=verdict_paper_id,
             created_at=utc_now_iso(),
             verdicts=verdicts,
         )
@@ -368,11 +438,27 @@ class Orchestrator:
             job.artifacts.verdicts_path.read_text(encoding="utf-8")
         )
         rendered = self.reporter.render(claims_file, verdicts_file)
-        source_line = format_source_line(
-            arxiv_url=job.arxiv_url,
-            arxiv_id=job.arxiv_id,
-            trace_events=read_trace_events(job.artifacts.trace_path),
-        )
+        if job.source_kind == "pdf_upload":
+            short_sha = (job.source_sha256 or claims_file.paper.source_sha256 or "")[:12]
+            paper_label = f"pdf:{short_sha}"
+            if "report.md" in rendered:
+                rendered["report.md"] = rendered["report.md"].replace(
+                    "- **Paper**: arXiv:None",
+                    f"- **Paper**: {paper_label}",
+                )
+            if "report.html" in rendered:
+                rendered["report.html"] = rendered["report.html"].replace("arXiv:None", paper_label)
+                rendered["report.html"] = rendered["report.html"].replace(
+                    "<title>Reproducibility Diff - None</title>",
+                    f"<title>Reproducibility Diff - {paper_label}</title>",
+                )
+            source_line = f"Source: uploaded PDF (sha256 {short_sha}...)"
+        else:
+            source_line = format_source_line(
+                arxiv_url=job.arxiv_url,
+                arxiv_id=job.arxiv_id,
+                trace_events=read_trace_events(job.artifacts.trace_path),
+            )
         rendered = inject_source_header(rendered, source_line)
         history = self.load_overlay_history(job.job_id)
         if history:

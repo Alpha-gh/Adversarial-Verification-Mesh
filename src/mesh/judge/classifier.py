@@ -37,6 +37,15 @@ _CUDA_RE = re.compile(
     re.IGNORECASE,
 )
 
+_PRIVATE_DATA_RE = re.compile(
+    r"(?:MESH_PRIVATE_DATA:"
+    r"|PRIVATE_DATA_REQUIRED"
+    r"|missing private dataset"
+    r"|private dataset(?:\s+is)?\s+(?:not available|unavailable|missing|required)"
+    r"|gated dataset(?:\s+is)?\s+(?:not available|unavailable|requires authentication))",
+    re.IGNORECASE,
+)
+
 _MISSING_FLAG_RE = re.compile(
     r"(?:unrecognized arguments|no such option:|unrecognized option)",
     re.IGNORECASE,
@@ -130,6 +139,13 @@ def classify_failure(
         return ClassificationResult(
             verdict=VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
             reason_code=ReasonCode.GPU_REQUIRED,
+            traceback=None,
+        )
+
+    if _PRIVATE_DATA_RE.search(combined):
+        return ClassificationResult(
+            verdict=VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+            reason_code=ReasonCode.PRIVATE_DATA,
             traceback=None,
         )
 

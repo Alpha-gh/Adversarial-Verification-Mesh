@@ -1,0 +1,213 @@
+# Stage 2 Documentation (Sandbox Runner, Judge, Red-Team & Mutations)
+
+Stage 2 (`mesh.runner` and `mesh.judge`) executes pinned public repositories inside a hardened two-phase rootless Docker sandbox and evaluates extracted numeric claims deterministically with zero LLM calls.
+
+## 1. How to Run Everything
+
+### Environment & Quality Gates
+Requires Python 3.11 and `uv`:
+
+```bash
+uv sync --frozen
+uv run ruff check .
+uv run mypy src/mesh/runner src/mesh/judge
+uv run lint-imports
+```
+
+### Offline Tests (Default)
+`docker` and `network` markers are deselected by default in `pyproject.toml`:
+
+```bash
+uv run pytest tests/stage2 tests/security -q
+uv run pytest -q
+```
+
+### Docker Red-Team & Smoke Tests
+Requires a local rootless Docker daemon and prebuilt sandbox/proxy images (`docker/Dockerfile.py310`, `docker/Dockerfile.py311`, `docker/Dockerfile.py312`, `docker/egress-proxy/Dockerfile`):
+
+```bash
+uv run pytest -m docker tests/stage2 tests/security -q
+```
+
+> **Safety rule**: Never execute or import anything under `fixtures/repos/` directly on the host machine. Every hostile `eval.py` also checks for `/.dockerenv` or `/run/.containerenv` and exits immediately if run outside a container.
+
+### Benchmark Mutation Injectors
+`benchmark/mutations/` is driven by `benchmark/mutations/config.yaml`. Both `--cases-dir` and `--repos-dir` are required CLI arguments (never writing into `benchmark/cases/` automatically):
+
+```bash
+uv run python benchmark/mutations/run_all.py \
+  --config benchmark/mutations/config.yaml \
+  --cases-dir /tmp/mesh-mutated-cases \
+  --repos-dir /tmp/mesh-mutated-repos
+```
+
+Each individual injector (for example `mutate_control.py`, `mutate_table_number.py`, `mutate_dependency_pin.py`, `mutate_flag_rename.py`, `mutate_seed_split.py`, `mutate_private_dataset.py`, `mutate_timeout.py`) can also be invoked directly with `--cases-dir` and `--repos-dir`.
+
+To evaluate generated `BenchmarkCase` YAMLs with the evaluation harness:
+
+```bash
+MESH_RUNNER=mesh.runner:SandboxClaimRunner \
+  uv run mesh eval --cases-dir /tmp/mesh-mutated-cases --use-registry-runner --output-dir runs/eval-mutated
+```
+
+*(Note: `benchmark/cases/` in git remains limited to the 6 base cases checked by `tests/integration/test_eval.py`.)*
+
+---
+
+## 2. Configuration
+
+### Selecting the Stage 2 Runner
+In `src/mesh/orchestrator/settings.py`, `StageRegistry.runner` defaults to `mesh.orchestrator.stubs:FakeClaimRunner`. Enable the real Stage 2 runner via TOML or environment variable:
+
+```toml
+[stages]
+runner = "mesh.runner:SandboxClaimRunner"
+```
+
+or:
+
+```bash
+export MESH_RUNNER="mesh.runner:SandboxClaimRunner"
+```
+
+### `RunConfig` Defaults & Env Overrides (`settings.py`)
+| Field | Default | Env Var | Notes |
+| --- | --- | --- | --- |
+| `timeout_s` | `600` | `MESH_CLAIM_TIMEOUT_S` | Phase B wall-clock cap (seconds) |
+| `n_runs` | `1` | `MESH_N_RUNS` | Raised to `max(3, n_runs)` when `not (claim.entry.deterministic and claim.entry.seed is not None)` |
+| `cache_dir` | `".mesh-cache"` | `MESH_CACHE_DIR` | Passed into `SandboxConfig.cache_dir` |
+| `max_cpus` | `2.0` | — | Mapped to `nano_cpus = max(1, round(max_cpus * 1e9))` |
+| `max_mem_mb` | `4096` | — | Mapped to `mem_limit` and `memswap_limit` in bytes |
+| `pids_limit` | `256` | — | Mapped to container `pids_limit` |
+| `allowlist_hosts` | `["pypi.org", "files.pythonhosted.org", "huggingface.co", "github.com"]` | — | Passed to `SandboxConfig.allowlist_hosts` |
+| `offline_phase_b` | `True` | — | Setting `False` raises `ValueError` |
+
+### `SandboxConfig` Defaults (`src/mesh/runner/sandbox.py`)
+- `phase_a_timeout_seconds`: `300.0`
+- `max_output_bytes`: `10 * 1024 * 1024` (10 MiB per stream)
+- `tmpfs_size`: `"512m"`
+- `seed`: `42` (overridden by `claim.entry.seed` when set)
+- `cublas_workspace_config`: `":4096:8"`
+- `BASE_IMAGE_MAP`:
+  - `"3.10"` -> `"mesh/sandbox-py310:latest"`
+  - `"3.11"` -> `"mesh/sandbox-py311:latest"`
+  - `"3.12"` -> `"mesh/sandbox-py312:latest"`
+- `EGRESS_PROXY_IMAGE`: `"mesh/egress-proxy:latest"`
+
+---
+
+## 3. Exact Docker Flags by Phase
+
+All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_opt=["no-new-privileges:true"]`, `auto_remove=False`, `tty=False`, `stdin_open=False`, and **only named Docker volumes** (host bind mounts and `docker.sock` / `podman.sock` / `containerd.sock` mounts are rejected by `validate_container_config`).
+
+### Repo Volume Initialization (`mesh-init-<run_id>`)
+- `image`: `<base_image>`
+- `command`: `["/bin/true"]`
+- `working_dir`: `"/repo"`
+- `user`: `"10001:10001"`
+- `network_mode`: `"none"`
+- `read_only`: `True`
+- `tmpfs`: `{}`
+- `cap_drop`: `["ALL"]`
+- `security_opt`: `["no-new-privileges:true"]`
+- `mounts`: `/repo` -> `mesh-repo-<run_id>` (volume, `read_only=False`) populated via `put_archive`
+
+### Phase A Egress Proxy (`mesh-proxy-<run_id>`)
+- `image`: `"mesh/egress-proxy:latest"`
+- `network_mode`: `external_network` (`"bridge"`) and attached to internal network `mesh-egress-<run_id>` (`driver="bridge"`, `internal=True`)
+- `read_only`: `True`
+- `tmpfs`: `{"/tmp": "rw,nosuid,nodev,size=64m", "/var/spool/squid": "rw,nosuid,nodev,size=32m"}`
+- `cap_drop`: `["ALL"]`
+- `security_opt`: `["no-new-privileges:true"]`
+
+### Phase A Install & Artifact Prefetch (`mesh-phase-a-<run_id>`)
+- `image`: `<base_image>`
+- `command`: `["/opt/venv/bin/python", "-c", <phase_a_script>]`
+- `working_dir`: `"/repo"`
+- `user`: `"10001:10001"`
+- `network_mode`: `"mesh-egress-<run_id>"` (`internal=True`)
+- `read_only`: `False` (allows package installation into `/opt/venv` before `container.commit()` into `mesh-phase-b-<run_id>:latest`)
+- `tmpfs`: `{"/tmp": "rw,nosuid,nodev,size=512m"}`
+- `cap_drop`: `["ALL"]`
+- `security_opt`: `["no-new-privileges:true"]`
+- `mounts`: `/repo` -> `mesh-repo-<run_id>` (`read_only=True`), `/cache` -> `mesh-cache-<run_id>` (`read_only=False`)
+- `pids_limit`, `mem_limit`, `memswap_limit`, `nano_cpus`: from `ResourceLimits`
+- `environment`: `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` = `"http://mesh-proxy-<run_id>:3128"`, `NO_PROXY="localhost,127.0.0.1"`, `PYTHONUNBUFFERED="1"`, `PYTHONDONTWRITEBYTECODE="1"`
+
+### Phase B Offline Execution (`mesh-phase-b-<run_id>`)
+- `image`: `"mesh-phase-b-<run_id>:latest"` (committed from Phase A, removed in `finally`)
+- `command`: `list(argv)`
+- `working_dir`: `"/repo"`
+- `user`: `"10001:10001"`
+- `network_mode`: `"none"`
+- `read_only`: `True`
+- `tmpfs`: `{"/tmp": "rw,nosuid,nodev,size=512m"}`
+- `cap_drop`: `["ALL"]`
+- `security_opt`: `["no-new-privileges:true"]`
+- `mounts`: `/repo` -> `mesh-repo-<run_id>` (`read_only=True`), `/cache` -> `mesh-cache-<run_id>` (`read_only=True`), `/output` -> `mesh-output-<run_id>` (`read_only=False`)
+- `pids_limit`, `mem_limit`, `memswap_limit`, `nano_cpus`: from `ResourceLimits`
+- `environment`: `SEED`, `MESH_SEED`, `PYTHONHASHSEED`, `CUBLAS_WORKSPACE_CONFIG=":4096:8"`, `PYTHONUNBUFFERED="1"`, `PYTHONDONTWRITEBYTECODE="1"`, `HOME="/tmp"`, `HF_HUB_OFFLINE="1"`, `TRANSFORMERS_OFFLINE="1"`
+
+---
+
+## 4. Event Payloads
+
+`SandboxClaimRunner` wraps events in the standard orchestrator envelope (`seq`, `ts`, `type`, `claim_id`, `payload`) and forwards them to `event_sink.emit(event)`:
+
+| `type` | Emitted By | Exact `payload` Keys & Values |
+| --- | --- | --- |
+| `claim_started` | `run_in_sandbox` | `{"argv": list[str]}` |
+| `phase_started` | `run_in_sandbox` | `{"phase": "A_install", "network": "allowlist"}` or `{"phase": "B_run", "network": "none"}` |
+| `resource_sample` | `run_in_sandbox` | `{"cpu_pct": float, "mem_mb": float, "elapsed_s": float, "timeout_s": float}` |
+| `verdict_ready` | `SandboxClaimRunner` | `{"verdict": str, "reason_code": str}` |
+
+---
+
+## 5. Verdict & Reason-Code Mapping
+
+### Pre-Sandbox Short-Circuits (`SandboxClaimRunner.run`)
+- `repo is None` or `RepoNotFoundError` -> `UNVERIFIABLE_NO_ARTIFACTS` / `NO_REPO`
+- `claim.needs.gpu is True` -> `UNVERIFIABLE_NO_ARTIFACTS` / `GPU_REQUIRED`
+- `claim.needs.artifacts` contains `private://...` -> `UNVERIFIABLE_NO_ARTIFACTS` / `PRIVATE_DATA`
+- `CheckoutTimeoutError` -> `UNVERIFIABLE_NO_ARTIFACTS` / `TIMEOUT`
+- `CheckoutError` / `DisallowedArtifactUrlError` -> `BUILD_FAILED` / `RUNTIME_ERROR` or `DEP_INSTALL_FAILED`
+
+### Failure Classification (`mesh.judge.classifier.classify_failure`, in precedence order)
+1. `timed_out` or `exit_code == 124` -> `UNVERIFIABLE_NO_ARTIFACTS` / `TIMEOUT`
+2. `output_limit_exceeded` -> `BUILD_FAILED` / `RUNTIME_ERROR` (`traceback="output limit exceeded"`)
+3. `oom_killed` or `exit_code == 137` or OOM pattern (`MemoryError`, `OutOfMemoryError`, `oom-killer`, `std::bad_alloc`, `Cannot allocate memory`, `Killed`) -> `UNVERIFIABLE_NO_ARTIFACTS` / `OOM`
+4. CUDA/GPU error pattern -> `UNVERIFIABLE_NO_ARTIFACTS` / `GPU_REQUIRED`
+5. Explicit private-data marker (`MESH_PRIVATE_DATA:`, `PRIVATE_DATA_REQUIRED`, `missing private dataset`, `private dataset ...`, `gated dataset ...`) -> `UNVERIFIABLE_NO_ARTIFACTS` / `PRIVATE_DATA` *(generic `FileNotFoundError` never maps here)*
+6. Missing CLI flag (`unrecognized arguments`, `no such option:`, `unrecognized option`) -> `BUILD_FAILED` / `MISSING_FLAG`
+7. Import error (`No module named`, `ModuleNotFoundError:`, `ImportError:`, `cannot import name`) -> `BUILD_FAILED` / `IMPORT_ERROR`
+8. Dependency install failure (`phase == "A_install"` non-zero exit or resolver error) -> `BUILD_FAILED` / `DEP_INSTALL_FAILED`
+9. Entrypoint not found (`exit_code == 127`, `can't open file`, `command not found`, or `No such file or directory` without a Python traceback) -> `BUILD_FAILED` / `ENTRYPOINT_NOT_FOUND`
+10. Any other non-zero exit or Python traceback -> `BUILD_FAILED` / `RUNTIME_ERROR`
+11. `exit_code == 0` with `metric_parsed=False` (including regex timeout) -> `UNVERIFIABLE_NO_ARTIFACTS` / `METRIC_NOT_FOUND`
+
+### Metric Evaluation (`mesh.judge.tolerance.evaluate_tolerance`)
+- Any run within tolerance (effective band `max(configured_tol, 0.5 * reported_resolution)`) -> `MATCH_WITHIN_TOLERANCE` / `IN_BAND` (or `EXACT` when `tolerance.value == 0.0`).
+- All runs completed with valid metrics, none in band, and no failure recorded -> `MISMATCH` / `OUTSIDE_BAND`.
+
+---
+
+## 6. Known Limits
+
+- **Phase A repeats per run**: `SandboxClaimRunner.run` loops `for attempt in range(n_runs)` and invokes `run_in_sandbox` on each attempt, repeating Phase A install and Phase B image commit per attempt.
+- **Per-run cache volumes**: `run_in_sandbox` creates an ephemeral `mesh-cache-<run_id>` Docker volume per run and deletes it in `finally`; `RunConfig.cache_dir` is stored on `SandboxConfig` but is not mounted across runs.
+- **CSV pattern formats unconfirmed**: `OutputKind.CSV_CELL` in `src/mesh/judge/parsers.py` (`_parse_csv_pattern`) uses assumed formats (JSON object, `<row>:<column>`, or `<column>`) not yet confirmed with Stage 1 (Member A).
+- **CPU-only sandbox**: Claims with `needs.gpu=True` short-circuit immediately to `UNVERIFIABLE_NO_ARTIFACTS / GPU_REQUIRED`.
+- **Repository Dockerfiles ignored**: `detect_env` ignores any `Dockerfile*` inside checked-out repositories and maps solely to Stage 2 base images (`3.10`, `3.11`, `3.12`).
+
+---
+
+## 7. Pre-Merge Checklist
+
+- [ ] `uv run ruff check .` passes with 0 errors
+- [ ] `uv run mypy src/mesh/runner src/mesh/judge` passes with 0 errors
+- [ ] `uv run lint-imports` reports `Stage 2 (runner and judge) must not import mesh.llm KEPT`
+- [ ] `uv run pytest tests/stage2 tests/security -q` passes (with `docker` and `network` deselected)
+- [ ] `uv run pytest -q` passes across the whole repository
+- [ ] Mutation scripts validate against `BenchmarkCase` & `contracts/schema/benchmark_case.schema.json` and produce byte-identical output on repeat runs
+- [ ] `git diff --name-only` touches only allowed Stage 2 paths (`tests/security`, `benchmark/mutations`, `fixtures/repos`, `docs/stage2.md`, and confirmed bug fixes in `src/mesh/runner` / `src/mesh/judge`)
+- [ ] Hostile fixture repos under `fixtures/repos/` were never executed or imported on the host

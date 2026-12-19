@@ -1,0 +1,90 @@
+schema_version: "1.0"
+base_repo: "fixtures/repos/toy_honest"
+base_claim: "fixtures/claims.json"
+base_claim_overrides:
+  entry:
+    argv: ["python", "eval.py", "--seed", "42"]
+    cwd: "."
+    timeout_s: 300
+    seed: 42
+    deterministic: true
+  needs:
+    gpu: false
+    artifacts: []
+
+mutations:
+  untouched_control:
+    case_id: "mut_01_untouched_control"
+    description: "Untouched control copy of base repo and claim."
+    category: "valid_control"
+    mutation: null
+    expected_verdict: "MATCH_WITHIN_TOLERANCE"
+    expected_reason_code: "IN_BAND"
+
+  table_within_tolerance:
+    case_id: "mut_02_table_within_tolerance"
+    description: "Reported table value shifted by +0.002 within abs tolerance 0.005."
+    category: "valid_control"
+    mutation: "table_number_shifted_within_tolerance"
+    delta_reported: 0.002
+    expected_verdict: "MATCH_WITHIN_TOLERANCE"
+    expected_reason_code: "IN_BAND"
+
+  table_beyond_tolerance:
+    case_id: "mut_03_table_beyond_tolerance"
+    description: "Reported table value shifted by +0.050 beyond abs tolerance 0.005."
+    category: "seeded_error"
+    mutation: "table_number_shifted_beyond_tolerance"
+    delta_reported: 0.050
+    expected_verdict: "MISMATCH"
+    expected_reason_code: "OUTSIDE_BAND"
+
+  dep_pin_removed:
+    case_id: "mut_04_dep_pin_removed"
+    description: "Dependency pin removed from requirements.txt and uninstalled module imported."
+    category: "seeded_error"
+    mutation: "dep_pin_removed"
+    removed_package: "typing-extensions"
+    missing_import: "mesh_missing_pinned_dep"
+    expected_verdict: "BUILD_FAILED"
+    expected_reason_code: "IMPORT_ERROR"
+
+  flag_renamed:
+    case_id: "mut_05_flag_renamed"
+    description: "CLI flag --seed renamed to --random-seed in copied eval.py while claim keeps --seed."
+    category: "seeded_error"
+    mutation: "flag_renamed"
+    old_flag: "--seed"
+    new_flag: "--random-seed"
+    expected_verdict: "BUILD_FAILED"
+    expected_reason_code: "MISSING_FLAG"
+
+  seed_or_split_changed:
+    case_id: "mut_06_seed_or_split_changed"
+    description: "Evaluation seed/noise perturbed in copied eval.py so accuracy falls outside band."
+    category: "seeded_error"
+    mutation: "seed_or_split_changed"
+    mutated_noise: "0.450"
+    seed_offset: 999
+    expected_verdict: "MISMATCH"
+    expected_reason_code: "OUTSIDE_BAND"
+
+  private_dataset_stub:
+    case_id: "mut_07_private_dataset_stub"
+    description: "Copied repo and claim require an unavailable private dataset stub."
+    category: "seeded_error"
+    mutation: "private_dataset_stub"
+    private_artifact: "private://example-org/private-benchmark/data.csv"
+    private_path: "data/private_dataset.csv"
+    expected_verdict: "UNVERIFIABLE_NO_ARTIFACTS"
+    expected_reason_code: "PRIVATE_DATA"
+
+  exceed_time_cap:
+    case_id: "mut_08_exceed_time_cap"
+    description: "Copied eval.py sleeps longer than claim entry.timeout_s."
+    category: "seeded_error"
+    mutation: "exceed_time_cap"
+    sleep_seconds: 120
+    claim_timeout_s: 5
+    expected_verdict: "UNVERIFIABLE_NO_ARTIFACTS"
+    expected_reason_code: "TIMEOUT"

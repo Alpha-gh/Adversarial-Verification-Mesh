@@ -323,6 +323,27 @@ class SandboxClaimRunner:
                 )
             )
 
+        if any(art.strip().lower().startswith("private://") for art in claim.needs.artifacts):
+            return self._emit_verdict_ready(
+                Verdict(
+                    schema_version=claim.schema_version,
+                    claim_id=claim.claim_id,
+                    verdict=VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+                    reason_code=ReasonCode.PRIVATE_DATA,
+                    reported=claim.reported,
+                    measured_runs=[],
+                    measured_agg=None,
+                    delta=None,
+                    tolerance_applied=None,
+                    commands_run=[],
+                    runs=[],
+                    env=self._unconfigured_env(commit=repo.commit),
+                    seed=None,
+                    traceback=None,
+                    judge_version=JUDGE_VERSION,
+                )
+            )
+
         safe_job = _sanitize_segment(job_id, "job")
         safe_claim = _sanitize_segment(claim.claim_id, "claim")
         base_seed = self._sandbox_config.seed if self._sandbox_config is not None else 42

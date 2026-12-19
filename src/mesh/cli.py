@@ -21,6 +21,7 @@ from mesh.orchestrator import (
     OverlayTransitionError,
     OverlayValidationError,
     PdfIntakeError,
+    PublicConfirmationRequiredError,
     format_approval_summary,
     load_settings,
 )
@@ -63,6 +64,17 @@ ArxivIdOpt = Annotated[
     str | None,
     typer.Option("--arxiv-id", help="Optional arXiv ID override when using --pdf."),
 ]
+RepoUrlOpt = Annotated[
+    str | None,
+    typer.Option("--repo-url", help="Optional public github.com repository URL."),
+]
+ConfirmPublicOpt = Annotated[
+    bool,
+    typer.Option(
+        "--confirm-public",
+        help="Confirm this non-arXiv PDF may be shared with the LLM for extraction.",
+    ),
+]
 
 
 def _create_job_from_inputs(
@@ -71,6 +83,8 @@ def _create_job_from_inputs(
     arxiv_url: str | None,
     pdf: Path | None,
     arxiv_id: str | None,
+    repo_url: str | None = None,
+    confirm_public: bool = False,
 ) -> JobRecord:
     if arxiv_url is not None and pdf is not None:
         msg = "Provide exactly one input: either an arXiv URL or --pdf, not both."
@@ -82,10 +96,21 @@ def _create_job_from_inputs(
         if arxiv_id is not None:
             msg = "--arxiv-id can only be used together with --pdf."
             raise InvalidInputURLError(msg)
+        if repo_url is not None:
+            msg = "--repo-url can only be used together with --pdf."
+            raise InvalidInputURLError(msg)
+        if confirm_public:
+            msg = "--confirm-public can only be used together with --pdf."
+            raise InvalidInputURLError(msg)
         assert arxiv_url is not None
         return orch.create_job(arxiv_url)
 
-    job, _ = orch.create_job_from_pdf(pdf, arxiv_id_override=arxiv_id)
+    job, _ = orch.create_job_from_pdf(
+        pdf,
+        arxiv_id_override=arxiv_id,
+        repo_url=repo_url,
+        confirm_public=confirm_public,
+    )
     return job
 
 
@@ -97,15 +122,30 @@ def cmd_extract(
     ] = None,
     pdf: PdfOpt = None,
     arxiv_id: ArxivIdOpt = None,
+    repo_url: RepoUrlOpt = None,
+    confirm_public: ConfirmPublicOpt = False,
     config: ConfigOpt = None,
     runs_dir: RunsDirOpt = None,
 ) -> None:
     """Validate URL or PDF, run Stage 1 extraction, and stop at AWAITING_APPROVAL."""
     try:
         orch = _build_orchestrator(config, runs_dir)
-        job = _create_job_from_inputs(orch, arxiv_url=arxiv_url, pdf=pdf, arxiv_id=arxiv_id)
+        job = _create_job_from_inputs(
+            orch,
+            arxiv_url=arxiv_url,
+            pdf=pdf,
+            arxiv_id=arxiv_id,
+            repo_url=repo_url,
+            confirm_public=confirm_public,
+        )
         claims_file = orch.extract_job(job.job_id)
-    except (InvalidInputURLError, PdfIntakeError, ConfigError, BudgetExceededError) as exc:
+    except (
+        InvalidInputURLError,
+        PdfIntakeError,
+        PublicConfirmationRequiredError,
+        ConfigError,
+        BudgetExceededError,
+    ) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -344,6 +384,8 @@ def cmd_all(
     ] = None,
     pdf: PdfOpt = None,
     arxiv_id: ArxivIdOpt = None,
+    repo_url: RepoUrlOpt = None,
+    confirm_public: ConfirmPublicOpt = False,
     execute: Annotated[
         bool,
         typer.Option("--execute", help="Approve and execute Stage 2 and Stage 3."),
@@ -354,9 +396,22 @@ def cmd_all(
     """Run extract, and with --execute approve, run, and report all artifacts."""
     try:
         orch = _build_orchestrator(config, runs_dir)
-        job = _create_job_from_inputs(orch, arxiv_url=arxiv_url, pdf=pdf, arxiv_id=arxiv_id)
+        job = _create_job_from_inputs(
+            orch,
+            arxiv_url=arxiv_url,
+            pdf=pdf,
+            arxiv_id=arxiv_id,
+            repo_url=repo_url,
+            confirm_public=confirm_public,
+        )
         claims_file = orch.extract_job(job.job_id)
-    except (InvalidInputURLError, PdfIntakeError, ConfigError, BudgetExceededError) as exc:
+    except (
+        InvalidInputURLError,
+        PdfIntakeError,
+        PublicConfirmationRequiredError,
+        ConfigError,
+        BudgetExceededError,
+    ) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 

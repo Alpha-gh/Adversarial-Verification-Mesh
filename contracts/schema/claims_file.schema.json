@@ -38,7 +38,10 @@
           "type": "number"
         },
         "schema_version": {
-          "const": "1.0",
+          "enum": [
+            "1.0",
+            "1.1"
+          ],
           "title": "Schema Version",
           "type": "string"
         },
@@ -201,8 +204,51 @@
       "description": "Paper-level metadata stored on ClaimsFile.",
       "properties": {
         "arxiv_id": {
-          "title": "Arxiv Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Arxiv Id"
+        },
+        "doi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Doi"
+        },
+        "source_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaperSourceKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Sha256"
         },
         "title": {
           "title": "Title",
@@ -210,7 +256,6 @@
         }
       },
       "required": [
-        "arxiv_id",
         "title"
       ],
       "title": "PaperInfo",
@@ -250,6 +295,15 @@
       ],
       "title": "PaperRef",
       "type": "object"
+    },
+    "PaperSourceKind": {
+      "description": "Origin kind of a paper submitted to the mesh pipeline.",
+      "enum": [
+        "arxiv",
+        "pdf_upload"
+      ],
+      "title": "PaperSourceKind",
+      "type": "string"
     },
     "Provenance": {
       "additionalProperties": false,
@@ -395,7 +449,10 @@
       ]
     },
     "schema_version": {
-      "const": "1.0",
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

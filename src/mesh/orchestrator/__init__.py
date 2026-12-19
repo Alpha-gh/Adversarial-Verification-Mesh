@@ -4,6 +4,7 @@ from mesh.orchestrator.engine import (
     ApprovalRequiredError,
     BudgetExceededError,
     Orchestrator,
+    PublicConfirmationRequiredError,
     format_approval_summary,
     skipped_to_verdict,
 )
@@ -13,6 +14,7 @@ from mesh.orchestrator.guard import (
     extract_arxiv_id,
     validate_arxiv_id,
     validate_arxiv_url,
+    validate_github_repo_url,
 )
 from mesh.orchestrator.overlays import (
     ALLOWED_OVERLAY_TRANSITIONS,
@@ -96,6 +98,7 @@ __all__ = [
     "PdfParseTimeoutError",
     "PdfSettings",
     "PdfTooLargeError",
+    "PublicConfirmationRequiredError",
     "StageRegistry",
     "WorkerSettings",
     "append_status_event",
@@ -121,4 +124,5 @@ __all__ = [
     "validate_and_inspect_pdf",
     "validate_arxiv_id",
     "validate_arxiv_url",
+    "validate_github_repo_url",
 ]

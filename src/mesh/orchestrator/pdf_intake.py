@@ -52,15 +52,16 @@ class ArxivIdNotFoundError(PdfIntakeError):
 
 @dataclass(frozen=True)
 class PdfIntakeResult:
-    """Validated metadata extracted from an uploaded arXiv PDF."""
+    """Validated metadata extracted from an uploaded PDF."""
 
-    arxiv_id: str
+    arxiv_id: str | None
     canonical_url: str
     sha256: str
     size_bytes: int
     page_count: int
     filename: str
-    source: Literal["stamp", "override"]
+    source: Literal["stamp", "override", "pdf_upload"]
+    source_kind: Literal["arxiv", "pdf_upload"] = "arxiv"
 
 
 def sanitize_pdf_filename(raw_name: str | None) -> str:
@@ -118,6 +119,7 @@ def validate_and_inspect_pdf(
     filename: str | None = None,
     pdf_settings: PdfSettings | None = None,
     arxiv_id_override: str | None = None,
+    allow_non_arxiv: bool = False,
 ) -> PdfIntakeResult:
     """Validate untrusted PDF bytes and resolve the canonical arXiv abs URL.
 
@@ -152,28 +154,42 @@ def validate_and_inspect_pdf(
         )
         raise PdfPageLimitError(msg)
 
+    sha256_digest = hashlib.sha256(data).hexdigest()
+
     if arxiv_id_override is not None:
-        arxiv_id = validate_arxiv_id(arxiv_id_override)
-        source: Literal["stamp", "override"] = "override"
+        validated_id = validate_arxiv_id(arxiv_id_override)
+        arxiv_id: str | None = validated_id
+        canonical_url = arxiv_id_to_abs_url(validated_id)
+        source: Literal["stamp", "override", "pdf_upload"] = "override"
+        source_kind: Literal["arxiv", "pdf_upload"] = "arxiv"
     else:
         found = extract_arxiv_stamp(first_page_text=first_text)
         if found is None:
-            msg = (
-                "No arXiv identifier stamp found on page 1. Only arXiv papers are supported. "
-                "If this is an arXiv PDF without a standard stamp, pass --arxiv-id <id>."
-            )
-            raise ArxivIdNotFoundError(msg)
-        arxiv_id = validate_arxiv_id(found)
-        source = "stamp"
+            if not allow_non_arxiv:
+                msg = (
+                    "No arXiv identifier stamp found on page 1. Only arXiv papers are supported. "
+                    "If this is an arXiv PDF without a standard stamp, pass --arxiv-id <id>."
+                )
+                raise ArxivIdNotFoundError(msg)
+            arxiv_id = None
+            canonical_url = f"pdf:{sha256_digest[:12]}"
+            source = "pdf_upload"
+            source_kind = "pdf_upload"
+        else:
+            arxiv_id = validate_arxiv_id(found)
+            canonical_url = arxiv_id_to_abs_url(arxiv_id)
+            source = "stamp"
+            source_kind = "arxiv"
 
     return PdfIntakeResult(
         arxiv_id=arxiv_id,
-        canonical_url=arxiv_id_to_abs_url(arxiv_id),
-        sha256=hashlib.sha256(data).hexdigest(),
+        canonical_url=canonical_url,
+        sha256=sha256_digest,
         size_bytes=size_bytes,
         page_count=page_count,
         filename=safe_name,
         source=source,
+        source_kind=source_kind,
     )
 
 

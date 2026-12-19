@@ -59,6 +59,16 @@ class WorkerSettings(BaseModel):
     max_concurrency: int = Field(default=2, ge=1)
 
 
+class PdfSettings(BaseModel):
+    """Limits applied to untrusted PDF uploads during intake."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
+    max_pages: int = Field(default=200, ge=1)
+    parse_timeout_s: float = Field(default=5.0, gt=0.0)
+
+
 def _default_run_config() -> RunConfig:
     return RunConfig(
         timeout_s=600,
@@ -82,6 +92,7 @@ class MeshSettings(BaseModel):
     stages: StageRegistry = Field(default_factory=StageRegistry)
     budgets: BudgetSettings = Field(default_factory=BudgetSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
+    pdf: PdfSettings = Field(default_factory=PdfSettings)
     run_config: RunConfig = Field(default_factory=_default_run_config)
 
     @property
@@ -147,6 +158,13 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
 
     if "MESH_MAX_CONCURRENCY" in env:
         _set_nested("worker", "max_concurrency", int(env["MESH_MAX_CONCURRENCY"]))
+
+    if "MESH_PDF_MAX_BYTES" in env:
+        _set_nested("pdf", "max_bytes", int(env["MESH_PDF_MAX_BYTES"]))
+    if "MESH_PDF_MAX_PAGES" in env:
+        _set_nested("pdf", "max_pages", int(env["MESH_PDF_MAX_PAGES"]))
+    if "MESH_PDF_PARSE_TIMEOUT_S" in env:
+        _set_nested("pdf", "parse_timeout_s", float(env["MESH_PDF_PARSE_TIMEOUT_S"]))
 
     if "MESH_CLAIM_TIMEOUT_S" in env:
         _set_nested("run_config", "timeout_s", int(env["MESH_CLAIM_TIMEOUT_S"]))

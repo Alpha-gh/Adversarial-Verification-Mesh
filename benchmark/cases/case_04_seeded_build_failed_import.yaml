@@ -1,0 +1,40 @@
+schema_version: "1.0"
+case_id: "case_04_seeded_build_failed_import"
+description: "Dependency pin removed so import fails inside the sandbox."
+category: "seeded_error"
+repo: "fixtures/repos/toy_import_error"
+claim:
+  schema_version: "1.0"
+  claim_id: "arxiv:2401.01004v1#tab3.r1.c1"
+  paper_ref:
+    table: "Table 3"
+    row_label: "Ablation-A"
+    column_label: "F1"
+    cell_text: "0.754"
+    cell_unit: "fraction"
+  dataset: "SST-2"
+  metric: "f1"
+  reported: 0.754
+  reported_resolution: 0.001
+  tolerance:
+    mode: "abs"
+    value: 0.005
+  entry:
+    argv: ["python", "eval.py", "--task", "sst2"]
+    cwd: "."
+    timeout_s: 300
+    seed: 1
+    deterministic: true
+    output:
+      kind: "regex"
+      pattern: "F1: ([0-9.]+)"
+  needs:
+    gpu: false
+    artifacts: []
+  provenance:
+    model: "benchmark-fixture"
+    prompt_hash: "0000000000000004"
+    confidence: 1.0
+mutation: "removed_dependency_pin"
+expected_verdict: "BUILD_FAILED"
+expected_reason_code: "IMPORT_ERROR"

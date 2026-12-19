@@ -1,0 +1,40 @@
+schema_version: "1.0"
+case_id: "case_02_valid_control_exact"
+description: "Number shifted inside reported rounding precision (negative control)."
+category: "valid_control"
+repo: "fixtures/repos/toy_exact"
+claim:
+  schema_version: "1.0"
+  claim_id: "arxiv:2401.01002v1#tab1.r2.c2"
+  paper_ref:
+    table: "Table 1"
+    row_label: "Model-B"
+    column_label: "MNIST Acc (%)"
+    cell_text: "99.1"
+    cell_unit: "percent"
+  dataset: "MNIST"
+  metric: "accuracy"
+  reported: 0.991
+  reported_resolution: 0.001
+  tolerance:
+    mode: "abs"
+    value: 0.005
+  entry:
+    argv: ["python", "eval.py", "--ckpt", "mnist.pt"]
+    cwd: "."
+    timeout_s: 300
+    seed: 0
+    deterministic: true
+    output:
+      kind: "regex"
+      pattern: "Acc: ([0-9.]+)"
+  needs:
+    gpu: false
+    artifacts: []
+  provenance:
+    model: "benchmark-fixture"
+    prompt_hash: "0000000000000002"
+    confidence: 1.0
+mutation: "shifted_inside_tolerance"
+expected_verdict: "MATCH_WITHIN_TOLERANCE"
+expected_reason_code: "EXACT"

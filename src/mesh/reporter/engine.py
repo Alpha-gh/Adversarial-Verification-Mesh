@@ -1,0 +1,212 @@
+"""Deterministic Stage 3 reporter powered by Jinja2 templates and rule engine."""
+
+from __future__ import annotations
+
+import html
+import re
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from mesh.contracts import Claim, ClaimsFile, Verdict, VerdictKind, VerdictsFile
+from mesh.reporter.rules import HypothesisRule, evaluate_hypotheses
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+_PDF_SHA_RE = re.compile(r"sha256=([0-9a-fA-F]{12,64})")
+_SKIPPED_ID_RE = re.compile(r"#skipped\.(\d+)$")
+_CLAIMS_HEADING = "## Claims & Verdicts"
+
+
+@dataclass(frozen=True)
+class _ReportEntry:
+    verdict: Verdict
+    claim: Claim | None
+    skipped_hint: str | None
+    reported_display: str
+    measured_display: str
+    measured_runs_display: str
+    delta_display: str
+    seed_display: str
+    commands_display: list[str]
+    packages_display: str
+    log_excerpt: str
+    hypotheses: list[HypothesisRule]
+
+
+def _unit_label(claim: Claim | None) -> str:
+    if claim is None:
+        return "fraction"
+    return claim.paper_ref.cell_unit
+
+
+def _format_metric(value: float | None, claim: Claim | None, *, signed: bool = False) -> str:
+    if value is None:
+        return "n/a"
+    fmt = f"{value:+.4f}" if signed else f"{value:.4f}"
+    unit = _unit_label(claim)
+    if unit == "percent":
+        pp = value * 100.0
+        pp_fmt = f"{pp:+.2f}" if signed else f"{pp:.2f}"
+        suffix = "percentage points" if signed else "%"
+        return f"{fmt} ({pp_fmt} {suffix})"
+    return f"{fmt} ({unit})"
+
+
+def _format_log_excerpt(verdict: Verdict) -> str:
+    parts: list[str] = []
+    if verdict.runs:
+        first = verdict.runs[0]
+        parts.append(
+            f"exit={first.exit_code}, wall={first.wall_s:.1f}s, "
+            f"peak_mem={first.peak_mem_mb:.1f}MB, log={first.log_uri}"
+        )
+    if verdict.traceback:
+        first_line = verdict.traceback.strip().splitlines()[0]
+        parts.append(f"traceback_preview={first_line}")
+    return "; ".join(parts) if parts else "no run log recorded"
+
+
+def _skipped_hint_for(verdict: Verdict, claims_file: ClaimsFile) -> str | None:
+    match = _SKIPPED_ID_RE.search(verdict.claim_id)
+    if match is None:
+        return None
+    idx = int(match.group(1))
+    if 0 <= idx < len(claims_file.skipped):
+        return claims_file.skipped[idx].hint
+    return None
+
+
+def _build_entry(
+    verdict: Verdict,
+    claim_by_id: dict[str, Claim],
+    claims_file: ClaimsFile,
+) -> _ReportEntry:
+    claim = claim_by_id.get(verdict.claim_id)
+    packages_sorted = sorted(verdict.env.packages.items())
+    packages_display = (
+        ", ".join(f"{name}=={ver}" for name, ver in packages_sorted) if packages_sorted else "none"
+    )
+    commands_display = [" ".join(shlex.quote(arg) for arg in argv) for argv in verdict.commands_run]
+    measured_runs_display = ", ".join(f"{val:.4f}" for val in verdict.measured_runs)
+    return _ReportEntry(
+        verdict=verdict,
+        claim=claim,
+        skipped_hint=_skipped_hint_for(verdict, claims_file),
+        reported_display=_format_metric(verdict.reported, claim),
+        measured_display=_format_metric(verdict.measured_agg, claim),
+        measured_runs_display=measured_runs_display,
+        delta_display=_format_metric(verdict.delta, claim, signed=True),
+        seed_display=str(verdict.seed) if verdict.seed is not None else "none",
+        commands_display=commands_display,
+        packages_display=packages_display,
+        log_excerpt=_format_log_excerpt(verdict),
+        hypotheses=evaluate_hypotheses(verdict, claim),
+    )
+
+
+def _summarize_verdicts(verdicts: list[Verdict]) -> dict[str, int]:
+    counts = {kind.value: 0 for kind in VerdictKind}
+    for verdict in verdicts:
+        counts[verdict.verdict.value] += 1
+    return counts
+
+
+class MeshReporter:
+    """Deterministic Stage 3 Reporter rendering Markdown and static HTML reports."""
+
+    def __init__(self, templates_dir: Path = TEMPLATES_DIR) -> None:
+        self._templates_dir = templates_dir
+        self._env = Environment(
+            loader=FileSystemLoader(str(templates_dir)),
+            autoescape=select_autoescape(["html", "j2"]),
+            trim_blocks=True,
+            lstrip_blocks=True,
+        )
+        # Keep Markdown template unescaped while autoescaping HTML template.
+        self._md_env = Environment(
+            loader=FileSystemLoader(str(templates_dir)),
+            autoescape=False,
+            trim_blocks=True,
+            lstrip_blocks=True,
+        )
+
+    def render(self, claims_file: ClaimsFile, verdicts_file: VerdictsFile) -> dict[str, str]:
+        """Render deterministic report.md and report.html solely from contracts."""
+        claim_by_id = {claim.claim_id: claim for claim in claims_file.claims}
+        entries = [
+            _build_entry(verdict, claim_by_id, claims_file) for verdict in verdicts_file.verdicts
+        ]
+        context = {
+            "paper": claims_file.paper,
+            "repo": claims_file.repo,
+            "summary": _summarize_verdicts(verdicts_file.verdicts),
+            "entries": entries,
+        }
+        md_content = self._md_env.get_template("report.md.j2").render(**context).rstrip() + "\n"
+        html_content = self._env.get_template("report.html.j2").render(**context).rstrip() + "\n"
+        return {
+            "report.md": md_content,
+            "report.html": html_content,
+        }
+
+
+def format_source_line(
+    *,
+    arxiv_url: str,
+    arxiv_id: str,
+    trace_events: list[dict[str, str | None]],
+) -> str:
+    """Format a single header line identifying URL or uploaded PDF SHA-256 (never a path)."""
+    for event in trace_events:
+        detail = event.get("detail") or ""
+        if "stored input PDF" in detail:
+            match = _PDF_SHA_RE.search(detail)
+            if match is not None:
+                short_sha = match.group(1)[:12]
+                return (
+                    f"Source: uploaded PDF (sha256 {short_sha}...), identified as arXiv {arxiv_id}"
+                )
+            return f"Source: uploaded PDF, identified as arXiv {arxiv_id}"
+    return f"Source: arXiv URL {arxiv_url}, identified as arXiv {arxiv_id}"
+
+
+def inject_source_header(rendered: dict[str, str], source_line: str) -> dict[str, str]:
+    """Insert a one-line Source header into rendered report.md and report.html."""
+    updated = dict(rendered)
+
+    if "report.md" in updated:
+        md = updated["report.md"]
+        marker = "\n- **Paper**:"
+        idx = md.find(marker)
+        if idx != -1:
+            line_end = md.find("\n", idx + 1)
+            if line_end != -1:
+                updated["report.md"] = (
+                    f"{md[:line_end]}\n- **{source_line.split(':', 1)[0]}**:"
+                    f"{source_line.split(':', 1)[1]}{md[line_end:]}"
+                )
+        else:
+            updated["report.md"] = f"- {source_line}\n\n{md}"
+
+    if "report.html" in updated:
+        doc = updated["report.html"]
+        escaped = html.escape(source_line)
+        marker_html = "</h1>\n"
+        idx_h = doc.find(marker_html)
+        if idx_h != -1:
+            insert_at = idx_h + len(marker_html)
+            updated["report.html"] = (
+                f'{doc[:insert_at]}  <p class="source">{escaped}</p>\n{doc[insert_at:]}'
+            )
+
+    return updated
+
+
+def extract_claim_sections(markdown: str) -> str:
+    """Return the claim/verdict body section starting at '## Claims & Verdicts'."""
+    idx = markdown.find(_CLAIMS_HEADING)
+    if idx == -1:
+        return markdown
+    return markdown[idx:]

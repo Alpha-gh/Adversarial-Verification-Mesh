@@ -1,0 +1,65 @@
+# Reproducibility Diff: {{ paper.title }}
+
+- **Paper**: arXiv:{{ paper.arxiv_id }}
+{% if repo %}
+- **Repository**: {{ repo.url }} (`{{ repo.commit }}`)
+{% else %}
+- **Repository**: none provided
+{% endif %}
+- **Verdict summary**: {{ summary.MATCH_WITHIN_TOLERANCE }} match, {{ summary.MISMATCH }} mismatch, {{ summary.BUILD_FAILED }} build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} unverifiable (skipped, not a penalty)
+
+## Claims & Verdicts
+{% for item in entries %}
+
+### {{ item.verdict.claim_id }} - {{ item.verdict.verdict.value }} (`{{ item.verdict.reason_code.value }}`)
+{% if item.verdict.verdict.value == "MATCH_WITHIN_TOLERANCE" %}
+Status: Measured result aligns within the tolerance band.
+{% elif item.verdict.verdict.value == "MISMATCH" %}
+Status: Measured runs fell outside the tolerance band (delta: **{{ item.delta_display }}**).
+{% elif item.verdict.verdict.value == "BUILD_FAILED" %}
+Status: Execution did not complete cleanly; see traceback and environment details below.
+{% else %}
+Status: Skipped and not a penalty ({{ item.verdict.reason_code.value }}).
+{% endif %}
+
+{% if item.claim %}
+- **Paper cell**: {{ item.claim.paper_ref.table }} | row `{{ item.claim.paper_ref.row_label }}` | column `{{ item.claim.paper_ref.column_label }}` | text `{{ item.claim.paper_ref.cell_text }}` ({{ item.claim.paper_ref.cell_unit }})
+- **Dataset / Metric**: {{ item.claim.dataset }} / {{ item.claim.metric }}
+{% elif item.skipped_hint %}
+- **Skipped note**: {{ item.skipped_hint }}
+{% endif %}
+- **Reported vs Measured vs Delta**: reported `{{ item.reported_display }}` | measured `{{ item.measured_display }}` | delta `{{ item.delta_display }}`
+{% if item.verdict.measured_runs %}
+- **Measured runs**: {{ item.measured_runs_display }}
+{% endif %}
+{% if item.verdict.tolerance_applied %}
+- **Tolerance applied**: {{ item.verdict.tolerance_applied.mode.value }} `{{ item.verdict.tolerance_applied.value }}`
+{% endif %}
+- **Seed**: {{ item.seed_display }}
+- **Commands run**:
+{% if item.commands_display %}
+{% for cmd in item.commands_display %}
+  - `{{ cmd }}`
+{% endfor %}
+{% else %}
+  - none
+{% endif %}
+- **Environment**: image `{{ item.verdict.env.image_digest }}` | python `{{ item.verdict.env.python }}` | commit `{{ item.verdict.env.commit }}`
+- **Key packages**: {{ item.packages_display }}
+- **Judge version**: `{{ item.verdict.judge_version }}`
+- **Log excerpt**: {{ item.log_excerpt }}
+{% if item.verdict.verdict.value == "BUILD_FAILED" and item.verdict.traceback %}
+
+#### Traceback
+```text
+{{ item.verdict.traceback }}
+```
+{% endif %}
+{% if item.hypotheses %}
+
+#### Likely-Cause Hypotheses
+{% for rule in item.hypotheses %}
+- **[{{ rule.rule_id }}]** {{ rule.hypothesis }} _{{ rule.next_step }}_
+{% endfor %}
+{% endif %}
+{% endfor %}

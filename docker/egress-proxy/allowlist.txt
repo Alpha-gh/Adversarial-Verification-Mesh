@@ -1,0 +1,20 @@
+# Egress allowlist for Stage 2 Phase A dependency installation and artifact prefetch.
+# PyPI
+pypi.org
+.pypi.org
+files.pythonhosted.org
+.pythonhosted.org
+
+# Hugging Face Hub & storage
+huggingface.co
+.huggingface.co
+hf.co
+.hf.co
+.xethub.hf.co
+
+# GitHub release assets & source archives
+github.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+github-releases.githubusercontent.com
+codeload.github.com

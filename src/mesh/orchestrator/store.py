@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
+from mesh.orchestrator.migrations import migrate_database
 from mesh.orchestrator.overlays import (
     OVERLAY_FILENAME,
     OVERLAY_VERDICT_FILENAME,
@@ -145,7 +146,7 @@ class JobStore:
             f"sqlite:///{self.db_path}",
             connect_args={"check_same_thread": False},
         )
-        SQLModel.metadata.create_all(self._engine)
+        migrate_database(self.db_path, self._engine)
 
     def create_job(
         self,

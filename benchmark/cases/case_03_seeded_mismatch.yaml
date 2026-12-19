@@ -1,0 +1,40 @@
+schema_version: "1.0"
+case_id: "case_03_seeded_mismatch"
+description: "Reported table value shifted beyond tolerance against unmodified repo."
+category: "seeded_error"
+repo: "fixtures/repos/toy_mismatch"
+claim:
+  schema_version: "1.0"
+  claim_id: "arxiv:2401.01003v1#tab2.r3.c2"
+  paper_ref:
+    table: "Table 2"
+    row_label: "ResNet-20"
+    column_label: "CIFAR-10 Acc (%)"
+    cell_text: "91.2"
+    cell_unit: "percent"
+  dataset: "CIFAR-10"
+  metric: "accuracy"
+  reported: 0.912
+  reported_resolution: 0.001
+  tolerance:
+    mode: "abs"
+    value: 0.005
+  entry:
+    argv: ["python", "eval.py", "--ckpt", "resnet20.pt"]
+    cwd: "."
+    timeout_s: 300
+    seed: 42
+    deterministic: true
+    output:
+      kind: "regex"
+      pattern: "Test acc: ([0-9.]+)"
+  needs:
+    gpu: false
+    artifacts: []
+  provenance:
+    model: "benchmark-fixture"
+    prompt_hash: "0000000000000003"
+    confidence: 1.0
+mutation: "altered_table_number_plus_5pp"
+expected_verdict: "MISMATCH"
+expected_reason_code: "OUTSIDE_BAND"

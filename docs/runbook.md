@@ -1,0 +1,60 @@
+# `mesh` Runbook
+
+## Clean-Clone Quickstart
+Requires **Python 3.11** and `uv`.
+
+```text
+git clone https://github.com/Alpha-gh/Adversarial-Verification-Mesh.git
+cd Adversarial-Verification-Mesh
+uv sync --frozen
+uv run ruff check .
+uv run mypy src/mesh/contracts
+uv run lint-imports
+uv run python -m mesh.contracts.export_schema --check
+uv run pytest -q
+```
+
+Run an end-to-end stub job:
+
+```text
+uv run mesh all https://arxiv.org/abs/2401.01234 --execute
+uv run mesh all --pdf fixtures/sample_arxiv_paper.pdf --execute
+uv run mesh eval --limit 3 --output-dir runs/eval
+```
+
+## Input Modes
+`mesh extract` and `mesh all` accept **exactly one** input per job:
+
+1. **Public arXiv URL**: `http(s)://arxiv.org/abs/<id>` or `/pdf/<id>[.pdf]` (modern and old-style IDs). Non-arXiv hosts, local paths, credentials, queries, and traversal are rejected before any extractor or LLM call.
+2. **Uploaded arXiv PDF**: `--pdf paper.pdf` (CLI) or `POST /jobs/upload` (multipart API). Only page 1 text is read to find the `arXiv:...` identifier stamp; if absent, pass `--arxiv-id <id>` (validated by format only). Uploads are stored under `runs/<job_id>/input/` with SHA-256 recorded in `trace.jsonl`.
+
+### PDF Upload Limits (configurable via `[pdf]` TOML or env vars)
+| Setting | Env Var | Default |
+| --- | --- | --- |
+| `max_bytes` | `MESH_PDF_MAX_BYTES` | `20971520` (20 MB) |
+| `max_pages` | `MESH_PDF_MAX_PAGES` | `200` |
+| `parse_timeout_s` | `MESH_PDF_PARSE_TIMEOUT_S` | `5.0` s |
+
+## Configuration & Stage Registry
+Settings load with precedence: defaults < optional TOML file (`--config` or `MESH_CONFIG`) < `MESH_*` environment variables.
+
+Swap stub stages for real Member A/B implementations by setting:
+- `MESH_EXTRACTOR` / `[stages].extractor` (default `mesh.orchestrator.stubs:FakeClaimExtractor`)
+- `MESH_RUNNER` / `[stages].runner` (default `mesh.orchestrator.stubs:FakeClaimRunner`)
+- `MESH_REPORTER` / `[stages].reporter` (default `mesh.reporter:MeshReporter`)
+
+Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MAX_WALL_S`, `MESH_MAX_LLM_TOKENS`, `MESH_MAX_CONCURRENCY`.
+
+## CLI & API Overview
+- **CLI**: `extract`, `run --execute [--approve]`, `report`, `rerun --overlay <yaml> --job <id>`, `approve <overlay_id>`, `reject <overlay_id>`, `eval`, `all [--execute]`.
+- **FastAPI** (`uvicorn mesh.api:app`):
+  - `POST /jobs` (JSON URL), `POST /jobs/upload` (multipart PDF)
+  - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report?format=md|html`
+  - `POST /jobs/{job_id}/overlays`, `GET /jobs/{job_id}/overlays`, `POST /overlays/{overlay_id}/approve`, `POST /overlays/{overlay_id}/reject` (YAML-only; other content types return `415`)
+
+## Known Limits
+- **Only arXiv papers/PDFs are supported**: non-arXiv papers are rejected before any extractor or LLM call. Support for non-arXiv papers is only a proposal in `docs/decisions.md` (not implemented).
+- **Overlay pins & env overrides**: under frozen contracts v0.1, `Claim` has no fields for `dependency_pins` or `env` overrides; only validated `extra_flags` are appended to `Claim.entry.argv`. Pins and redacted env vars are recorded in `status_log.jsonl` and noted in the report `History` section (proposal in `docs/decisions.md`).
+- **Draft-only issue formatter**: `format_github_issue_draft()` produces text only and never posts to GitHub.
+- **No LLM in Stage 2**: enforced by `import-linter` forbidding `mesh.runner` and `mesh.judge` from importing `mesh.llm`.
+- **Single-thread PDF timeout**: Python worker threads cannot forcibly kill a CPU-bound hang inside a C parser; hardened deployments should isolate PDF parsing in a subprocess/container.

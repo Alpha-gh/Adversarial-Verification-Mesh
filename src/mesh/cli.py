@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from mesh.contracts import ClaimsFile
+from mesh.eval import BenchmarkLoadError, run_evaluation
 from mesh.orchestrator import (
     ApprovalRequiredError,
     BudgetExceededError,
@@ -268,9 +269,71 @@ def cmd_reject(
 
 
 @app.command("eval")
-def cmd_eval() -> None:
-    """Benchmark evaluation harness (not implemented yet)."""
-    typer.echo("not implemented yet")
+def cmd_eval(
+    cases_dir: Annotated[
+        Path,
+        typer.Option("--cases-dir", help="Directory containing BenchmarkCase YAML files."),
+    ] = Path("benchmark/cases"),
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output-dir", help="Directory for eval_report.json and eval_report.md."),
+    ] = Path("runs/eval"),
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", help="Optional maximum number of benchmark cases to run."),
+    ] = None,
+    self_test: Annotated[
+        bool,
+        typer.Option(
+            "--self-test/--use-registry-runner",
+            help="Use fixture-backed self-test runner (default) or registered ClaimRunner.",
+        ),
+    ] = True,
+    config: ConfigOpt = None,
+    runs_dir: RunsDirOpt = None,
+) -> None:
+    """Run the benchmark evaluation harness and write JSON and Markdown reports."""
+    try:
+        orch = _build_orchestrator(config, runs_dir)
+        report = run_evaluation(
+            cases_dir,
+            runner=None if self_test else orch.runner,
+            run_config=None if self_test else orch.settings.run_config,
+            self_test=self_test,
+            limit=limit,
+            output_dir=output_dir,
+        )
+    except (BenchmarkLoadError, ConfigError, RuntimeError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if report.disclaimer:
+        typer.echo(report.disclaimer)
+
+    m = report.metrics
+
+    def _fmt(value: float | str, *, pct: bool = False) -> str:
+        if isinstance(value, str):
+            return value
+        return f"{value * 100.0:.1f}%" if pct else f"{value:.4f}"
+
+    typer.echo(f"Cases attempted: {m.counts['attempted_total']}")
+    typer.echo(
+        f"True Mismatch Recall: {_fmt(m.true_mismatch_recall, pct=True)} "
+        f"({m.counts['expected_mismatch_hit']}/{m.counts['expected_mismatch_total']})"
+    )
+    typer.echo(
+        f"False Alarm Rate: {_fmt(m.false_alarm_rate, pct=True)} "
+        f"({m.counts['valid_control_false_alarm']}/{m.counts['valid_control_total']})"
+    )
+    typer.echo(
+        f"Build Recovery Rate: {_fmt(m.build_recovery_rate, pct=True)} "
+        f"({m.counts['clean_executed']}/{m.counts['attempted_total']})"
+    )
+    typer.echo(f"Mean Cost / Claim (USD): {_fmt(m.mean_cost_usd)}")
+    typer.echo(f"Mean Runtime / Claim (s): {_fmt(m.mean_wall_s)}")
+    typer.echo(f"Report JSON: {output_dir / 'eval_report.json'}")
+    typer.echo(f"Report MD: {output_dir / 'eval_report.md'}")
 
 
 @app.command("all")

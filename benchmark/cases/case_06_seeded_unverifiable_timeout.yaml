@@ -1,0 +1,40 @@
+schema_version: "1.0"
+case_id: "case_06_seeded_unverifiable_timeout"
+description: "Evaluation script exceeds the configured wall-clock timeout."
+category: "seeded_error"
+repo: "fixtures/repos/toy_timeout"
+claim:
+  schema_version: "1.0"
+  claim_id: "arxiv:2401.01006v1#tab4.r2.c3"
+  paper_ref:
+    table: "Table 4"
+    row_label: "Large-Eval"
+    column_label: "AUC"
+    cell_text: "0.842"
+    cell_unit: "fraction"
+  dataset: "Adult"
+  metric: "auc"
+  reported: 0.842
+  reported_resolution: 0.001
+  tolerance:
+    mode: "abs"
+    value: 0.005
+  entry:
+    argv: ["python", "slow_eval.py"]
+    cwd: "."
+    timeout_s: 60
+    seed: 42
+    deterministic: true
+    output:
+      kind: "regex"
+      pattern: "AUC: ([0-9.]+)"
+  needs:
+    gpu: false
+    artifacts: []
+  provenance:
+    model: "benchmark-fixture"
+    prompt_hash: "0000000000000006"
+    confidence: 1.0
+mutation: "exceeds_time_cap"
+expected_verdict: "UNVERIFIABLE_NO_ARTIFACTS"
+expected_reason_code: "TIMEOUT"

@@ -317,8 +317,6 @@ def test_worker_loop_enforces_max_concurrency(tmp_path: Path) -> None:
 def test_cli_commands_end_to_end(tmp_path: Path) -> None:
     runner = CliRunner()
 
-    assert runner.invoke(app, ["eval"]).output.strip() == "not implemented yet"
-
     bad = runner.invoke(
         app, ["extract", "https://gitlab.com/org/repo", "--runs-dir", str(tmp_path)]
     )

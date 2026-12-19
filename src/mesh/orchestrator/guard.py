@@ -1,0 +1,71 @@
+"""Public arXiv URL validation guard."""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import urlsplit
+
+_ARXIV_ID_CORE = r"(?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
+_ABS_PATH_RE = re.compile(rf"^/abs/({_ARXIV_ID_CORE})$")
+_PDF_PATH_RE = re.compile(rf"^/pdf/({_ARXIV_ID_CORE})(?:\.pdf)?$")
+
+
+class InvalidInputURLError(ValueError):
+    """Raised when an input URL is not a public arxiv.org abs or pdf URL."""
+
+
+def _parse_and_match(raw_url: str) -> tuple[str, str]:
+    url = raw_url.strip()
+    if not url:
+        msg = "Input URL must not be empty."
+        raise InvalidInputURLError(msg)
+
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"}:
+        msg = f"Only public http/https arxiv.org URLs are allowed, got: {raw_url!r}"
+        raise InvalidInputURLError(msg)
+
+    if parsed.username is not None or parsed.password is not None:
+        msg = f"URLs with embedded credentials are not allowed: {raw_url!r}"
+        raise InvalidInputURLError(msg)
+
+    if parsed.port is not None:
+        msg = f"Custom ports are not allowed in arXiv URLs: {raw_url!r}"
+        raise InvalidInputURLError(msg)
+
+    if parsed.hostname != "arxiv.org":
+        msg = f"Only public arxiv.org URLs are allowed, got host {parsed.hostname!r}: {raw_url!r}"
+        raise InvalidInputURLError(msg)
+
+    if parsed.query or parsed.fragment:
+        msg = f"Query strings and fragments are not allowed in arXiv URLs: {raw_url!r}"
+        raise InvalidInputURLError(msg)
+
+    if ".." in parsed.path:
+        msg = f"Path traversal is not allowed in arXiv URLs: {raw_url!r}"
+        raise InvalidInputURLError(msg)
+
+    abs_match = _ABS_PATH_RE.match(parsed.path)
+    if abs_match:
+        arxiv_id = abs_match.group(1)
+        return f"https://arxiv.org/abs/{arxiv_id}", arxiv_id
+
+    pdf_match = _PDF_PATH_RE.match(parsed.path)
+    if pdf_match:
+        arxiv_id = pdf_match.group(1)
+        return f"https://arxiv.org/pdf/{arxiv_id}", arxiv_id
+
+    msg = f"URL path must be /abs/<id> or /pdf/<id>[.pdf] on arxiv.org, got: {raw_url!r}"
+    raise InvalidInputURLError(msg)
+
+
+def validate_arxiv_url(url: str) -> str:
+    """Validate and normalize a public arxiv.org abs or pdf URL."""
+    canonical_url, _ = _parse_and_match(url)
+    return canonical_url
+
+
+def extract_arxiv_id(url: str) -> str:
+    """Validate a public arxiv.org URL and return the paper's arXiv identifier."""
+    _, arxiv_id = _parse_and_match(url)
+    return arxiv_id

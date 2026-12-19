@@ -16,6 +16,13 @@ from mesh.orchestrator.guard import (
     validate_arxiv_url,
     validate_github_repo_url,
 )
+from mesh.orchestrator.migrations import (
+    CURRENT_SCHEMA_VERSION,
+    SchemaVersionMismatchError,
+    backup_database,
+    get_schema_version,
+    migrate_database,
+)
 from mesh.orchestrator.overlays import (
     ALLOWED_OVERLAY_TRANSITIONS,
     OVERLAY_FILENAME,
@@ -70,6 +77,7 @@ from mesh.orchestrator.store import JobArtifacts, JobRecord, JobStore, OverlayRe
 __all__ = [
     "ALLOWED_OVERLAY_TRANSITIONS",
     "ALLOWED_TRANSITIONS",
+    "CURRENT_SCHEMA_VERSION",
     "OVERLAY_FILENAME",
     "OVERLAY_VERDICT_FILENAME",
     "STATUS_LOG_FILENAME",
@@ -99,6 +107,7 @@ __all__ = [
     "PdfSettings",
     "PdfTooLargeError",
     "PublicConfirmationRequiredError",
+    "SchemaVersionMismatchError",
     "StageRegistry",
     "WorkerSettings",
     "append_status_event",
@@ -106,12 +115,15 @@ __all__ = [
     "arxiv_id_to_abs_url",
     "assert_overlay_transition",
     "assert_transition",
+    "backup_database",
     "compute_overlay_hash",
     "extract_arxiv_id",
     "extract_arxiv_stamp",
     "format_approval_summary",
+    "get_schema_version",
     "load_settings",
     "load_stage",
+    "migrate_database",
     "parse_overlay_yaml",
     "read_status_events",
     "read_trace_events",

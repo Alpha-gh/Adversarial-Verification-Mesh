@@ -52,6 +52,12 @@ Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MA
   - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report?format=md|html`
   - `POST /jobs/{job_id}/overlays`, `GET /jobs/{job_id}/overlays`, `POST /overlays/{overlay_id}/approve`, `POST /overlays/{overlay_id}/reject` (YAML-only; other content types return `415`)
 
+## Database Schema Migrations
+The SQLite job store (`runs/mesh.db` by default) tracks its schema version using SQLite `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/mesh/orchestrator/migrations.py`):
+- **Legacy / older DBs**: before applying any pending migration, `mesh` creates a timestamped backup copy (`<stem>.backup-<YYYYMMDDTHHMMSSZ>.db`) via `sqlite3.Connection.backup()`, then applies ordered, idempotent migrations inside a transaction. Existing rows and artifact folders remain untouched.
+- **Newer DBs**: if a database reports a `user_version` higher than the running code supports, `mesh` raises `SchemaVersionMismatchError` immediately without modifying or backing up the file.
+- **Developer rule**: any change to `JobRecord` or `OverlayRecord` **must** increment `CURRENT_SCHEMA_VERSION` and append an ordered, idempotent migration function to `MIGRATIONS` in `src/mesh/orchestrator/migrations.py` (never rely on `SQLModel.metadata.create_all()` alone for new columns).
+
 ## Known Limits
 - **Only arXiv papers/PDFs are supported**: non-arXiv papers are rejected before any extractor or LLM call. Support for non-arXiv papers is only a proposal in `docs/decisions.md` (not implemented).
 - **Overlay pins & env overrides**: under frozen contracts v0.1, `Claim` has no fields for `dependency_pins` or `env` overrides; only validated `extra_flags` are appended to `Claim.entry.argv`. Pins and redacted env vars are recorded in `status_log.jsonl` and noted in the report `History` section (proposal in `docs/decisions.md`).

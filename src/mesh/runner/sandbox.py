@@ -10,7 +10,7 @@ import re
 import tarfile
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,6 +99,29 @@ class DisallowedArtifactUrlError(SandboxError):
 
 class PhaseAFailedError(SandboxError):
     """Raised when Phase A dependency setup or artifact prefetching fails."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: int = 1,
+        timed_out: bool = False,
+        output_limit_exceeded: bool = False,
+        wall_time_seconds: float = 0.0,
+        peak_memory_bytes: int | None = None,
+        stdout_path: Path | None = None,
+        stderr_path: Path | None = None,
+        install_plan: InstallPlan | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.timed_out = timed_out
+        self.output_limit_exceeded = output_limit_exceeded
+        self.wall_time_seconds = wall_time_seconds
+        self.peak_memory_bytes = peak_memory_bytes
+        self.stdout_path = stdout_path
+        self.stderr_path = stderr_path
+        self.install_plan = install_plan
 
 
 @dataclass(frozen=True)
@@ -223,6 +246,8 @@ class SandboxConfig:
     proxy_image: str = EGRESS_PROXY_IMAGE
     external_network: str = "bridge"
     extra_env: dict[str, str] = field(default_factory=dict)
+    cache_dir: Path | None = None
+    allowlist_hosts: tuple[str, ...] = EGRESS_ALLOWLIST_DOMAINS
 
 
 @dataclass(frozen=True)
@@ -277,6 +302,8 @@ class SandboxResult:
     artifact_hashes: dict[str, str]
     install_plan: InstallPlan
     plan: SandboxPlan
+    image_digest: str | None = None
+    oom_killed: bool = False
 
 def _validate_segment(value: str, label: str) -> str:
     if not isinstance(value, str) or not value or value in {".", ".."}:
@@ -291,7 +318,11 @@ def _sanitize_docker_slug(value: str, max_len: int = 36) -> str:
     return (cleaned or "run")[:max_len]
 
 
-def is_allowlisted_url(url: str) -> bool:
+def is_allowlisted_url(
+    url: str,
+    *,
+    allowlist_domains: Sequence[str] | None = None,
+) -> bool:
     """Return True if url is an HTTPS URL targeting an allowlisted egress host."""
     parsed = urlsplit(url)
     if parsed.scheme.lower() != "https":
@@ -303,19 +334,25 @@ def is_allowlisted_url(url: str) -> bool:
     host = (parsed.hostname or "").lower()
     if not host:
         return False
-    if host == "github.com":
-        return bool(_GITHUB_RELEASE_PATH_RE.fullmatch(parsed.path))
-    if host in EGRESS_ALLOWLIST_EXACT_HOSTS:
-        return True
-    return any(
-        host.endswith(suffix) and len(host) > len(suffix)
-        for suffix in EGRESS_ALLOWLIST_SUFFIXES
+    domains = (
+        EGRESS_ALLOWLIST_DOMAINS if allowlist_domains is None else tuple(allowlist_domains)
     )
+    exact_hosts = {d.lower() for d in domains if d and not d.startswith(".")}
+    suffixes = tuple(d.lower() for d in domains if d.startswith("."))
+    if host == "github.com":
+        return "github.com" in exact_hosts and bool(_GITHUB_RELEASE_PATH_RE.fullmatch(parsed.path))
+    if host in exact_hosts:
+        return True
+    return any(host.endswith(suffix) and len(host) > len(suffix) for suffix in suffixes)
 
 
-def validate_artifact_spec(spec: ArtifactSpec) -> tuple[str, str]:
+def validate_artifact_spec(
+    spec: ArtifactSpec,
+    *,
+    allowlist_domains: Sequence[str] | None = None,
+) -> tuple[str, str]:
     """Validate an ArtifactSpec and return (normalized_url, safe_cache_relpath)."""
-    if not is_allowlisted_url(spec.url):
+    if not is_allowlisted_url(spec.url, allowlist_domains=allowlist_domains):
         raise DisallowedArtifactUrlError(
             f"Artifact URL is not permitted by the egress allowlist: {spec.url!r}"
         )
@@ -588,7 +625,7 @@ def build_sandbox_plan(
 
     validated_artifacts = tuple(artifacts)
     for spec in validated_artifacts:
-        validate_artifact_spec(spec)
+        validate_artifact_spec(spec, allowlist_domains=cfg.allowlist_hosts)
 
     plan = install_plan or detect_env(resolved_repo)
     if plan.unsupported_python or plan.python_version not in SUPPORTED_PYTHON_VERSIONS:
@@ -613,6 +650,7 @@ def build_sandbox_plan(
         internal=True,
         proxy_image=cfg.proxy_image,
         external_network=cfg.external_network,
+        allowlist_domains=cfg.allowlist_hosts,
     )
     repo_volume = f"mesh-repo-{run_id}"
     cache_volume = f"mesh-cache-{run_id}"
@@ -816,6 +854,39 @@ def _extract_peak_memory(stats: dict[str, Any] | None) -> int | None:
     return max(candidates) if candidates else None
 
 
+def _extract_cpu_pct(stats: dict[str, Any] | None) -> float:
+    if not isinstance(stats, dict):
+        return 0.0
+    cpu_stats = stats.get("cpu_stats")
+    precpu_stats = stats.get("precpu_stats")
+    if not isinstance(cpu_stats, dict) or not isinstance(precpu_stats, dict):
+        return 0.0
+    cpu_usage = cpu_stats.get("cpu_usage")
+    precpu_usage = precpu_stats.get("cpu_usage")
+    if not isinstance(cpu_usage, dict) or not isinstance(precpu_usage, dict):
+        return 0.0
+    total = cpu_usage.get("total_usage")
+    pre_total = precpu_usage.get("total_usage")
+    sys_cpu = cpu_stats.get("system_cpu_usage")
+    pre_sys_cpu = precpu_stats.get("system_cpu_usage")
+    if not (
+        isinstance(total, int)
+        and isinstance(pre_total, int)
+        and isinstance(sys_cpu, int)
+        and isinstance(pre_sys_cpu, int)
+    ):
+        return 0.0
+    cpu_delta = total - pre_total
+    sys_delta = sys_cpu - pre_sys_cpu
+    if cpu_delta <= 0 or sys_delta <= 0:
+        return 0.0
+    online_cpus = cpu_stats.get("online_cpus")
+    if not isinstance(online_cpus, int) or online_cpus <= 0:
+        percpu = cpu_usage.get("percpu_usage")
+        online_cpus = len(percpu) if isinstance(percpu, list) and percpu else 1
+    return round((cpu_delta / sys_delta) * online_cpus * 100.0, 2)
+
+
 def _safe_kill(container: Any) -> None:
     with contextlib.suppress(NotFound, APIError, DockerException):
         container.kill()
@@ -828,6 +899,8 @@ def _stream_and_wait_container(
     stderr_path: Path,
     timeout_seconds: float,
     max_output_bytes: int,
+    event_callback: Callable[[str, dict[str, Any]], None] | None = None,
+    sample_interval_seconds: float = 2.0,
 ) -> _ContainerRunOutcome:
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     stderr_path.parent.mkdir(parents=True, exist_ok=True)
@@ -901,6 +974,7 @@ def _stream_and_wait_container(
 
     def _poll_stats() -> None:
         nonlocal peak_memory_bytes
+        last_sample_at = time.monotonic()
         while not stop_stats.is_set():
             try:
                 snapshot = container.stats(stream=False)
@@ -911,9 +985,24 @@ def _stream_and_wait_container(
                         if peak_memory_bytes is None
                         else max(peak_memory_bytes, observed)
                     )
+                now = time.monotonic()
+                if event_callback is not None and (now - last_sample_at) >= sample_interval_seconds:
+                    last_sample_at = now
+                    mem_mb = round((observed or 0) / (1024 * 1024), 3)
+                    cpu_pct = _extract_cpu_pct(snapshot)
+                    with contextlib.suppress(Exception):
+                        event_callback(
+                            "resource_sample",
+                            {
+                                "cpu_pct": cpu_pct,
+                                "mem_mb": mem_mb,
+                                "elapsed_s": round(now - start, 3),
+                                "timeout_s": timeout_seconds,
+                            },
+                        )
             except (NotFound, APIError, DockerException, OSError):
                 break
-            stop_stats.wait(0.25)
+            stop_stats.wait(min(0.25, sample_interval_seconds))
 
     start = time.monotonic()
     container.start()
@@ -1114,6 +1203,8 @@ def run_in_sandbox(
     config: SandboxConfig | None = None,
     install_plan: InstallPlan | None = None,
     docker_client: Any | None = None,
+    event_callback: Callable[[str, dict[str, Any]], None] | None = None,
+    sample_interval_seconds: float = 2.0,
 ) -> SandboxResult:
     """Execute a claim inside the hardened two-phase Docker sandbox."""
     resolved_repo = Path(repo_dir).expanduser().resolve()
@@ -1190,8 +1281,17 @@ def run_in_sandbox(
             created_containers=created_containers,
         )
 
+        def _emit_event(event_type: str, payload: dict[str, Any]) -> None:
+            if event_callback is None:
+                return
+            with contextlib.suppress(Exception):
+                event_callback(event_type, payload)
+
+        _emit_event("claim_started", {"argv": list(argv)})
+
         # Phase A: dependency install + artifact prefetch on internal network via allowlist proxy
         _write_status(status_path, _status_payload("phase_a", "running"))
+        _emit_event("phase_started", {"phase": "A_install", "network": "allowlist"})
         egress_net, proxy_container = _start_egress_proxy(
             client,
             network_spec=plan.egress_network,
@@ -1217,20 +1317,42 @@ def run_in_sandbox(
             final_exit_code = phase_a_outcome.exit_code
             final_timed_out = True
             raise PhaseAFailedError(
-                f"Phase A timed out after {plan.phase_a_timeout_seconds}s"
+                f"Phase A timed out after {plan.phase_a_timeout_seconds}s",
+                exit_code=phase_a_outcome.exit_code,
+                timed_out=True,
+                wall_time_seconds=phase_a_outcome.wall_time_seconds,
+                peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+                stdout_path=phase_a_stdout_path,
+                stderr_path=phase_a_stderr_path,
+                install_plan=plan.install_plan,
             )
         if phase_a_outcome.output_limit_exceeded:
             final_outcome = "failed"
             final_reason = "phase_a_output_limit_exceeded"
             final_exit_code = phase_a_outcome.exit_code
             final_output_limit_exceeded = True
-            raise PhaseAFailedError("Phase A exceeded output size limit")
+            raise PhaseAFailedError(
+                "Phase A exceeded output size limit",
+                exit_code=phase_a_outcome.exit_code,
+                output_limit_exceeded=True,
+                wall_time_seconds=phase_a_outcome.wall_time_seconds,
+                peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+                stdout_path=phase_a_stdout_path,
+                stderr_path=phase_a_stderr_path,
+                install_plan=plan.install_plan,
+            )
         if phase_a_outcome.exit_code != 0:
             final_outcome = "failed"
             final_reason = "phase_a_error"
             final_exit_code = phase_a_outcome.exit_code
             raise PhaseAFailedError(
-                f"Phase A exited with code {phase_a_outcome.exit_code}"
+                f"Phase A exited with code {phase_a_outcome.exit_code}",
+                exit_code=phase_a_outcome.exit_code,
+                wall_time_seconds=phase_a_outcome.wall_time_seconds,
+                peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+                stdout_path=phase_a_stdout_path,
+                stderr_path=phase_a_stderr_path,
+                install_plan=plan.install_plan,
             )
 
         freeze_raw = _extract_archive_bytes(phase_a_container, "/opt/venv/.mesh_pip_freeze.txt")
@@ -1262,6 +1384,7 @@ def run_in_sandbox(
 
         # Phase B: offline, hardened claim execution
         _write_status(status_path, _status_payload("phase_b", "running"))
+        _emit_event("phase_started", {"phase": "B_run", "network": "none"})
         phase_b_container = client.containers.create(**plan.phase_b_config.to_docker_kwargs())
         created_containers.append(phase_b_container)
 
@@ -1271,6 +1394,8 @@ def run_in_sandbox(
             stderr_path=stderr_path,
             timeout_seconds=plan.timeout_seconds,
             max_output_bytes=plan.max_output_bytes,
+            event_callback=event_callback,
+            sample_interval_seconds=sample_interval_seconds,
         )
 
         if phase_b_outcome.output_limit_exceeded:
@@ -1292,6 +1417,26 @@ def run_in_sandbox(
         final_output_limit_exceeded = phase_b_outcome.output_limit_exceeded
         final_wall_time = phase_b_outcome.wall_time_seconds
         final_peak_memory = phase_b_outcome.peak_memory_bytes
+
+        image_digest: str | None = plan.phase_a_config.image
+        with contextlib.suppress(Exception):
+            img_obj = client.images.get(plan.phase_a_config.image)
+            attrs = getattr(img_obj, "attrs", None) or {}
+            repo_digests = attrs.get("RepoDigests") or []
+            if isinstance(repo_digests, list) and repo_digests:
+                first_digest = str(repo_digests[0])
+                image_digest = (
+                    first_digest.split("@", 1)[1] if "@" in first_digest else first_digest
+                )
+            elif getattr(img_obj, "id", None):
+                image_digest = str(img_obj.id)
+
+        oom_killed = False
+        with contextlib.suppress(Exception):
+            phase_b_container.reload()
+            attrs = getattr(phase_b_container, "attrs", None) or {}
+            state = attrs.get("State") or {}
+            oom_killed = bool(state.get("OOMKilled", False))
 
         return SandboxResult(
             job_id=plan.job_id,
@@ -1319,6 +1464,8 @@ def run_in_sandbox(
             artifact_hashes=artifact_hashes,
             install_plan=plan.install_plan,
             plan=plan,
+            image_digest=image_digest,
+            oom_killed=oom_killed,
         )
     finally:
         with contextlib.suppress(OSError):

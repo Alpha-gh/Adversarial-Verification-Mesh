@@ -1,14 +1,23 @@
-"""Stage 2 pure-function judge core: parsers, unit normaliser, tolerance engine."""
+"""Stage 2 pure-function judge core: parsers, unit normaliser, tolerance engine, classifier."""
 
+from .classifier import (
+    JUDGE_VERSION,
+    ClassificationResult,
+    classify_failure,
+    extract_traceback,
+)
 from .parsers import (
     DEFAULT_MAX_INPUT_LENGTH,
     DEFAULT_MAX_PATTERN_LENGTH,
+    DEFAULT_REGEX_TIMEOUT_SECONDS,
     Occurrence,
     ParseResult,
     ParseStatus,
     extract_csv_cell,
     extract_jsonpath,
     extract_regex,
+    extract_regex_with_timeout,
+    parse_output_spec,
 )
 from .tolerance import (
     ToleranceConfig,
@@ -32,6 +41,9 @@ from .units import (
 __all__ = [
     "DEFAULT_MAX_INPUT_LENGTH",
     "DEFAULT_MAX_PATTERN_LENGTH",
+    "DEFAULT_REGEX_TIMEOUT_SECONDS",
+    "JUDGE_VERSION",
+    "ClassificationResult",
     "KnownUnitScale",
     "NormalisedUnitResult",
     "Occurrence",
@@ -43,13 +55,17 @@ __all__ = [
     "UnitScale",
     "Verdict",
     "VerdictReason",
+    "classify_failure",
     "convert_unit",
     "evaluate_tolerance",
     "extract_csv_cell",
     "extract_jsonpath",
     "extract_regex",
+    "extract_regex_with_timeout",
+    "extract_traceback",
     "infer_resolution",
     "infer_scale",
     "normalise_to_reported_scale",
+    "parse_output_spec",
     "round_to_resolution",
 ]

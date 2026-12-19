@@ -12,6 +12,10 @@ from .checkout import (
     ShaMismatchError,
     checkout_repo,
 )
+from .claim_runner import (
+    RunnerNotConfiguredError,
+    SandboxClaimRunner,
+)
 from .envdetect import (
     DEFAULT_PYTHON_VERSION,
     SUPPORTED_PYTHON_VERSIONS,
@@ -89,6 +93,8 @@ __all__ = [
     "RepoNotFoundError",
     "RepoTooLargeError",
     "ResourceLimits",
+    "RunnerNotConfiguredError",
+    "SandboxClaimRunner",
     "SandboxConfig",
     "SandboxError",
     "SandboxPlan",

@@ -739,3 +739,58 @@ def test_stderr_cap_exceeded_kills_container_immediately(tmp_path: Path) -> None
         if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
     )
     assert phase_b_c.killed is True
+
+
+def test_run_in_sandbox_emits_events_in_exact_order(tmp_path: Path) -> None:
+    import time
+
+    repo = _make_sample_repo(tmp_path)
+
+    def _customizer(container: FakeContainer) -> None:
+        name = container.name
+        if "phase-a" in name:
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b"torch==2.3.1\n"
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif "phase-b" in name:
+            container.stats_snapshots = [
+                {
+                    "memory_stats": {"usage": 64 * 1024 * 1024, "max_usage": 64 * 1024 * 1024},
+                    "cpu_stats": {
+                        "cpu_usage": {"total_usage": 200_000_000, "percpu_usage": [100_000_000]},
+                        "system_cpu_usage": 1_000_000_000,
+                        "online_cpus": 1,
+                    },
+                    "precpu_stats": {
+                        "cpu_usage": {"total_usage": 100_000_000},
+                        "system_cpu_usage": 500_000_000,
+                    },
+                }
+            ]
+
+            def _logs(c: FakeContainer) -> list[tuple[bytes | None, bytes | None]]:
+                time.sleep(0.15)
+                return [(b"Test acc: 0.912\n", None)]
+
+            container.log_factory = _logs
+
+    client = FakeDockerClient(container_customizer=_customizer)
+    seen: list[tuple[str, dict[str, Any]]] = []
+    res = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-ev-sb",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs", timeout_seconds=30.0),
+        docker_client=client,
+        event_callback=lambda t, pl: seen.append((t, pl)),
+        sample_interval_seconds=0.05,
+    )
+    assert res.exit_code == 0
+    types = [t for t, _ in seen]
+    assert types[:3] == ["claim_started", "phase_started", "phase_started"]
+    assert seen[0][1] == {"argv": ["python", "eval.py"]}
+    assert seen[1][1] == {"phase": "A_install", "network": "allowlist"}
+    assert seen[2][1] == {"phase": "B_run", "network": "none"}
+    assert "resource_sample" in types
+    sample_payload = next(pl for t, pl in seen if t == "resource_sample")
+    assert set(sample_payload.keys()) == {"cpu_pct", "mem_mb", "elapsed_s", "timeout_s"}

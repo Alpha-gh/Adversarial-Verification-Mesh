@@ -7,6 +7,8 @@ import io
 import json
 import math
 import re
+import subprocess
+import sys
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -14,8 +16,11 @@ from typing import Any, Literal
 from jsonpath_ng.exceptions import JSONPathError
 from jsonpath_ng.ext.parser import parse as parse_jsonpath
 
+from mesh.contracts import OutputKind, OutputSpec
+
 DEFAULT_MAX_INPUT_LENGTH = 1_048_576  # 1 MiB character cap
 DEFAULT_MAX_PATTERN_LENGTH = 1_024
+DEFAULT_REGEX_TIMEOUT_SECONDS = 2.0
 
 ParseStatus = Literal["found", "not_found", "error"]
 Occurrence = Literal["first", "last"]
@@ -264,3 +269,229 @@ def extract_csv_cell(
     if num is None:
         return ParseResult(status="error", raw=raw_str, reason=parse_err)
     return ParseResult(status="found", value=num, raw=raw_str)
+
+
+_REGEX_WORKER_SCRIPT = """
+import json, math, re, sys
+from collections import deque
+
+req = json.loads(sys.stdin.read())
+text = req["text"]
+pattern = req["pattern"]
+flags = int(req["flags"])
+occurrence = req["occurrence"]
+
+compiled = re.compile(pattern, flags)
+if occurrence == "first":
+    match = compiled.search(text)
+else:
+    matches = deque(compiled.finditer(text), maxlen=1)
+    match = matches[0] if matches else None
+
+if match is None:
+    print(json.dumps({"status": "not_found", "reason": "regex did not match"}))
+    raise SystemExit(0)
+
+captured = match.group(1)
+if captured is None:
+    print(json.dumps({
+        "status": "not_found",
+        "reason": "first capture group did not participate in match",
+    }))
+    raise SystemExit(0)
+
+raw_str = captured.strip()
+if not raw_str:
+    print(json.dumps({
+        "status": "error",
+        "raw": captured,
+        "reason": "extracted string is empty",
+    }))
+    raise SystemExit(0)
+
+try:
+    num = float(raw_str)
+except ValueError:
+    print(json.dumps({
+        "status": "error",
+        "raw": raw_str,
+        "reason": f"non-numeric value: {raw_str!r}",
+    }))
+    raise SystemExit(0)
+
+if not math.isfinite(num):
+    print(json.dumps({
+        "status": "error",
+        "raw": raw_str,
+        "reason": f"non-finite value: {raw_str!r}",
+    }))
+    raise SystemExit(0)
+
+print(json.dumps({"status": "found", "value": num, "raw": raw_str}))
+""".strip()
+
+
+def extract_regex_with_timeout(
+    text: str,
+    pattern: str,
+    *,
+    timeout_seconds: float = DEFAULT_REGEX_TIMEOUT_SECONDS,
+    flags: int = 0,
+    occurrence: Occurrence = "first",
+    max_input_length: int = DEFAULT_MAX_INPUT_LENGTH,
+    max_pattern_length: int = DEFAULT_MAX_PATTERN_LENGTH,
+) -> ParseResult:
+    """Run regex extraction in an isolated child process with a hard wall-clock limit.
+
+    A subprocess timeout is reported as ``status="not_found"`` so callers classify
+    catastrophic backtracking as ``METRIC_NOT_FOUND`` rather than crashing.
+    """
+    if timeout_seconds <= 0:
+        raise ValueError(f"timeout_seconds must be positive, got {timeout_seconds!r}")
+    if (err := _check_text_length(text, max_input_length)) is not None:
+        return err
+    if (
+        err := _check_pattern_length(pattern, max_pattern_length, "regex pattern")
+    ) is not None:
+        return err
+
+    try:
+        compiled = re.compile(pattern, flags)
+    except re.error as exc:
+        return ParseResult(status="error", reason=f"invalid regex pattern: {exc}")
+
+    if compiled.groups < 1:
+        return ParseResult(
+            status="error",
+            reason="regex pattern must contain at least one capture group",
+        )
+
+    payload = json.dumps(
+        {
+            "text": text,
+            "pattern": pattern,
+            "flags": int(flags),
+            "occurrence": occurrence,
+        }
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _REGEX_WORKER_SCRIPT],
+            input=payload,
+            text=True,
+            capture_output=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return ParseResult(
+            status="not_found",
+            reason=f"regex parsing timed out after {timeout_seconds:.2f}s",
+        )
+
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"regex worker exited with code {proc.returncode}"
+        return ParseResult(status="error", reason=detail)
+
+    try:
+        result_obj = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        return ParseResult(status="error", reason=f"invalid regex worker output: {exc}")
+
+    status = result_obj.get("status")
+    if status == "found":
+        return ParseResult(
+            status="found",
+            value=float(result_obj["value"]),
+            raw=result_obj.get("raw"),
+        )
+    if status == "not_found":
+        return ParseResult(
+            status="not_found",
+            raw=result_obj.get("raw"),
+            reason=result_obj.get("reason"),
+        )
+    return ParseResult(
+        status="error",
+        raw=result_obj.get("raw"),
+        reason=result_obj.get("reason") or "regex extraction failed",
+    )
+
+
+def _parse_csv_pattern(pattern: str) -> tuple[int, int | str, str, bool]:
+    """Parse an OutputSpec.pattern string for ``csv_cell`` extraction.
+
+    Assumed ``csv_cell`` pattern formats (NOTE: Member A has not confirmed these
+    formats yet; ``OutputSpec.pattern`` is a single string in contracts v0.1):
+      1. JSON object string:
+         ``{"row": 1, "column": "test_acc", "delimiter": ",", "has_header": true}``
+         (all keys optional; ``row`` defaults to 0, ``column`` defaults to 0,
+         ``delimiter`` defaults to ``","``, ``has_header`` defaults to ``True``).
+      2. ``"<row>:<column>"`` where ``<row>`` is a signed integer (e.g. ``"-1:test_acc"``
+         or ``"1:2"``) and ``<column>`` is parsed as an ``int`` if all digits (or ``-``+digits),
+         otherwise treated as a header column name.
+      3. Plain ``"<column>"`` (integer column index or header column name) with ``row=0``,
+         ``delimiter=","``, ``has_header=True``.
+    """
+    stripped = pattern.strip()
+    if stripped.startswith("{"):
+        obj = json.loads(stripped)
+        if not isinstance(obj, dict):
+            raise ValueError("csv_cell JSON pattern must be an object")
+        row = int(obj.get("row", 0))
+        raw_col = obj.get("column", 0)
+        column: int | str = raw_col if isinstance(raw_col, int) else str(raw_col)
+        delimiter = str(obj.get("delimiter", ","))
+        has_header = bool(obj.get("has_header", True))
+        return row, column, delimiter, has_header
+
+    if ":" in stripped:
+        row_part, col_part = stripped.split(":", 1)
+        row = int(row_part.strip())
+        col_str = col_part.strip()
+        if col_str.lstrip("-").isdigit() and col_str not in {"", "-"}:
+            return row, int(col_str), ",", True
+        return row, col_str, ",", True
+
+    if stripped.lstrip("-").isdigit() and stripped not in {"", "-"}:
+        return 0, int(stripped), ",", True
+    return 0, stripped, ",", True
+
+
+def parse_output_spec(
+    output_spec: OutputSpec,
+    text: str,
+    *,
+    occurrence: Occurrence = "first",
+    regex_timeout_seconds: float = DEFAULT_REGEX_TIMEOUT_SECONDS,
+) -> ParseResult:
+    """Dispatch extraction according to ``OutputSpec.kind``.
+
+    - ``OutputKind.REGEX``: executes via :func:`extract_regex_with_timeout`.
+    - ``OutputKind.JSONPATH``: executes via :func:`extract_jsonpath`.
+    - ``OutputKind.CSV_CELL``: parses ``output_spec.pattern`` using the assumed
+      formats documented in :func:`_parse_csv_pattern` (unconfirmed by Member A)
+      and executes via :func:`extract_csv_cell`.
+    """
+    if output_spec.kind == OutputKind.REGEX:
+        return extract_regex_with_timeout(
+            text,
+            output_spec.pattern,
+            timeout_seconds=regex_timeout_seconds,
+            occurrence=occurrence,
+        )
+    if output_spec.kind == OutputKind.JSONPATH:
+        return extract_jsonpath(text, output_spec.pattern, occurrence=occurrence)
+    if output_spec.kind == OutputKind.CSV_CELL:
+        try:
+            row, column, delimiter, has_header = _parse_csv_pattern(output_spec.pattern)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            return ParseResult(status="error", reason=f"invalid csv_cell pattern: {exc}")
+        return extract_csv_cell(
+            text,
+            row=row,
+            column=column,
+            delimiter=delimiter,
+            has_header=has_header,
+        )
+    return ParseResult(status="error", reason=f"unsupported output kind: {output_spec.kind!r}")

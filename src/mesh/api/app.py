@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import contextlib
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+import yaml
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -15,10 +16,22 @@ from mesh.orchestrator import (
     JobRecord,
     MeshSettings,
     Orchestrator,
+    OverlayRecord,
+    OverlayTransitionError,
+    OverlayValidationError,
     PdfIntakeError,
     PdfTooLargeError,
     load_settings,
+    read_status_events,
     read_trace_events,
+)
+
+_ALLOWED_YAML_MEDIA_TYPES = frozenset(
+    {
+        "application/yaml",
+        "text/yaml",
+        "application/x-yaml",
+    }
 )
 
 
@@ -42,6 +55,83 @@ class JobStatusResponse(BaseModel):
     updated_at: str
     artifact_dir: str
     trace: list[dict[str, str | None]]
+
+
+class OverlayStatusResponse(BaseModel):
+    overlay_id: str
+    job_id: str
+    claim_id: str
+    overlay_hash: str
+    state: str
+    verdict_path: str | None
+    submitted_by: str
+    decided_by: str | None
+    decision_reason: str | None
+    created_at: str
+    updated_at: str
+
+
+class JobOverlaysResponse(BaseModel):
+    job_id: str
+    overlays: list[OverlayStatusResponse]
+    status_log: list[dict[str, Any]]
+
+
+def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
+    return OverlayStatusResponse(
+        overlay_id=record.overlay_id,
+        job_id=record.job_id,
+        claim_id=record.claim_id,
+        overlay_hash=record.overlay_hash,
+        state=record.state,
+        verdict_path=record.verdict_path,
+        submitted_by=record.submitted_by,
+        decided_by=record.decided_by,
+        decision_reason=record.decision_reason,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def _extract_media_type(request: Request) -> str:
+    raw = request.headers.get("content-type", "")
+    return raw.split(";", 1)[0].strip().lower()
+
+
+def _require_yaml_content_type(request: Request, *, allow_empty: bool = False) -> str:
+    media_type = _extract_media_type(request)
+    if allow_empty and not media_type:
+        return ""
+    if media_type not in _ALLOWED_YAML_MEDIA_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                "Overlay endpoints accept YAML only (application/yaml, text/yaml, "
+                f"or application/x-yaml), not {media_type or 'missing content-type'!r}."
+            ),
+        )
+    return media_type
+
+
+def _parse_optional_decision_yaml(raw_body: bytes) -> dict[str, str]:
+    if not raw_body.strip():
+        return {}
+    try:
+        parsed = yaml.safe_load(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid YAML body: {exc}") from exc
+    if parsed is None:
+        return {}
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Decision YAML body must be a mapping.")
+    allowed_keys = {"actor", "reason"}
+    extra = set(parsed.keys()) - allowed_keys
+    if extra:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown key(s) in decision YAML: {sorted(str(k) for k in extra)}",
+        )
+    return {str(k): str(v) for k, v in parsed.items() if v is not None}
 
 
 def _to_status_response(job: JobRecord) -> JobStatusResponse:
@@ -155,6 +245,77 @@ def create_app(
         return PlainTextResponse(
             content=report_path.read_text(encoding="utf-8"), media_type=media_type
         )
+
+    @app.post(
+        "/jobs/{job_id}/overlays",
+        response_model=OverlayStatusResponse,
+        status_code=201,
+    )
+    async def submit_overlay_endpoint(
+        job_id: str,
+        request: Request,
+    ) -> OverlayStatusResponse:
+        _require_yaml_content_type(request, allow_empty=False)
+        raw_bytes = await request.body()
+        try:
+            raw_yaml = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=400, detail="Overlay YAML must be valid UTF-8."
+            ) from exc
+
+        try:
+            record = orch.submit_overlay(job_id, raw_yaml, actor="api")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OverlayValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        return _to_overlay_response(record)
+
+    @app.get("/jobs/{job_id}/overlays", response_model=JobOverlaysResponse)
+    def list_overlays_endpoint(job_id: str) -> JobOverlaysResponse:
+        job = orch.store.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        overlays = [_to_overlay_response(rec) for rec in orch.store.list_overlays(job_id)]
+        events = read_status_events(job.artifacts.status_log_path)
+        return JobOverlaysResponse(job_id=job_id, overlays=overlays, status_log=events)
+
+    @app.post("/overlays/{overlay_id}/approve", response_model=OverlayStatusResponse)
+    async def approve_overlay_endpoint(
+        overlay_id: str,
+        request: Request,
+    ) -> OverlayStatusResponse:
+        _require_yaml_content_type(request, allow_empty=True)
+        data = _parse_optional_decision_yaml(await request.body())
+        actor = data.get("actor", "api-maintainer")
+        try:
+            record, _ = orch.approve_overlay(overlay_id, actor=actor)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OverlayTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return _to_overlay_response(record)
+
+    @app.post("/overlays/{overlay_id}/reject", response_model=OverlayStatusResponse)
+    async def reject_overlay_endpoint(
+        overlay_id: str,
+        request: Request,
+    ) -> OverlayStatusResponse:
+        _require_yaml_content_type(request, allow_empty=True)
+        data = _parse_optional_decision_yaml(await request.body())
+        actor = data.get("actor", "api-maintainer")
+        reason = data.get("reason", "")
+        try:
+            record = orch.reject_overlay(overlay_id, actor=actor, reason=reason)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OverlayTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return _to_overlay_response(record)
 
     return app
 

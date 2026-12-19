@@ -34,3 +34,23 @@ Per `project_context.md` Section 5 & `AGENTS.md`, any contract or locked-decisio
 - **Member A** — Rishow Kunwar (Stage 1: Extraction & LLM)
 - **Member B** — Arnab Patra (Stage 2: Sandbox & Judge)
 - **Member C** — Arghyadeep Ghosh (Platform, Reporting, Eval, Integration)
+
+## Proposal: Passing Overlay `dependency_pins` and `env` Overrides to Stage 2 (Status: Proposed, Not Implemented)
+
+Under frozen contracts v0.1, `Claim` and `RunConfig` have no fields for author-submitted `dependency_pins` (`name==version`) or runtime `env` overrides. During overlay approval, `mesh` currently appends validated `extra_flags` to a derived copy of `Claim.entry.argv`, while recording `dependency_pins` and redacted `env` in `runs/<job_id>/status_log.jsonl` only.
+
+### 1. Contract Changes Needed (`src/mesh/contracts/`)
+- Add an optional `overlay` / `overrides` field (e.g. `RunOverrides` model with `dependency_pins: list[str]` and `env: dict[str, str]`) on `Claim` or `RunConfig` (or extend `ClaimRunner.run()` with an optional keyword parameter).
+- Enforce `name==version` syntax and a strict env-var allowlist (forbidding `LD_PRELOAD`, `PATH`, `PYTHONPATH`, and secret-bearing keys from entering sandbox containers).
+- Bump `schema_version`, re-export all JSON Schemas (`uv run python -m mesh.contracts.export_schema`), and update golden fixtures.
+
+### 2. Security & Reproducibility Controls
+- Pins resolve only in **Phase A** (allowlisted PyPI egress) with recorded post-install package versions in `Verdict.env.packages`.
+- Dockerfile patches remain disallowed in overlays; base-image selection stays owned by Member B.
+- Any env override must be echoed (with sensitive values redacted) into `Verdict` provenance and the report `History` section.
+
+### 3. Who Must Agree
+Requires explicit approval from **all three members** via an RFC PR to `src/mesh/contracts/`, `contracts/schema/`, `fixtures/`, and `docs/decisions.md`:
+- **Member A** — Rishow Kunwar (Stage 1: Extraction & LLM)
+- **Member B** — Arnab Patra (Stage 2: Sandbox & Judge)
+- **Member C** — Arghyadeep Ghosh (Platform, Reporting, Eval, Integration)

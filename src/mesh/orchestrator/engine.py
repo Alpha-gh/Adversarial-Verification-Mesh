@@ -21,6 +21,15 @@ from mesh.contracts import (
     VerdictsFile,
 )
 from mesh.orchestrator.guard import extract_arxiv_id, validate_arxiv_url
+from mesh.orchestrator.overlays import (
+    OVERLAY_VERDICT_FILENAME,
+    OverlayState,
+    OverlayValidationError,
+    append_status_event,
+    compute_overlay_hash,
+    parse_overlay_yaml,
+    resolve_input_source_id,
+)
 from mesh.orchestrator.pdf_intake import (
     PdfIntakeResult,
     load_pdf_bytes_from_path,
@@ -34,8 +43,8 @@ from mesh.orchestrator.states import (
     read_trace_events,
     utc_now_iso,
 )
-from mesh.orchestrator.store import JobRecord, JobStore
-from mesh.reporter import format_source_line, inject_source_header
+from mesh.orchestrator.store import JobRecord, JobStore, OverlayRecord
+from mesh.reporter import format_source_line, inject_history_section, inject_source_header
 
 JUDGE_VERSION = "0.1.0"
 
@@ -351,6 +360,31 @@ class Orchestrator:
         )
         return verdicts_file
 
+    def _render_report_files(self, job: JobRecord) -> dict[str, Path]:
+        claims_file = ClaimsFile.model_validate_json(
+            job.artifacts.claims_path.read_text(encoding="utf-8")
+        )
+        verdicts_file = VerdictsFile.model_validate_json(
+            job.artifacts.verdicts_path.read_text(encoding="utf-8")
+        )
+        rendered = self.reporter.render(claims_file, verdicts_file)
+        source_line = format_source_line(
+            arxiv_url=job.arxiv_url,
+            arxiv_id=job.arxiv_id,
+            trace_events=read_trace_events(job.artifacts.trace_path),
+        )
+        rendered = inject_source_header(rendered, source_line)
+        history = self.load_overlay_history(job.job_id)
+        if history:
+            rendered = inject_history_section(rendered, history)
+
+        written: dict[str, Path] = {}
+        for filename, content in rendered.items():
+            out_path = job.artifacts.root / filename
+            out_path.write_text(content, encoding="utf-8")
+            written[filename] = out_path
+        return written
+
     def report_job(self, job_id: str) -> dict[str, Path]:
         """Render Stage 3 report artifacts and transition JUDGED -> REPORTED."""
         job = self.store.require_job(job_id)
@@ -358,31 +392,11 @@ class Orchestrator:
             msg = f"Cannot report job {job_id} in state {job.job_state.value}; expected JUDGED"
             raise RuntimeError(msg)
 
-        claims_file = ClaimsFile.model_validate_json(
-            job.artifacts.claims_path.read_text(encoding="utf-8")
-        )
-        verdicts_file = VerdictsFile.model_validate_json(
-            job.artifacts.verdicts_path.read_text(encoding="utf-8")
-        )
-
         try:
-            rendered = self.reporter.render(claims_file, verdicts_file)
+            written = self._render_report_files(job)
         except Exception as exc:
             self._fail(job_id, "REPORTER_ERROR", str(exc))
             raise
-
-        source_line = format_source_line(
-            arxiv_url=job.arxiv_url,
-            arxiv_id=job.arxiv_id,
-            trace_events=read_trace_events(job.artifacts.trace_path),
-        )
-        rendered = inject_source_header(rendered, source_line)
-
-        written: dict[str, Path] = {}
-        for filename, content in rendered.items():
-            out_path = job.artifacts.root / filename
-            out_path.write_text(content, encoding="utf-8")
-            written[filename] = out_path
 
         self.store.transition(
             job_id,
@@ -390,6 +404,320 @@ class Orchestrator:
             detail=f"wrote report artifacts: {', '.join(sorted(written))}",
         )
         return written
+
+    def submit_overlay(
+        self,
+        job_id: str,
+        source: Path | str,
+        *,
+        actor: str = "author",
+    ) -> OverlayRecord:
+        """Validate and store an untrusted overlay YAML without running or re-reading PDFs."""
+        job = self.store.require_job(job_id)
+        if not job.artifacts.claims_path.is_file():
+            msg = f"Job {job_id} has no claims.json yet; extract claims before submitting overlays."
+            raise RuntimeError(msg)
+
+        raw_yaml = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
+        spec = parse_overlay_yaml(raw_yaml)
+        overlay_hash = compute_overlay_hash(raw_yaml)
+
+        claims_file = ClaimsFile.model_validate_json(
+            job.artifacts.claims_path.read_text(encoding="utf-8")
+        )
+        if not any(claim.claim_id == spec.claim_id for claim in claims_file.claims):
+            msg = f"Claim {spec.claim_id!r} not found in job {job_id} claims.json."
+            raise OverlayValidationError(msg)
+
+        overlay_probe = self.store.create_overlay(
+            job_id=job_id,
+            claim_id=spec.claim_id,
+            overlay_hash=overlay_hash,
+            overlay_path=job.artifacts.overlays_dir / "pending.yaml",
+            submitted_by=actor,
+        )
+        stored_yaml = job.artifacts.overlay_yaml_path(overlay_probe.overlay_id)
+        stored_yaml.parent.mkdir(parents=True, exist_ok=True)
+        stored_yaml.write_text(raw_yaml, encoding="utf-8")
+        overlay_record = self.store.set_overlay_path(overlay_probe.overlay_id, stored_yaml)
+        overlay_record = self.store.transition_overlay(
+            overlay_record.overlay_id,
+            OverlayState.AWAITING_APPROVAL,
+        )
+
+        trace_events = read_trace_events(job.artifacts.trace_path)
+        input_source = resolve_input_source_id(
+            arxiv_url=job.arxiv_url,
+            trace_events=trace_events,
+        )
+        original_ref = f"verdicts.json#{spec.claim_id}"
+        limitation_notes: list[str] = []
+        if spec.dependency_pins:
+            limitation_notes.append(
+                f"dependency_pins recorded only (frozen Claim contract): {spec.dependency_pins}"
+            )
+        if spec.env:
+            limitation_notes.append("env overrides recorded only (frozen Claim contract)")
+        note_text = "; ".join(limitation_notes)
+        append_status_event(
+            job.artifacts.status_log_path,
+            event=OverlayState.SUBMITTED,
+            overlay_id=overlay_record.overlay_id,
+            overlay_hash=overlay_hash,
+            actor=actor,
+            claim_id=spec.claim_id,
+            from_state=None,
+            to_state=OverlayState.SUBMITTED,
+            input_source=input_source,
+            original_verdict_ref=original_ref,
+            recorded_pins=spec.dependency_pins,
+            recorded_env=spec.env,
+            detail=note_text or "overlay submitted",
+        )
+        append_status_event(
+            job.artifacts.status_log_path,
+            event=OverlayState.AWAITING_APPROVAL,
+            overlay_id=overlay_record.overlay_id,
+            overlay_hash=overlay_hash,
+            actor=actor,
+            claim_id=spec.claim_id,
+            from_state=OverlayState.SUBMITTED,
+            to_state=OverlayState.AWAITING_APPROVAL,
+            input_source=input_source,
+            original_verdict_ref=original_ref,
+            recorded_pins=spec.dependency_pins,
+            recorded_env=spec.env,
+            detail="waiting for explicit maintainer approval",
+        )
+        return overlay_record
+
+    def approve_overlay(
+        self,
+        overlay_id: str,
+        *,
+        actor: str = "maintainer",
+    ) -> tuple[OverlayRecord, Verdict | None]:
+        """Approve an overlay and run a derived Claim copy through ClaimRunner."""
+        overlay = self.store.require_overlay(overlay_id)
+        job = self.store.require_job(overlay.job_id)
+        trace_events = read_trace_events(job.artifacts.trace_path)
+        input_source = resolve_input_source_id(
+            arxiv_url=job.arxiv_url,
+            trace_events=trace_events,
+        )
+        raw_yaml = Path(overlay.overlay_path).read_text(encoding="utf-8")
+        spec = parse_overlay_yaml(raw_yaml)
+        original_ref = f"verdicts.json#{spec.claim_id}"
+
+        overlay = self.store.transition_overlay(
+            overlay_id,
+            OverlayState.APPROVED,
+            decided_by=actor,
+        )
+        append_status_event(
+            job.artifacts.status_log_path,
+            event=OverlayState.APPROVED,
+            overlay_id=overlay_id,
+            overlay_hash=overlay.overlay_hash,
+            actor=actor,
+            claim_id=spec.claim_id,
+            from_state=OverlayState.AWAITING_APPROVAL,
+            to_state=OverlayState.APPROVED,
+            input_source=input_source,
+            original_verdict_ref=original_ref,
+            recorded_pins=spec.dependency_pins,
+            recorded_env=spec.env,
+            detail="overlay approved for rerun",
+        )
+
+        claims_file = ClaimsFile.model_validate_json(
+            job.artifacts.claims_path.read_text(encoding="utf-8")
+        )
+        target_claim = next(c for c in claims_file.claims if c.claim_id == spec.claim_id)
+        derived_entry = target_claim.entry.model_copy(
+            update={"argv": [*target_claim.entry.argv, *spec.extra_flags]}
+        )
+        derived_claim = target_claim.model_copy(update={"entry": derived_entry})
+
+        verdict_path = job.artifacts.overlay_verdict_path(overlay_id)
+        new_ref = f"overlays/{overlay_id}/{OVERLAY_VERDICT_FILENAME}#{spec.claim_id}"
+        try:
+            verdict = self.runner.run(derived_claim, self.settings.run_config)
+        except Exception as exc:
+            overlay = self.store.transition_overlay(
+                overlay_id,
+                OverlayState.RERUN_FAILED,
+                decision_reason=str(exc),
+            )
+            append_status_event(
+                job.artifacts.status_log_path,
+                event=OverlayState.RERUN_FAILED,
+                overlay_id=overlay_id,
+                overlay_hash=overlay.overlay_hash,
+                actor=actor,
+                claim_id=spec.claim_id,
+                from_state=OverlayState.APPROVED,
+                to_state=OverlayState.RERUN_FAILED,
+                input_source=input_source,
+                original_verdict_ref=original_ref,
+                new_verdict_ref=None,
+                recorded_pins=spec.dependency_pins,
+                recorded_env=spec.env,
+                detail=str(exc),
+            )
+            if job.job_state == JobState.REPORTED and job.artifacts.verdicts_path.is_file():
+                self._render_report_files(job)
+            return overlay, None
+
+        verdict_path.parent.mkdir(parents=True, exist_ok=True)
+        verdict_path.write_text(verdict.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        overlay = self.store.transition_overlay(
+            overlay_id,
+            OverlayState.RERUN_DONE,
+            verdict_path=verdict_path,
+        )
+        detail_parts = [f"rerun completed with verdict {verdict.verdict.value}"]
+        if spec.dependency_pins or spec.env:
+            detail_parts.append(
+                "pins/env were recorded only and not passed to ClaimRunner (frozen contract)"
+            )
+        append_status_event(
+            job.artifacts.status_log_path,
+            event=OverlayState.RERUN_DONE,
+            overlay_id=overlay_id,
+            overlay_hash=overlay.overlay_hash,
+            actor=actor,
+            claim_id=spec.claim_id,
+            from_state=OverlayState.APPROVED,
+            to_state=OverlayState.RERUN_DONE,
+            input_source=input_source,
+            original_verdict_ref=original_ref,
+            new_verdict_ref=new_ref,
+            recorded_pins=spec.dependency_pins,
+            recorded_env=spec.env,
+            detail="; ".join(detail_parts),
+        )
+        if job.job_state == JobState.REPORTED and job.artifacts.verdicts_path.is_file():
+            self._render_report_files(job)
+        return overlay, verdict
+
+    def reject_overlay(
+        self,
+        overlay_id: str,
+        *,
+        actor: str = "maintainer",
+        reason: str = "",
+    ) -> OverlayRecord:
+        """Reject an overlay without ever invoking ClaimRunner."""
+        overlay = self.store.require_overlay(overlay_id)
+        job = self.store.require_job(overlay.job_id)
+        trace_events = read_trace_events(job.artifacts.trace_path)
+        input_source = resolve_input_source_id(
+            arxiv_url=job.arxiv_url,
+            trace_events=trace_events,
+        )
+        overlay = self.store.transition_overlay(
+            overlay_id,
+            OverlayState.REJECTED,
+            decided_by=actor,
+            decision_reason=reason or "rejected by maintainer",
+        )
+        append_status_event(
+            job.artifacts.status_log_path,
+            event=OverlayState.REJECTED,
+            overlay_id=overlay_id,
+            overlay_hash=overlay.overlay_hash,
+            actor=actor,
+            claim_id=overlay.claim_id,
+            from_state=OverlayState.AWAITING_APPROVAL,
+            to_state=OverlayState.REJECTED,
+            input_source=input_source,
+            original_verdict_ref=f"verdicts.json#{overlay.claim_id}",
+            new_verdict_ref=None,
+            detail=reason or "rejected by maintainer",
+        )
+        if job.job_state == JobState.REPORTED and job.artifacts.verdicts_path.is_file():
+            self._render_report_files(job)
+        return overlay
+
+    def load_overlay_history(self, job_id: str) -> dict[str, list[dict[str, str]]]:
+        """Build deterministic per-claim side-by-side history rows for report rendering."""
+        job = self.store.require_job(job_id)
+        overlays = sorted(
+            self.store.list_overlays(job_id),
+            key=lambda rec: rec.overlay_id,
+        )
+        if not overlays or not job.artifacts.verdicts_path.is_file():
+            return {}
+
+        verdicts_file = VerdictsFile.model_validate_json(
+            job.artifacts.verdicts_path.read_text(encoding="utf-8")
+        )
+        orig_by_claim = {v.claim_id: v for v in verdicts_file.verdicts}
+        history: dict[str, list[dict[str, str]]] = {}
+
+        for ovl in overlays:
+            rows = history.setdefault(ovl.claim_id, [])
+            if not rows:
+                orig = orig_by_claim.get(ovl.claim_id)
+                if orig is not None:
+                    rows.append(
+                        {
+                            "label": "original",
+                            "state": "ORIGINAL",
+                            "verdict": orig.verdict.value,
+                            "reason_code": orig.reason_code.value,
+                            "measured": f"{orig.measured_agg:.4f}"
+                            if orig.measured_agg is not None
+                            else "n/a",
+                            "delta": f"{orig.delta:+.4f}" if orig.delta is not None else "n/a",
+                            "extra_flags": "none",
+                            "note": "Initial sandbox verdict (unchanged).",
+                        }
+                    )
+
+            spec = parse_overlay_yaml(Path(ovl.overlay_path).read_text(encoding="utf-8"))
+            flags_text = " ".join(spec.extra_flags) if spec.extra_flags else "none"
+            notes: list[str] = []
+            if spec.dependency_pins or spec.env:
+                notes.append(
+                    "Pins/env recorded in status_log.jsonl only "
+                    "(cannot be passed to ClaimRunner under frozen v0.1 contract)."
+                )
+            if ovl.decision_reason:
+                notes.append(ovl.decision_reason)
+
+            verdict_val = "n/a"
+            reason_val = "n/a"
+            measured_val = "n/a"
+            delta_val = "n/a"
+            if ovl.verdict_path and Path(ovl.verdict_path).is_file():
+                ov_verdict = Verdict.model_validate_json(
+                    Path(ovl.verdict_path).read_text(encoding="utf-8")
+                )
+                verdict_val = ov_verdict.verdict.value
+                reason_val = ov_verdict.reason_code.value
+                measured_val = (
+                    f"{ov_verdict.measured_agg:.4f}"
+                    if ov_verdict.measured_agg is not None
+                    else "n/a"
+                )
+                delta_val = f"{ov_verdict.delta:+.4f}" if ov_verdict.delta is not None else "n/a"
+
+            rows.append(
+                {
+                    "label": ovl.overlay_id,
+                    "state": ovl.state,
+                    "verdict": verdict_val,
+                    "reason_code": reason_val,
+                    "measured": measured_val,
+                    "delta": delta_val,
+                    "extra_flags": flags_text,
+                    "note": " ".join(notes) if notes else "Constructive overlay entry.",
+                }
+            )
+
+        return history
 
     def resume_job(self, job_id: str, *, execute: bool = False) -> JobRecord:
         """Resume a job from its last persisted state without repeating finished stages."""

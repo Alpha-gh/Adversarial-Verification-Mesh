@@ -210,3 +210,46 @@ def extract_claim_sections(markdown: str) -> str:
     if idx == -1:
         return markdown
     return markdown[idx:]
+
+
+def inject_history_section(
+    rendered: dict[str, str],
+    history_by_claim: dict[str, list[dict[str, str]]],
+    *,
+    templates_dir: Path = TEMPLATES_DIR,
+) -> dict[str, str]:
+    """Append a deterministic History section comparing original and overlay verdicts."""
+    if not history_by_claim:
+        return rendered
+
+    updated = dict(rendered)
+    md_env = Environment(
+        loader=FileSystemLoader(str(templates_dir)),
+        autoescape=False,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    html_env = Environment(
+        loader=FileSystemLoader(str(templates_dir)),
+        autoescape=select_autoescape(["html", "j2"]),
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+
+    if "report.md" in updated:
+        history_md = md_env.get_template("history.md.j2").render(history_by_claim=history_by_claim)
+        updated["report.md"] = updated["report.md"].rstrip() + "\n\n" + history_md.strip() + "\n"
+
+    if "report.html" in updated:
+        history_html = html_env.get_template("history.html.j2").render(
+            history_by_claim=history_by_claim
+        )
+        doc = updated["report.html"]
+        closing = "</body>"
+        idx = doc.rfind(closing)
+        if idx != -1:
+            updated["report.html"] = f"{doc[:idx]}{history_html.strip()}\n{doc[idx:]}"
+        else:
+            updated["report.html"] = f"{doc}\n{history_html.strip()}\n"
+
+    return updated

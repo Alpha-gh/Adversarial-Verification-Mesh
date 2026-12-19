@@ -8,6 +8,13 @@ from uuid import uuid4
 
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
+from mesh.orchestrator.overlays import (
+    OVERLAY_FILENAME,
+    OVERLAY_VERDICT_FILENAME,
+    STATUS_LOG_FILENAME,
+    OverlayState,
+    assert_overlay_transition,
+)
 from mesh.orchestrator.states import (
     InvalidTransitionError,
     JobState,
@@ -52,6 +59,23 @@ class JobArtifacts:
     def trace_path(self) -> Path:
         return self.root / "trace.jsonl"
 
+    @property
+    def status_log_path(self) -> Path:
+        return self.root / STATUS_LOG_FILENAME
+
+    @property
+    def overlays_dir(self) -> Path:
+        return self.root / "overlays"
+
+    def overlay_dir(self, overlay_id: str) -> Path:
+        return self.overlays_dir / overlay_id
+
+    def overlay_yaml_path(self, overlay_id: str) -> Path:
+        return self.overlay_dir(overlay_id) / OVERLAY_FILENAME
+
+    def overlay_verdict_path(self, overlay_id: str) -> Path:
+        return self.overlay_dir(overlay_id) / OVERLAY_VERDICT_FILENAME
+
     def ensure_dirs(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         self.runs_subdir.mkdir(parents=True, exist_ok=True)
@@ -82,6 +106,29 @@ class JobRecord(SQLModel, table=True):
     @property
     def artifacts(self) -> JobArtifacts:
         return JobArtifacts(Path(self.artifact_dir))
+
+
+class OverlayRecord(SQLModel, table=True):
+    """Persisted metadata and lifecycle state for an author overlay."""
+
+    __tablename__ = "overlays"
+
+    overlay_id: str = Field(primary_key=True)
+    job_id: str = Field(index=True)
+    claim_id: str
+    overlay_hash: str
+    state: str = Field(default=OverlayState.SUBMITTED.value)
+    overlay_path: str
+    verdict_path: str | None = Field(default=None)
+    submitted_by: str
+    decided_by: str | None = Field(default=None)
+    decision_reason: str | None = Field(default=None)
+    created_at: str
+    updated_at: str
+
+    @property
+    def overlay_state(self) -> OverlayState:
+        return OverlayState(self.state)
 
 
 class JobStore:
@@ -232,6 +279,95 @@ class JobStore:
         """Persist a pre-populated JobRecord (used by recovery/crash tests)."""
         record.artifacts.ensure_dirs()
         with Session(self._engine) as session:
+            session.add(record)
+            session.commit()
+            session.refresh(record)
+        return record
+
+    def create_overlay(
+        self,
+        *,
+        job_id: str,
+        claim_id: str,
+        overlay_hash: str,
+        overlay_path: Path,
+        submitted_by: str,
+        overlay_id: str | None = None,
+    ) -> OverlayRecord:
+        resolved_id = overlay_id or f"ovl-{uuid4().hex[:10]}"
+        now = utc_now_iso()
+        record = OverlayRecord(
+            overlay_id=resolved_id,
+            job_id=job_id,
+            claim_id=claim_id,
+            overlay_hash=overlay_hash,
+            state=OverlayState.SUBMITTED.value,
+            overlay_path=str(overlay_path),
+            submitted_by=submitted_by,
+            created_at=now,
+            updated_at=now,
+        )
+        with Session(self._engine) as session:
+            session.add(record)
+            session.commit()
+            session.refresh(record)
+        return record
+
+    def get_overlay(self, overlay_id: str) -> OverlayRecord | None:
+        with Session(self._engine) as session:
+            return session.get(OverlayRecord, overlay_id)
+
+    def require_overlay(self, overlay_id: str) -> OverlayRecord:
+        record = self.get_overlay(overlay_id)
+        if record is None:
+            msg = f"Overlay not found: {overlay_id}"
+            raise KeyError(msg)
+        return record
+
+    def list_overlays(self, job_id: str | None = None) -> list[OverlayRecord]:
+        with Session(self._engine) as session:
+            stmt = select(OverlayRecord)
+            if job_id is not None:
+                stmt = stmt.where(OverlayRecord.job_id == job_id)
+            return list(session.exec(stmt).all())
+
+    def set_overlay_path(self, overlay_id: str, overlay_path: Path) -> OverlayRecord:
+        with Session(self._engine) as session:
+            record = session.get(OverlayRecord, overlay_id)
+            if record is None:
+                msg = f"Overlay not found: {overlay_id}"
+                raise KeyError(msg)
+            record.overlay_path = str(overlay_path)
+            record.updated_at = utc_now_iso()
+            session.add(record)
+            session.commit()
+            session.refresh(record)
+        return record
+
+    def transition_overlay(
+        self,
+        overlay_id: str,
+        to_state: OverlayState,
+        *,
+        decided_by: str | None = None,
+        decision_reason: str | None = None,
+        verdict_path: Path | None = None,
+    ) -> OverlayRecord:
+        with Session(self._engine) as session:
+            record = session.get(OverlayRecord, overlay_id)
+            if record is None:
+                msg = f"Overlay not found: {overlay_id}"
+                raise KeyError(msg)
+            current = OverlayState(record.state)
+            assert_overlay_transition(current, to_state)
+            record.state = to_state.value
+            record.updated_at = utc_now_iso()
+            if decided_by is not None:
+                record.decided_by = decided_by
+            if decision_reason is not None:
+                record.decision_reason = redact_secrets(decision_reason)
+            if verdict_path is not None:
+                record.verdict_path = str(verdict_path)
             session.add(record)
             session.commit()
             session.refresh(record)

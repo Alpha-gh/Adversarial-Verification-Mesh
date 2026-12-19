@@ -8,10 +8,13 @@ version = "0.1.0"
 description = "Deterministic Claim-to-Code Reproducibility Mesh"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "fastapi>=0.115.0",
     "jsonschema>=4.23.0",
     "pydantic>=2.9.0",
     "pyyaml>=6.0.2",
+    "sqlmodel>=0.0.22",
     "typer>=0.12.5",
+    "uvicorn>=0.32.0",
 ]
 
 [project.scripts]
@@ -19,6 +22,7 @@ mesh = "mesh.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.27.0",
     "import-linter>=2.1",
     "mypy>=1.13.0",
     "pre-commit>=4.0.0",

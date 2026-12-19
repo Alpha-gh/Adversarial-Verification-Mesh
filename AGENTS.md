@@ -13,9 +13,9 @@ Runtime: Python 3.11 only, `uv`, package `mesh` under `src/mesh`.
 ## Ownership Table
 | Owner | Directories | Branch prefix |
 |---|---|---|
-| Member A (Stage 1: Extraction & LLM) | `src/mesh/llm`, `src/mesh/ingest`, `src/mesh/extractor`, `tests/stage1`, `benchmark/gold_claims` | `a/...` |
-| Member B (Stage 2: Sandbox & Judge) | `src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos` | `b/...` |
-| Member C (Platform, Reporting, Eval, Integration) | `src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`, root config (`pyproject.toml`, `uv.lock`, `.github/`, `CODEOWNERS`, `AGENTS.md`, `.agents/`, `contracts/`) | `c/...` |
+| Member A — Rishow Kunwar (Stage 1: Extraction & LLM) | `src/mesh/llm`, `src/mesh/ingest`, `src/mesh/extractor`, `tests/stage1`, `benchmark/gold_claims` | `a/...` |
+| Member B — Arnab Patra (Stage 2: Sandbox & Judge) | `src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos` | `b/...` |
+| Member C — Arghyadeep Ghosh (Platform, Reporting, Eval, Integration) | `src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`, root config (`pyproject.toml`, `uv.lock`, `.github/`, `CODEOWNERS`, `AGENTS.md`, `.agents/`, `contracts/`) | `c/...` |
 | Shared | `benchmark/cases`, `fixtures/` (excluding `fixtures/repos`), `docs/` | Coordinate PR |
 
 ## Check Commands

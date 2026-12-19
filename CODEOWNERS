@@ -1,5 +1,7 @@
 # Directory ownership matching project_context.md section 6.
-# Replace @MEMBER_A / @MEMBER_B / @MEMBER_C with real GitHub usernames.
+# Member A: Rishow Kunwar  -> replace @MEMBER_A with GitHub @handle
+# Member B: Arnab Patra    -> replace @MEMBER_B with GitHub @handle
+# Member C: Arghyadeep Ghosh -> replace @MEMBER_C with GitHub @handle
 
 # Root / platform files (Member C)
 /pyproject.toml          @MEMBER_C

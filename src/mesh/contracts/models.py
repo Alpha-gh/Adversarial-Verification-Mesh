@@ -1,0 +1,235 @@
+"""Pydantic v2 contract models for mesh v0.1 (frozen)."""
+
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from mesh.contracts.enums import (
+    VERDICT_REASON_CODES,
+    BenchmarkCategory,
+    OutputKind,
+    ReasonCode,
+    ToleranceMode,
+    VerdictKind,
+)
+
+SchemaVersion = Literal["1.0"]
+
+
+class _ContractModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PaperInfo(_ContractModel):
+    """Paper-level metadata stored on ClaimsFile."""
+
+    arxiv_id: str
+    title: str
+
+
+class RepoRef(_ContractModel):
+    """Public GitHub repository reference pinned to a commit SHA."""
+
+    url: str
+    commit: str
+
+
+class SkippedItem(_ContractModel):
+    """Item Stage 1 found but could not hand to Stage 2."""
+
+    hint: str
+    reason_code: ReasonCode
+
+    @model_validator(mode="after")
+    def _check_unverifiable_reason_code(self) -> Self:
+        allowed = VERDICT_REASON_CODES[VerdictKind.UNVERIFIABLE_NO_ARTIFACTS]
+        if self.reason_code not in allowed:
+            msg = (
+                f"SkippedItem reason_code {self.reason_code!r} must be an "
+                f"UNVERIFIABLE_NO_ARTIFACTS reason code: {sorted(allowed)}"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class ExtractionTrace(_ContractModel):
+    """Trace metadata for Stage 1 extraction."""
+
+    model: str
+    prompt_hash: str
+    tokens: int = Field(ge=0)
+    cost: float = Field(ge=0.0)
+
+
+class PaperRef(_ContractModel):
+    """Exact table cell reference inside the source paper."""
+
+    table: str
+    row_label: str
+    column_label: str
+    cell_text: str
+    cell_unit: str
+
+
+class Tolerance(_ContractModel):
+    """Tolerance mode and threshold applied when comparing measured vs reported."""
+
+    mode: ToleranceMode
+    value: float = Field(ge=0.0)
+
+
+class OutputSpec(_ContractModel):
+    """How Stage 2 parses the target metric from command output."""
+
+    kind: OutputKind
+    pattern: str
+
+
+class EntrySpec(_ContractModel):
+    """Allowlisted command specification executed in Stage 2."""
+
+    argv: list[str]
+    cwd: str
+    timeout_s: int = Field(gt=0)
+    seed: int | None
+    deterministic: bool
+    output: OutputSpec
+
+
+class NeedsSpec(_ContractModel):
+    """Hardware and external artifact requirements for running a claim."""
+
+    gpu: bool
+    artifacts: list[str]
+
+
+class Provenance(_ContractModel):
+    """Model provenance recorded for an extracted claim."""
+
+    model: str
+    prompt_hash: str
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+class Claim(_ContractModel):
+    """Single reproducible numeric claim extracted from a paper table cell."""
+
+    schema_version: SchemaVersion
+    claim_id: str
+    paper_ref: PaperRef
+    dataset: str
+    metric: str
+    reported: float
+    reported_resolution: float = Field(gt=0.0)
+    tolerance: Tolerance
+    entry: EntrySpec
+    needs: NeedsSpec
+    provenance: Provenance
+
+
+class ClaimsFile(_ContractModel):
+    """Stage 1 output contract consumed by the orchestrator and Stage 2."""
+
+    schema_version: SchemaVersion
+    paper: PaperInfo
+    repo: RepoRef | None
+    claims: list[Claim]
+    skipped: list[SkippedItem]
+    extraction_trace: ExtractionTrace
+
+
+class RunRecord(_ContractModel):
+    """Execution telemetry for a single sandbox run."""
+
+    exit_code: int
+    wall_s: float = Field(ge=0.0)
+    peak_mem_mb: float = Field(ge=0.0)
+    log_uri: str
+
+
+class EnvSnapshot(_ContractModel):
+    """Environment snapshot captured during Stage 2 execution."""
+
+    image_digest: str
+    python: str
+    packages: dict[str, str]
+    commit: str
+
+
+class Verdict(_ContractModel):
+    """Stage 2 output contract for a single claim or skipped item."""
+
+    schema_version: SchemaVersion
+    claim_id: str
+    verdict: VerdictKind
+    reason_code: ReasonCode
+    reported: float | None
+    measured_runs: list[float]
+    measured_agg: float | None
+    delta: float | None
+    tolerance_applied: Tolerance | None
+    commands_run: list[list[str]]
+    runs: list[RunRecord]
+    env: EnvSnapshot
+    seed: int | None
+    traceback: str | None
+    judge_version: str
+
+    @model_validator(mode="after")
+    def _check_reason_code_matches_verdict(self) -> Self:
+        allowed = VERDICT_REASON_CODES[self.verdict]
+        if self.reason_code not in allowed:
+            msg = (
+                f"reason_code {self.reason_code!r} is invalid for verdict "
+                f"{self.verdict!r}; allowed: {sorted(allowed)}"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class VerdictsFile(_ContractModel):
+    """Wrapper around Stage 2 verdicts plus minimal job metadata."""
+
+    schema_version: SchemaVersion
+    job_id: str
+    arxiv_id: str
+    created_at: str
+    verdicts: list[Verdict]
+
+
+class BenchmarkCase(_ContractModel):
+    """Evaluation harness case definition."""
+
+    schema_version: SchemaVersion
+    case_id: str
+    description: str
+    category: BenchmarkCategory
+    repo: RepoRef | str
+    claim: Claim | str
+    mutation: str | None
+    expected_verdict: VerdictKind
+    expected_reason_code: ReasonCode
+
+    @model_validator(mode="after")
+    def _check_expected_reason_code_matches_verdict(self) -> Self:
+        allowed = VERDICT_REASON_CODES[self.expected_verdict]
+        if self.expected_reason_code not in allowed:
+            msg = (
+                f"expected_reason_code {self.expected_reason_code!r} is invalid for "
+                f"expected_verdict {self.expected_verdict!r}; allowed: {sorted(allowed)}"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class RunConfig(_ContractModel):
+    """Runtime limits, caching, and network policy passed to ClaimRunner."""
+
+    timeout_s: int = Field(gt=0)
+    n_runs: int = Field(ge=1)
+    cache_dir: str
+    max_cpus: float = Field(gt=0.0)
+    max_mem_mb: int = Field(gt=0)
+    pids_limit: int = Field(gt=0)
+    allowlist_hosts: list[str]
+    offline_phase_b: bool = True

@@ -1,0 +1,257 @@
+{
+  "$defs": {
+    "EntrySpec": {
+      "additionalProperties": false,
+      "description": "Allowlisted command specification executed in Stage 2.",
+      "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Argv",
+          "type": "array"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "deterministic": {
+          "title": "Deterministic",
+          "type": "boolean"
+        },
+        "output": {
+          "$ref": "#/$defs/OutputSpec"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Seed"
+        },
+        "timeout_s": {
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "argv",
+        "cwd",
+        "timeout_s",
+        "seed",
+        "deterministic",
+        "output"
+      ],
+      "title": "EntrySpec",
+      "type": "object"
+    },
+    "NeedsSpec": {
+      "additionalProperties": false,
+      "description": "Hardware and external artifact requirements for running a claim.",
+      "properties": {
+        "artifacts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Artifacts",
+          "type": "array"
+        },
+        "gpu": {
+          "title": "Gpu",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "gpu",
+        "artifacts"
+      ],
+      "title": "NeedsSpec",
+      "type": "object"
+    },
+    "OutputKind": {
+      "description": "Supported parsers for extracting measured metric values.",
+      "enum": [
+        "regex",
+        "jsonpath",
+        "csv_cell"
+      ],
+      "title": "OutputKind",
+      "type": "string"
+    },
+    "OutputSpec": {
+      "additionalProperties": false,
+      "description": "How Stage 2 parses the target metric from command output.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/OutputKind"
+        },
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pattern"
+      ],
+      "title": "OutputSpec",
+      "type": "object"
+    },
+    "PaperRef": {
+      "additionalProperties": false,
+      "description": "Exact table cell reference inside the source paper.",
+      "properties": {
+        "cell_text": {
+          "title": "Cell Text",
+          "type": "string"
+        },
+        "cell_unit": {
+          "title": "Cell Unit",
+          "type": "string"
+        },
+        "column_label": {
+          "title": "Column Label",
+          "type": "string"
+        },
+        "row_label": {
+          "title": "Row Label",
+          "type": "string"
+        },
+        "table": {
+          "title": "Table",
+          "type": "string"
+        }
+      },
+      "required": [
+        "table",
+        "row_label",
+        "column_label",
+        "cell_text",
+        "cell_unit"
+      ],
+      "title": "PaperRef",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "description": "Model provenance recorded for an extracted claim.",
+      "properties": {
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt_hash": {
+          "title": "Prompt Hash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "prompt_hash",
+        "confidence"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Tolerance": {
+      "additionalProperties": false,
+      "description": "Tolerance mode and threshold applied when comparing measured vs reported.",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/ToleranceMode"
+        },
+        "value": {
+          "minimum": 0.0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mode",
+        "value"
+      ],
+      "title": "Tolerance",
+      "type": "object"
+    },
+    "ToleranceMode": {
+      "description": "Supported tolerance comparison modes.",
+      "enum": [
+        "abs",
+        "rel"
+      ],
+      "title": "ToleranceMode",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Single reproducible numeric claim extracted from a paper table cell.",
+  "properties": {
+    "claim_id": {
+      "title": "Claim Id",
+      "type": "string"
+    },
+    "dataset": {
+      "title": "Dataset",
+      "type": "string"
+    },
+    "entry": {
+      "$ref": "#/$defs/EntrySpec"
+    },
+    "metric": {
+      "title": "Metric",
+      "type": "string"
+    },
+    "needs": {
+      "$ref": "#/$defs/NeedsSpec"
+    },
+    "paper_ref": {
+      "$ref": "#/$defs/PaperRef"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "reported": {
+      "title": "Reported",
+      "type": "number"
+    },
+    "reported_resolution": {
+      "exclusiveMinimum": 0.0,
+      "title": "Reported Resolution",
+      "type": "number"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "tolerance": {
+      "$ref": "#/$defs/Tolerance"
+    }
+  },
+  "required": [
+    "schema_version",
+    "claim_id",
+    "paper_ref",
+    "dataset",
+    "metric",
+    "reported",
+    "reported_resolution",
+    "tolerance",
+    "entry",
+    "needs",
+    "provenance"
+  ],
+  "title": "Claim",
+  "type": "object"
+}

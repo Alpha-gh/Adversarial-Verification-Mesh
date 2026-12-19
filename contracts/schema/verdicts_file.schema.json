@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "EnvSnapshot": {
+      "additionalProperties": false,
+      "description": "Environment snapshot captured during Stage 2 execution.",
+      "properties": {
+        "commit": {
+          "title": "Commit",
+          "type": "string"
+        },
+        "image_digest": {
+          "title": "Image Digest",
+          "type": "string"
+        },
+        "packages": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Packages",
+          "type": "object"
+        },
+        "python": {
+          "title": "Python",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image_digest",
+        "python",
+        "packages",
+        "commit"
+      ],
+      "title": "EnvSnapshot",
+      "type": "object"
+    },
+    "ReasonCode": {
+      "description": "Reason codes permitted within each verdict category.",
+      "enum": [
+        "IN_BAND",
+        "EXACT",
+        "OUTSIDE_BAND",
+        "DEP_INSTALL_FAILED",
+        "IMPORT_ERROR",
+        "MISSING_FLAG",
+        "ENTRYPOINT_NOT_FOUND",
+        "RUNTIME_ERROR",
+        "NO_REPO",
+        "PRIVATE_DATA",
+        "GPU_REQUIRED",
+        "TIMEOUT",
+        "OOM",
+        "METRIC_NOT_FOUND"
+      ],
+      "title": "ReasonCode",
+      "type": "string"
+    },
+    "RunRecord": {
+      "additionalProperties": false,
+      "description": "Execution telemetry for a single sandbox run.",
+      "properties": {
+        "exit_code": {
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "log_uri": {
+          "title": "Log Uri",
+          "type": "string"
+        },
+        "peak_mem_mb": {
+          "minimum": 0.0,
+          "title": "Peak Mem Mb",
+          "type": "number"
+        },
+        "wall_s": {
+          "minimum": 0.0,
+          "title": "Wall S",
+          "type": "number"
+        }
+      },
+      "required": [
+        "exit_code",
+        "wall_s",
+        "peak_mem_mb",
+        "log_uri"
+      ],
+      "title": "RunRecord",
+      "type": "object"
+    },
+    "Tolerance": {
+      "additionalProperties": false,
+      "description": "Tolerance mode and threshold applied when comparing measured vs reported.",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/ToleranceMode"
+        },
+        "value": {
+          "minimum": 0.0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mode",
+        "value"
+      ],
+      "title": "Tolerance",
+      "type": "object"
+    },
+    "ToleranceMode": {
+      "description": "Supported tolerance comparison modes.",
+      "enum": [
+        "abs",
+        "rel"
+      ],
+      "title": "ToleranceMode",
+      "type": "string"
+    },
+    "Verdict": {
+      "additionalProperties": false,
+      "description": "Stage 2 output contract for a single claim or skipped item.",
+      "properties": {
+        "claim_id": {
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "commands_run": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Commands Run",
+          "type": "array"
+        },
+        "delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Delta"
+        },
+        "env": {
+          "$ref": "#/$defs/EnvSnapshot"
+        },
+        "judge_version": {
+          "title": "Judge Version",
+          "type": "string"
+        },
+        "measured_agg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Measured Agg"
+        },
+        "measured_runs": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Measured Runs",
+          "type": "array"
+        },
+        "reason_code": {
+          "$ref": "#/$defs/ReasonCode"
+        },
+        "reported": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reported"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/RunRecord"
+          },
+          "title": "Runs",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Seed"
+        },
+        "tolerance_applied": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tolerance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "traceback": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Traceback"
+        },
+        "verdict": {
+          "$ref": "#/$defs/VerdictKind"
+        }
+      },
+      "required": [
+        "schema_version",
+        "claim_id",
+        "verdict",
+        "reason_code",
+        "reported",
+        "measured_runs",
+        "measured_agg",
+        "delta",
+        "tolerance_applied",
+        "commands_run",
+        "runs",
+        "env",
+        "seed",
+        "traceback",
+        "judge_version"
+      ],
+      "title": "Verdict",
+      "type": "object"
+    },
+    "VerdictKind": {
+      "description": "The four valid reproducibility verdicts.",
+      "enum": [
+        "MATCH_WITHIN_TOLERANCE",
+        "MISMATCH",
+        "BUILD_FAILED",
+        "UNVERIFIABLE_NO_ARTIFACTS"
+      ],
+      "title": "VerdictKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Wrapper around Stage 2 verdicts plus minimal job metadata.",
+  "properties": {
+    "arxiv_id": {
+      "title": "Arxiv Id",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "verdicts": {
+      "items": {
+        "$ref": "#/$defs/Verdict"
+      },
+      "title": "Verdicts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "job_id",
+    "arxiv_id",
+    "created_at",
+    "verdicts"
+  ],
+  "title": "VerdictsFile",
+  "type": "object"
+}

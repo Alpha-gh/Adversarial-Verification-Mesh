@@ -1,0 +1,138 @@
+{
+  "schema_version": "1.0",
+  "job_id": "fixture-job-0001",
+  "arxiv_id": "2401.01234v2",
+  "created_at": "2026-12-19T12:00:00Z",
+  "verdicts": [
+    {
+      "schema_version": "1.0",
+      "claim_id": "arxiv:2401.01234v2#tab2.r1.c2",
+      "verdict": "MATCH_WITHIN_TOLERANCE",
+      "reason_code": "IN_BAND",
+      "reported": 0.885,
+      "measured_runs": [0.884],
+      "measured_agg": 0.884,
+      "delta": -0.001,
+      "tolerance_applied": {
+        "mode": "abs",
+        "value": 0.005
+      },
+      "commands_run": [
+        ["pip", "install", "-r", "requirements.txt"],
+        ["python", "eval.py", "--ckpt", "baseline.pt"]
+      ],
+      "runs": [
+        {
+          "exit_code": 0,
+          "wall_s": 18.4,
+          "peak_mem_mb": 512.0,
+          "log_uri": "runs/fixture-job-0001/match/stdout.txt"
+        }
+      ],
+      "env": {
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "python": "3.11.15",
+        "packages": {
+          "torch": "2.3.1"
+        },
+        "commit": "9f3c2ab1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9"
+      },
+      "seed": 42,
+      "traceback": null,
+      "judge_version": "0.1.0"
+    },
+    {
+      "schema_version": "1.0",
+      "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+      "verdict": "MISMATCH",
+      "reason_code": "OUTSIDE_BAND",
+      "reported": 0.912,
+      "measured_runs": [0.864, 0.865, 0.863],
+      "measured_agg": 0.864,
+      "delta": -0.048,
+      "tolerance_applied": {
+        "mode": "abs",
+        "value": 0.005
+      },
+      "commands_run": [
+        ["pip", "install", "-r", "requirements.txt"],
+        ["python", "eval.py", "--ckpt", "resnet20.pt"]
+      ],
+      "runs": [
+        {
+          "exit_code": 0,
+          "wall_s": 42.1,
+          "peak_mem_mb": 768.0,
+          "log_uri": "runs/fixture-job-0001/mismatch/stdout.txt"
+        }
+      ],
+      "env": {
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "python": "3.11.15",
+        "packages": {
+          "torch": "2.3.1"
+        },
+        "commit": "9f3c2ab1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9"
+      },
+      "seed": 42,
+      "traceback": null,
+      "judge_version": "0.1.0"
+    },
+    {
+      "schema_version": "1.0",
+      "claim_id": "arxiv:2401.01234v2#tab3.r2.c1",
+      "verdict": "BUILD_FAILED",
+      "reason_code": "IMPORT_ERROR",
+      "reported": 0.754,
+      "measured_runs": [],
+      "measured_agg": null,
+      "delta": null,
+      "tolerance_applied": null,
+      "commands_run": [
+        ["pip", "install", "-r", "requirements.txt"],
+        ["python", "eval.py", "--ckpt", "ablation.pt"]
+      ],
+      "runs": [
+        {
+          "exit_code": 1,
+          "wall_s": 3.2,
+          "peak_mem_mb": 128.0,
+          "log_uri": "runs/fixture-job-0001/build_failed/stderr.txt"
+        }
+      ],
+      "env": {
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "python": "3.11.15",
+        "packages": {
+          "torch": "2.3.1"
+        },
+        "commit": "9f3c2ab1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9"
+      },
+      "seed": null,
+      "traceback": "ModuleNotFoundError: No module named 'timm'",
+      "judge_version": "0.1.0"
+    },
+    {
+      "schema_version": "1.0",
+      "claim_id": "arxiv:2401.01234v2#skipped.0",
+      "verdict": "UNVERIFIABLE_NO_ARTIFACTS",
+      "reason_code": "NO_REPO",
+      "reported": null,
+      "measured_runs": [],
+      "measured_agg": null,
+      "delta": null,
+      "tolerance_applied": null,
+      "commands_run": [],
+      "runs": [],
+      "env": {
+        "image_digest": "none",
+        "python": "3.11.15",
+        "packages": {},
+        "commit": "none"
+      },
+      "seed": null,
+      "traceback": null,
+      "judge_version": "0.1.0"
+    }
+  ]
+}

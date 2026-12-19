@@ -52,8 +52,9 @@ def test_api_create_status_and_report_lifecycle(tmp_path: Path) -> None:
 
     md_resp = client.get(f"/jobs/{job_id}/report?format=md")
     assert md_resp.status_code == 200
-    assert "Mesh Report (placeholder)" in md_resp.text
+    assert "Reproducibility Diff:" in md_resp.text
+    assert "Source**:" in md_resp.text
 
     html_resp = client.get(f"/jobs/{job_id}/report?format=html")
     assert html_resp.status_code == 200
-    assert "<html>" in html_resp.text
+    assert "<html" in html_resp.text

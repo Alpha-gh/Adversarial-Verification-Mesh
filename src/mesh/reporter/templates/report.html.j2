@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Reproducibility Diff - {{ paper.arxiv_id }}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; max-width: 920px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+    h1 { margin-bottom: 0.25rem; }
+    .meta { color: #4b5563; margin: 0.15rem 0; }
+    .source { color: #374151; font-weight: 500; margin: 0.25rem 0 1rem; }
+    .summary { background: #f3f4f6; padding: 0.75rem 1rem; border-radius: 6px; margin: 1rem 0 1.5rem; }
+    .card { border: 1px solid #d1d5db; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
+    .card.MATCH_WITHIN_TOLERANCE { border-left: 5px solid #15803d; }
+    .card.MISMATCH { border-left: 5px solid #b45309; }
+    .card.BUILD_FAILED { border-left: 5px solid #b91c1c; }
+    .card.UNVERIFIABLE_NO_ARTIFACTS { border-left: 5px solid #6b7280; }
+    .badge { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 4px; background: #e5e7eb; }
+    pre { background: #111827; color: #f9fafb; padding: 0.75rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+    code { background: #f3f4f6; padding: 0.1rem 0.25rem; border-radius: 3px; font-size: 0.9em; }
+    ul { margin: 0.4rem 0; padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <h1>Reproducibility Diff: {{ paper.title }}</h1>
+  <p class="meta"><strong>Paper:</strong> arXiv:{{ paper.arxiv_id }}</p>
+  {% if repo %}
+  <p class="meta"><strong>Repository:</strong> {{ repo.url }} (<code>{{ repo.commit }}</code>)</p>
+  {% else %}
+  <p class="meta"><strong>Repository:</strong> none provided</p>
+  {% endif %}
+  <div class="summary">
+    <strong>Verdict summary:</strong>
+    {{ summary.MATCH_WITHIN_TOLERANCE }} match,
+    {{ summary.MISMATCH }} mismatch,
+    {{ summary.BUILD_FAILED }} build failed,
+    {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} unverifiable (skipped, not a penalty)
+  </div>
+
+  <h2>Claims &amp; Verdicts</h2>
+  {% for item in entries %}
+  <section class="card {{ item.verdict.verdict.value }}">
+    <h3>{{ item.verdict.claim_id }} <span class="badge">{{ item.verdict.verdict.value }} / {{ item.verdict.reason_code.value }}</span></h3>
+    {% if item.verdict.verdict.value == "MATCH_WITHIN_TOLERANCE" %}
+    <p><strong>Status:</strong> Measured result aligns within the tolerance band.</p>
+    {% elif item.verdict.verdict.value == "MISMATCH" %}
+    <p><strong>Status:</strong> Measured runs fell outside the tolerance band (delta: <strong>{{ item.delta_display }}</strong>).</p>
+    {% elif item.verdict.verdict.value == "BUILD_FAILED" %}
+    <p><strong>Status:</strong> Execution did not complete cleanly; see traceback and environment details below.</p>
+    {% else %}
+    <p><strong>Status:</strong> Skipped and not a penalty (<code>{{ item.verdict.reason_code.value }}</code>).</p>
+    {% endif %}
+    <ul>
+      {% if item.claim %}
+      <li><strong>Paper cell:</strong> {{ item.claim.paper_ref.table }} | row <code>{{ item.claim.paper_ref.row_label }}</code> | column <code>{{ item.claim.paper_ref.column_label }}</code> | text <code>{{ item.claim.paper_ref.cell_text }}</code> ({{ item.claim.paper_ref.cell_unit }})</li>
+      <li><strong>Dataset / Metric:</strong> {{ item.claim.dataset }} / {{ item.claim.metric }}</li>
+      {% elif item.skipped_hint %}
+      <li><strong>Skipped note:</strong> {{ item.skipped_hint }}</li>
+      {% endif %}
+      <li><strong>Reported vs Measured vs Delta:</strong> reported <code>{{ item.reported_display }}</code> | measured <code>{{ item.measured_display }}</code> | delta <code>{{ item.delta_display }}</code></li>
+      {% if item.verdict.measured_runs %}
+      <li><strong>Measured runs:</strong> {{ item.measured_runs_display }}</li>
+      {% endif %}
+      {% if item.verdict.tolerance_applied %}
+      <li><strong>Tolerance applied:</strong> {{ item.verdict.tolerance_applied.mode.value }} <code>{{ item.verdict.tolerance_applied.value }}</code></li>
+      {% endif %}
+      <li><strong>Seed:</strong> {{ item.seed_display }}</li>
+      <li><strong>Commands run:</strong>
+        {% if item.commands_display %}
+        <ul>
+          {% for cmd in item.commands_display %}
+          <li><code>{{ cmd }}</code></li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        none
+        {% endif %}
+      </li>
+      <li><strong>Environment:</strong> image <code>{{ item.verdict.env.image_digest }}</code> | python <code>{{ item.verdict.env.python }}</code> | commit <code>{{ item.verdict.env.commit }}</code></li>
+      <li><strong>Key packages:</strong> {{ item.packages_display }}</li>
+      <li><strong>Judge version:</strong> <code>{{ item.verdict.judge_version }}</code></li>
+      <li><strong>Log excerpt:</strong> {{ item.log_excerpt }}</li>
+    </ul>
+    {% if item.verdict.verdict.value == "BUILD_FAILED" and item.verdict.traceback %}
+    <h4>Traceback</h4>
+    <pre>{{ item.verdict.traceback }}</pre>
+    {% endif %}
+    {% if item.hypotheses %}
+    <h4>Likely-Cause Hypotheses</h4>
+    <ul>
+      {% for rule in item.hypotheses %}
+      <li><strong>[{{ rule.rule_id }}]</strong> {{ rule.hypothesis }} <em>{{ rule.next_step }}</em></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endfor %}
+</body>
+</html>

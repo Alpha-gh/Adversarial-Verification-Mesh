@@ -31,9 +31,11 @@ from mesh.orchestrator.settings import MeshSettings, load_stage
 from mesh.orchestrator.states import (
     JobState,
     append_trace_event,
+    read_trace_events,
     utc_now_iso,
 )
 from mesh.orchestrator.store import JobRecord, JobStore
+from mesh.reporter import format_source_line, inject_source_header
 
 JUDGE_VERSION = "0.1.0"
 
@@ -368,6 +370,13 @@ class Orchestrator:
         except Exception as exc:
             self._fail(job_id, "REPORTER_ERROR", str(exc))
             raise
+
+        source_line = format_source_line(
+            arxiv_url=job.arxiv_url,
+            arxiv_id=job.arxiv_id,
+            trace_events=read_trace_events(job.artifacts.trace_path),
+        )
+        rendered = inject_source_header(rendered, source_line)
 
         written: dict[str, Path] = {}
         for filename, content in rendered.items():

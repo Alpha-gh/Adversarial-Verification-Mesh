@@ -9,6 +9,7 @@ description = "Deterministic Claim-to-Code Reproducibility Mesh"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "fastapi>=0.115.0",
+    "jinja2>=3.1.4",
     "jsonschema>=4.23.0",
     "pydantic>=2.9.0",
     "pypdf>=5.0.0",

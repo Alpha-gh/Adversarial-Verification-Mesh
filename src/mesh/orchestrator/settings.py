@@ -22,7 +22,7 @@ DEFAULT_ALLOWLIST_HOSTS = [
 
 DEFAULT_EXTRACTOR_SPEC = "mesh.orchestrator.stubs:FakeClaimExtractor"
 DEFAULT_RUNNER_SPEC = "mesh.orchestrator.stubs:FakeClaimRunner"
-DEFAULT_REPORTER_SPEC = "mesh.orchestrator.stubs:PlaceholderReporter"
+DEFAULT_REPORTER_SPEC = "mesh.reporter:MeshReporter"
 
 T = TypeVar("T")
 

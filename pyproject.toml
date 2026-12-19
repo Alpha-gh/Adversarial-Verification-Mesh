@@ -8,8 +8,10 @@ version = "0.1.0"
 description = "Deterministic Claim-to-Code Reproducibility Mesh"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "docker>=7.1.0",
     "fastapi>=0.115.0",
     "jinja2>=3.1.4",
+    "jsonpath-ng>=1.6.0",
     "jsonschema>=4.23.0",
     "pydantic>=2.9.0",
     "pypdf>=5.0.0",
@@ -26,11 +28,13 @@ mesh = "mesh.cli:app"
 [dependency-groups]
 dev = [
     "httpx>=0.27.0",
+    "hypothesis>=6.100.0",
     "import-linter>=2.1",
     "mypy>=1.13.0",
     "pre-commit>=4.0.0",
     "pytest>=8.3.0",
     "ruff>=0.8.0",
+    "types-docker>=7.1.0",
     "types-jsonschema>=4.23.0",
     "types-pyyaml>=6.0.12",
 ]
@@ -45,6 +49,9 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["docker"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -62,6 +69,10 @@ packages = ["mesh"]
 module = ["mesh.contracts", "mesh.contracts.*"]
 strict = true
 disallow_any_unimported = true
+
+[[tool.mypy.overrides]]
+module = ["jsonpath_ng", "jsonpath_ng.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

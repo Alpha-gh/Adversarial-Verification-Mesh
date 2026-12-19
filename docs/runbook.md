@@ -52,6 +52,18 @@ Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MA
   - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report?format=md|html`
   - `POST /jobs/{job_id}/overlays`, `GET /jobs/{job_id}/overlays`, `POST /overlays/{overlay_id}/approve`, `POST /overlays/{overlay_id}/reject` (YAML-only; other content types return `415`)
 
+## Stage 2 Dependencies
+Added to `pyproject.toml` for Member B's Stage 2 sandbox runner and assertion judge:
+- **Runtime**:
+  - `docker` — Docker SDK for Python used to manage ephemeral two-phase sandbox containers.
+  - `jsonpath-ng` — JSONPath parser used by the judge to extract structured metric values from command output.
+- **Dev**:
+  - `hypothesis` — property-based testing library used for the tolerance engine.
+  - `types-docker` — mypy type stubs for the `docker` SDK.
+- **Tooling notes**:
+  - `[tool.mypy.overrides]` sets `ignore_missing_imports = true` for `jsonpath_ng` and `jsonpath_ng.*` because it ships no type stubs; strict mode on `mesh.contracts` is unchanged.
+  - `[tool.ruff.lint.isort]` sets `known-third-party = ["docker"]` so the repository's `docker/` folder is not mistaken for the third-party `docker` package.
+
 ## Database Schema Migrations
 The SQLite job store (`runs/mesh.db` by default) tracks its schema version using SQLite `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/mesh/orchestrator/migrations.py`):
 - **Legacy / older DBs**: before applying any pending migration, `mesh` creates a timestamped backup copy (`<stem>.backup-<YYYYMMDDTHHMMSSZ>.db`) via `sqlite3.Connection.backup()`, then applies ordered, idempotent migrations inside a transaction. Existing rows and artifact folders remain untouched.

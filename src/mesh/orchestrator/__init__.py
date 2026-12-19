@@ -8,6 +8,14 @@ from mesh.orchestrator.engine import (
     format_approval_summary,
     skipped_to_verdict,
 )
+from mesh.orchestrator.events import (
+    EVENTS_FILENAME,
+    KNOWN_EVENT_TYPES,
+    MAX_PAYLOAD_BYTES,
+    JsonlRunEventSink,
+    RunEventSink,
+    read_run_events,
+)
 from mesh.orchestrator.guard import (
     InvalidInputURLError,
     arxiv_id_to_abs_url,
@@ -78,6 +86,9 @@ __all__ = [
     "ALLOWED_OVERLAY_TRANSITIONS",
     "ALLOWED_TRANSITIONS",
     "CURRENT_SCHEMA_VERSION",
+    "EVENTS_FILENAME",
+    "KNOWN_EVENT_TYPES",
+    "MAX_PAYLOAD_BYTES",
     "OVERLAY_FILENAME",
     "OVERLAY_VERDICT_FILENAME",
     "STATUS_LOG_FILENAME",
@@ -93,6 +104,7 @@ __all__ = [
     "JobRecord",
     "JobState",
     "JobStore",
+    "JsonlRunEventSink",
     "MeshSettings",
     "Orchestrator",
     "OverlayRecord",
@@ -107,6 +119,7 @@ __all__ = [
     "PdfSettings",
     "PdfTooLargeError",
     "PublicConfirmationRequiredError",
+    "RunEventSink",
     "SchemaVersionMismatchError",
     "StageRegistry",
     "WorkerSettings",
@@ -125,6 +138,7 @@ __all__ = [
     "load_stage",
     "migrate_database",
     "parse_overlay_yaml",
+    "read_run_events",
     "read_status_events",
     "read_trace_events",
     "redact_env_map",

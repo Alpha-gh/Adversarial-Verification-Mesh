@@ -23,6 +23,7 @@ from mesh.orchestrator import (
     PdfTooLargeError,
     PublicConfirmationRequiredError,
     load_settings,
+    read_run_events,
     read_status_events,
     read_trace_events,
 )
@@ -76,6 +77,12 @@ class JobOverlaysResponse(BaseModel):
     job_id: str
     overlays: list[OverlayStatusResponse]
     status_log: list[dict[str, Any]]
+
+
+class JobEventsResponse(BaseModel):
+    job_id: str
+    since_seq: int | None
+    events: list[dict[str, Any]]
 
 
 def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
@@ -223,6 +230,17 @@ def create_app(
         if job is None:
             raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
         return _to_status_response(job)
+
+    @app.get("/jobs/{job_id}/events", response_model=JobEventsResponse)
+    def get_job_events(
+        job_id: str,
+        since_seq: int | None = Query(default=None, ge=0),
+    ) -> JobEventsResponse:
+        job = orch.store.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        events = read_run_events(job.artifacts.events_path, since_seq=since_seq)
+        return JobEventsResponse(job_id=job_id, since_seq=since_seq, events=events)
 
     @app.get("/jobs/{job_id}/report")
     def get_report(

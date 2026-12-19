@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import tomllib
 from collections.abc import Mapping
@@ -199,8 +200,33 @@ def load_settings(
         raise ConfigError(msg) from exc
 
 
-def load_stage(spec: str, expected_protocol: type[T]) -> T:
-    """Dynamically load a stage implementation from 'module.path:AttrName'."""
+def _callable_accepts_event_sink(target: Any) -> bool:
+    try:
+        sig = inspect.signature(target)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == "event_sink" and param.kind in {
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        }:
+            return True
+    return False
+
+
+def load_stage(
+    spec: str,
+    expected_protocol: type[T],
+    *,
+    event_sink: Any = None,
+) -> T:
+    """Dynamically load a stage implementation from 'module.path:AttrName'.
+
+    When event_sink is provided and the target callable accepts an event_sink keyword
+    argument (or **kwargs), it is passed at construction time.
+    """
     if ":" not in spec:
         msg = f"Stage spec must be 'module.path:AttrName', got: {spec!r}"
         raise ConfigError(msg)
@@ -220,7 +246,14 @@ def load_stage(spec: str, expected_protocol: type[T]) -> T:
         msg = f"Stage attribute {attr_name!r} not found in module {module_name!r}"
         raise ConfigError(msg)
 
-    instance = target() if callable(target) else target
+    if callable(target):
+        if event_sink is not None and _callable_accepts_event_sink(target):
+            instance = target(event_sink=event_sink)
+        else:
+            instance = target()
+    else:
+        instance = target
+
     if not isinstance(instance, expected_protocol):
         msg = (
             f"Loaded stage {spec!r} ({type(instance).__name__}) does not implement "

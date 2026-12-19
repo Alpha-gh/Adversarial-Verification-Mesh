@@ -17,6 +17,8 @@ from mesh.orchestrator import (
     JobRecord,
     MeshSettings,
     Orchestrator,
+    OverlayTransitionError,
+    OverlayValidationError,
     PdfIntakeError,
     format_approval_summary,
     load_settings,
@@ -170,9 +172,99 @@ def cmd_report(
 
 
 @app.command("rerun")
-def cmd_rerun() -> None:
-    """Author rebuttal overlay rerun (not implemented yet)."""
-    typer.echo("not implemented yet")
+def cmd_rerun(
+    overlay: Annotated[
+        Path,
+        typer.Option("--overlay", help="Author overlay YAML file to submit."),
+    ],
+    job_id: Annotated[
+        str,
+        typer.Option("--job", help="Existing job ID to attach the overlay to."),
+    ],
+    actor: Annotated[
+        str,
+        typer.Option("--actor", help="Identifier of the submitter."),
+    ] = "author",
+    config: ConfigOpt = None,
+    runs_dir: RunsDirOpt = None,
+) -> None:
+    """Validate and submit an overlay YAML; waits for explicit approval before running."""
+    try:
+        orch = _build_orchestrator(config, runs_dir)
+        record = orch.submit_overlay(job_id, overlay, actor=actor)
+    except (
+        KeyError,
+        ConfigError,
+        OSError,
+        OverlayValidationError,
+        OverlayTransitionError,
+        RuntimeError,
+    ) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Overlay ID: {record.overlay_id}")
+    typer.echo(f"Job ID: {record.job_id}")
+    typer.echo(f"State: {record.state}")
+    typer.echo(f"Hash: {record.overlay_hash}")
+
+
+@app.command("approve")
+def cmd_approve(
+    overlay_id: Annotated[str, typer.Argument(help="Overlay ID to approve and rerun.")],
+    actor: Annotated[
+        str,
+        typer.Option("--actor", help="Identifier of the approver."),
+    ] = "maintainer",
+    config: ConfigOpt = None,
+    runs_dir: RunsDirOpt = None,
+) -> None:
+    """Explicitly approve an overlay and run the derived Claim through ClaimRunner."""
+    try:
+        orch = _build_orchestrator(config, runs_dir)
+        record, verdict = orch.approve_overlay(overlay_id, actor=actor)
+    except (
+        KeyError,
+        ConfigError,
+        OverlayValidationError,
+        OverlayTransitionError,
+        RuntimeError,
+    ) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Overlay ID: {record.overlay_id}")
+    typer.echo(f"State: {record.state}")
+    if verdict is not None:
+        typer.echo(f"Verdict: {verdict.verdict.value} ({verdict.reason_code.value})")
+    if record.verdict_path:
+        typer.echo(f"Verdict file: {record.verdict_path}")
+
+
+@app.command("reject")
+def cmd_reject(
+    overlay_id: Annotated[str, typer.Argument(help="Overlay ID to reject.")],
+    actor: Annotated[
+        str,
+        typer.Option("--actor", help="Identifier of the reviewer."),
+    ] = "maintainer",
+    reason: Annotated[
+        str,
+        typer.Option("--reason", help="Optional reason for rejecting the overlay."),
+    ] = "",
+    config: ConfigOpt = None,
+    runs_dir: RunsDirOpt = None,
+) -> None:
+    """Reject a submitted overlay without invoking ClaimRunner."""
+    try:
+        orch = _build_orchestrator(config, runs_dir)
+        record = orch.reject_overlay(overlay_id, actor=actor, reason=reason)
+    except (KeyError, ConfigError, OverlayTransitionError, RuntimeError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Overlay ID: {record.overlay_id}")
+    typer.echo(f"State: {record.state}")
 
 
 @app.command("eval")

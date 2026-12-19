@@ -5,6 +5,7 @@ from mesh.reporter.engine import (
     MeshReporter,
     extract_claim_sections,
     format_source_line,
+    inject_history_section,
     inject_source_header,
 )
 from mesh.reporter.issue_formatter import format_github_issue_draft
@@ -23,6 +24,7 @@ __all__ = [
     "find_banned_words",
     "format_github_issue_draft",
     "format_source_line",
+    "inject_history_section",
     "inject_source_header",
     "lint_reporter_assets",
 ]

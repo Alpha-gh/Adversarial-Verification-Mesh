@@ -1,0 +1,36 @@
+<section class="history">
+  <h2>History</h2>
+  {% for claim_id, rows in history_by_claim.items() %}
+  <div class="card">
+    <h3>{{ claim_id }}</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Entry</th>
+          <th>State</th>
+          <th>Verdict</th>
+          <th>Reason</th>
+          <th>Measured</th>
+          <th>Delta</th>
+          <th>Extra Flags</th>
+          <th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td>{{ row.state }}</td>
+          <td>{{ row.verdict }}</td>
+          <td><code>{{ row.reason_code }}</code></td>
+          <td>{{ row.measured }}</td>
+          <td>{{ row.delta }}</td>
+          <td>{{ row.extra_flags }}</td>
+          <td>{{ row.note }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+</section>

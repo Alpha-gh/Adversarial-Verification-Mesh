@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -24,6 +25,7 @@ from mesh.orchestrator import (
     PublicConfirmationRequiredError,
     format_approval_summary,
     load_settings,
+    read_run_events,
 )
 
 app = typer.Typer(help="Deterministic Claim-to-Code Reproducibility Mesh CLI.")
@@ -306,6 +308,37 @@ def cmd_reject(
 
     typer.echo(f"Overlay ID: {record.overlay_id}")
     typer.echo(f"State: {record.state}")
+
+
+@app.command("events")
+def cmd_events(
+    job_id: Annotated[str, typer.Argument(help="Existing job ID.")],
+    since_seq: Annotated[
+        int | None,
+        typer.Option("--since-seq", help="Only print events with seq greater than this value."),
+    ] = None,
+    config: ConfigOpt = None,
+    runs_dir: RunsDirOpt = None,
+) -> None:
+    """Print recorded per-job run events from runs/<job_id>/events.jsonl."""
+    try:
+        orch = _build_orchestrator(config, runs_dir)
+        job = orch.store.require_job(job_id)
+    except (KeyError, ConfigError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    events = read_run_events(job.artifacts.events_path, since_seq=since_seq)
+    if not events:
+        typer.echo("No events recorded.")
+        return
+
+    for event in events:
+        payload_json = json.dumps(event.get("payload"), sort_keys=False)
+        typer.echo(
+            f"#{event.get('seq')} [{event.get('ts')}] {event.get('type')} "
+            f"claim={event.get('claim_id')} {payload_json}"
+        )
 
 
 @app.command("eval")

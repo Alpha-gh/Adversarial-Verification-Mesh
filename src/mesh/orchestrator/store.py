@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
+from mesh.orchestrator.events import EVENTS_FILENAME
 from mesh.orchestrator.migrations import migrate_database
 from mesh.orchestrator.overlays import (
     OVERLAY_FILENAME,
@@ -59,6 +60,10 @@ class JobArtifacts:
     @property
     def trace_path(self) -> Path:
         return self.root / "trace.jsonl"
+
+    @property
+    def events_path(self) -> Path:
+        return self.root / EVENTS_FILENAME
 
     @property
     def status_log_path(self) -> Path:

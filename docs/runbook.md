@@ -52,6 +52,15 @@ Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MA
   - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report?format=md|html`
   - `POST /jobs/{job_id}/overlays`, `GET /jobs/{job_id}/overlays`, `POST /overlays/{overlay_id}/approve`, `POST /overlays/{overlay_id}/reject` (YAML-only; other content types return `415`)
 
+## Run Events (`events.jsonl`)
+Each job records optional progress events emitted by the Stage 2 runner into `runs/<job_id>/events.jsonl`.
+- **Event shape**: JSON object with keys `seq` (non-negative int), `ts` (non-empty string), `type` (non-empty string), `claim_id` (`str | null`), and `payload` (JSON value).
+- **Known types**: `phase_started`, `claim_started`, `resource_sample`, `verdict_ready`. Unknown event types are accepted and stored without error.
+- **Injection pattern**: `ClaimRunner` stays frozen; the orchestrator builds the runner per job and passes `event_sink=<JsonlRunEventSink>` **only** if the runner constructor accepts an `event_sink` keyword argument (or `**kwargs`). Runners without `event_sink` continue to work unchanged.
+- **Safety guarantees**: the sink never raises into the runner; malformed events are logged and skipped; payloads exceeding 4,096 UTF-8 bytes are truncated into `{"truncated": true, "original_bytes": ..., "preview": "..."}`; secret-bearing keys and common token patterns are redacted.
+- **CLI**: `mesh events <job_id> [--since-seq N]`
+- **API**: `GET /jobs/{job_id}/events?since_seq=N`
+
 ## Stage 2 Dependencies
 Added to `pyproject.toml` for Member B's Stage 2 sandbox runner and assertion judge:
 - **Runtime**:

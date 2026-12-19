@@ -21,6 +21,7 @@ from mesh.contracts import (
     VerdictKind,
     VerdictsFile,
 )
+from mesh.orchestrator.events import JsonlRunEventSink
 from mesh.orchestrator.guard import (
     extract_arxiv_id,
     validate_arxiv_url,
@@ -153,6 +154,13 @@ class Orchestrator:
         if self._runner is None:
             self._runner = load_stage(self.settings.stages.runner, ClaimRunner)  # type: ignore[type-abstract]
         return self._runner
+
+    def build_runner_for_job(self, job: JobRecord) -> ClaimRunner:
+        """Build a per-job runner, injecting JsonlRunEventSink when supported."""
+        if self._runner is not None:
+            return self._runner
+        sink = JsonlRunEventSink(job.artifacts.events_path)
+        return load_stage(self.settings.stages.runner, ClaimRunner, event_sink=sink)  # type: ignore[type-abstract]
 
     @property
     def reporter(self) -> Reporter:
@@ -379,10 +387,11 @@ class Orchestrator:
 
         started = time.monotonic()
         verdicts: list[Verdict] = []
+        job_runner = self.build_runner_for_job(job)
         try:
             for claim in claims_file.claims:
                 self._check_wall_budget(job_id, started)
-                verdicts.append(self.runner.run(claim, self.settings.run_config))
+                verdicts.append(job_runner.run(claim, self.settings.run_config))
                 self._check_wall_budget(job_id, started)
         except BudgetExceededError:
             raise
@@ -627,8 +636,9 @@ class Orchestrator:
 
         verdict_path = job.artifacts.overlay_verdict_path(overlay_id)
         new_ref = f"overlays/{overlay_id}/{OVERLAY_VERDICT_FILENAME}#{spec.claim_id}"
+        job_runner = self.build_runner_for_job(job)
         try:
-            verdict = self.runner.run(derived_claim, self.settings.run_config)
+            verdict = job_runner.run(derived_claim, self.settings.run_config)
         except Exception as exc:
             overlay = self.store.transition_overlay(
                 overlay_id,

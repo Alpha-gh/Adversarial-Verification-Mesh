@@ -1,0 +1,44 @@
+# Directory ownership matching project_context.md section 6.
+# Replace @MEMBER_A / @MEMBER_B / @MEMBER_C with real GitHub usernames.
+
+# Root / platform files (Member C)
+/pyproject.toml          @MEMBER_C
+/uv.lock                 @MEMBER_C
+/.python-version         @MEMBER_C
+/.gitignore              @MEMBER_C
+/.pre-commit-config.yaml @MEMBER_C
+/.github/                @MEMBER_C
+/CODEOWNERS              @MEMBER_C
+/AGENTS.md               @MEMBER_C
+/.agents/                @MEMBER_C
+/contracts/              @MEMBER_C
+
+# Member A: Stage 1 (Extraction and LLM)
+/src/mesh/llm/           @MEMBER_A
+/src/mesh/ingest/        @MEMBER_A
+/src/mesh/extractor/     @MEMBER_A
+/tests/stage1/           @MEMBER_A
+/benchmark/gold_claims/  @MEMBER_A
+
+# Member B: Stage 2 (Sandbox and Judge)
+/src/mesh/runner/        @MEMBER_B
+/src/mesh/judge/         @MEMBER_B
+/docker/                 @MEMBER_B
+/tests/stage2/           @MEMBER_B
+/tests/security/         @MEMBER_B
+/benchmark/mutations/    @MEMBER_B
+/fixtures/repos/         @MEMBER_B
+
+# Member C: Platform, Reporting, Evaluation, Integration
+/src/mesh/contracts/     @MEMBER_C
+/src/mesh/reporter/      @MEMBER_C
+/src/mesh/orchestrator/  @MEMBER_C
+/src/mesh/eval/          @MEMBER_C
+/src/mesh/cli.py         @MEMBER_C
+/src/mesh/api/           @MEMBER_C
+/tests/integration/      @MEMBER_C
+
+# Shared (requires coordination across all three members)
+/benchmark/cases/        @MEMBER_A @MEMBER_B @MEMBER_C
+/fixtures/               @MEMBER_A @MEMBER_B @MEMBER_C
+/docs/                   @MEMBER_A @MEMBER_B @MEMBER_C

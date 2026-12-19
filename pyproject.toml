@@ -1,0 +1,80 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mesh"
+version = "0.1.0"
+description = "Deterministic Claim-to-Code Reproducibility Mesh"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "jsonschema>=4.23.0",
+    "pydantic>=2.9.0",
+    "pyyaml>=6.0.2",
+    "typer>=0.12.5",
+]
+
+[project.scripts]
+mesh = "mesh.cli:app"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1",
+    "mypy>=1.13.0",
+    "pre-commit>=4.0.0",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+    "types-jsonschema>=4.23.0",
+    "types-pyyaml>=6.0.12",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mesh"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+mypy_path = "src"
+packages = ["mesh"]
+
+[[tool.mypy.overrides]]
+module = ["mesh.contracts", "mesh.contracts.*"]
+strict = true
+disallow_any_unimported = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not docker and not network'"
+markers = [
+    "docker: tests that require a local Docker daemon (deselected by default)",
+    "network: tests that require outbound network access (deselected by default)",
+]
+
+[tool.importlinter]
+root_package = "mesh"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "Stage 2 (runner and judge) must not import mesh.llm"
+type = "forbidden"
+source_modules = [
+    "mesh.runner",
+    "mesh.judge",
+]
+forbidden_modules = [
+    "mesh.llm",
+]

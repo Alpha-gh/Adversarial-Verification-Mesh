@@ -1,0 +1,44 @@
+schema_version: "1.0"
+case_id: "case-valid-control-001"
+description: "Unmodified toy repo whose reported accuracy matches within tolerance."
+category: "valid_control"
+repo: "fixtures/repos/toy_valid_control"
+claim:
+  schema_version: "1.0"
+  claim_id: "arxiv:2401.01234v2#tab2.r1.c2"
+  paper_ref:
+    table: "Table 2"
+    row_label: "Baseline"
+    column_label: "CIFAR-10 Acc (%)"
+    cell_text: "88.5"
+    cell_unit: "percent"
+  dataset: "CIFAR-10"
+  metric: "accuracy"
+  reported: 0.885
+  reported_resolution: 0.001
+  tolerance:
+    mode: "abs"
+    value: 0.005
+  entry:
+    argv:
+      - "python"
+      - "eval.py"
+      - "--ckpt"
+      - "baseline.pt"
+    cwd: "."
+    timeout_s: 300
+    seed: 42
+    deterministic: true
+    output:
+      kind: "regex"
+      pattern: "Test acc: ([0-9.]+)"
+  needs:
+    gpu: false
+    artifacts: []
+  provenance:
+    model: "hand-curated"
+    prompt_hash: "0000000000000000"
+    confidence: 1.0
+mutation: null
+expected_verdict: "MATCH_WITHIN_TOLERANCE"
+expected_reason_code: "IN_BAND"

@@ -1,0 +1,37 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check .
+        language: system
+        pass_filenames: false
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run ruff format --check .
+        language: system
+        pass_filenames: false
+      - id: mypy-contracts
+        name: mypy src/mesh/contracts
+        entry: uv run mypy src/mesh/contracts
+        language: system
+        pass_filenames: false
+      - id: import-linter
+        name: lint-imports
+        entry: uv run lint-imports
+        language: system
+        pass_filenames: false
+      - id: schema-drift
+        name: contract schema drift check
+        entry: uv run python -m mesh.contracts.export_schema --check
+        language: system
+        pass_filenames: false

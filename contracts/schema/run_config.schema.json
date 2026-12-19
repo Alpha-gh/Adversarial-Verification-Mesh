@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "description": "Runtime limits, caching, and network policy passed to ClaimRunner.",
+  "properties": {
+    "allowlist_hosts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowlist Hosts",
+      "type": "array"
+    },
+    "cache_dir": {
+      "title": "Cache Dir",
+      "type": "string"
+    },
+    "max_cpus": {
+      "exclusiveMinimum": 0.0,
+      "title": "Max Cpus",
+      "type": "number"
+    },
+    "max_mem_mb": {
+      "exclusiveMinimum": 0,
+      "title": "Max Mem Mb",
+      "type": "integer"
+    },
+    "n_runs": {
+      "minimum": 1,
+      "title": "N Runs",
+      "type": "integer"
+    },
+    "offline_phase_b": {
+      "default": true,
+      "title": "Offline Phase B",
+      "type": "boolean"
+    },
+    "pids_limit": {
+      "exclusiveMinimum": 0,
+      "title": "Pids Limit",
+      "type": "integer"
+    },
+    "timeout_s": {
+      "exclusiveMinimum": 0,
+      "title": "Timeout S",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "timeout_s",
+    "n_runs",
+    "cache_dir",
+    "max_cpus",
+    "max_mem_mb",
+    "pids_limit",
+    "allowlist_hosts"
+  ],
+  "title": "RunConfig",
+  "type": "object"
+}

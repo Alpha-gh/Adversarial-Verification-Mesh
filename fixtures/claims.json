@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "paper": {
+    "arxiv_id": "2401.01234v2",
+    "title": "Sample Reproducible Image Classification Study"
+  },
+  "repo": {
+    "url": "https://github.com/example-org/sample-resnet",
+    "commit": "9f3c2ab1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9"
+  },
+  "claims": [
+    {
+      "schema_version": "1.0",
+      "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+      "paper_ref": {
+        "table": "Table 2",
+        "row_label": "ResNet-20",
+        "column_label": "CIFAR-10 Acc (%)",
+        "cell_text": "91.2",
+        "cell_unit": "percent"
+      },
+      "dataset": "CIFAR-10",
+      "metric": "accuracy",
+      "reported": 0.912,
+      "reported_resolution": 0.001,
+      "tolerance": {
+        "mode": "abs",
+        "value": 0.005
+      },
+      "entry": {
+        "argv": ["python", "eval.py", "--ckpt", "resnet20.pt"],
+        "cwd": ".",
+        "timeout_s": 600,
+        "seed": 42,
+        "deterministic": true,
+        "output": {
+          "kind": "regex",
+          "pattern": "Test acc: ([0-9.]+)"
+        }
+      },
+      "needs": {
+        "gpu": false,
+        "artifacts": ["hf://example-org/resnet20/resnet20.pt"]
+      },
+      "provenance": {
+        "model": "stub-extractor-v0",
+        "prompt_hash": "ab12cd34ef567890",
+        "confidence": 0.92
+      }
+    }
+  ],
+  "skipped": [
+    {
+      "hint": "Table 4 row 1 (ImageNet-1K baseline): no public repository link provided in paper.",
+      "reason_code": "NO_REPO"
+    }
+  ],
+  "extraction_trace": {
+    "model": "stub-extractor-v0",
+    "prompt_hash": "ab12cd34ef567890",
+    "tokens": 1240,
+    "cost": 0.0
+  }
+}

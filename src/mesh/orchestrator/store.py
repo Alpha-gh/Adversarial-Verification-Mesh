@@ -37,6 +37,10 @@ class JobArtifacts:
         return self.root / "runs"
 
     @property
+    def input_dir(self) -> Path:
+        return self.root / "input"
+
+    @property
     def report_md_path(self) -> Path:
         return self.root / "report.md"
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -15,6 +15,8 @@ from mesh.orchestrator import (
     JobRecord,
     MeshSettings,
     Orchestrator,
+    PdfIntakeError,
+    PdfTooLargeError,
     load_settings,
     read_trace_events,
 )
@@ -75,6 +77,43 @@ def create_app(
         try:
             job = orch.create_job(request.arxiv_url)
         except InvalidInputURLError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        with contextlib.suppress(BudgetExceededError):
+            orch.extract_job(job.job_id)
+
+        updated = orch.store.require_job(job.job_id)
+        return _to_status_response(updated)
+
+    @app.post("/jobs/upload", response_model=JobStatusResponse, status_code=201)
+    async def upload_job(
+        file: UploadFile = File(...),  # noqa: B008
+        arxiv_url: str | None = Form(default=None),
+        arxiv_id: str | None = Form(default=None),
+    ) -> JobStatusResponse:
+        if arxiv_url is not None and arxiv_url.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Provide exactly one input: either an arXiv URL or a PDF file, not both.",
+            )
+
+        max_bytes = orch.settings.pdf.max_bytes
+        data = await file.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"PDF file exceeds maximum allowed size (> {max_bytes} bytes).",
+            )
+
+        try:
+            job, _ = orch.create_job_from_pdf(
+                data,
+                filename=file.filename or "paper.pdf",
+                arxiv_id_override=arxiv_id,
+            )
+        except PdfTooLargeError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except (InvalidInputURLError, PdfIntakeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         with contextlib.suppress(BudgetExceededError):

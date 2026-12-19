@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit
 
 _ARXIV_ID_CORE = r"(?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
+_ARXIV_ID_RE = re.compile(rf"^{_ARXIV_ID_CORE}$")
 _ABS_PATH_RE = re.compile(rf"^/abs/({_ARXIV_ID_CORE})$")
 _PDF_PATH_RE = re.compile(rf"^/pdf/({_ARXIV_ID_CORE})(?:\.pdf)?$")
 
@@ -69,3 +70,23 @@ def extract_arxiv_id(url: str) -> str:
     """Validate a public arxiv.org URL and return the paper's arXiv identifier."""
     _, arxiv_id = _parse_and_match(url)
     return arxiv_id
+
+
+def validate_arxiv_id(raw_id: str) -> str:
+    """Validate a bare arXiv identifier (modern or old-style, optional version)."""
+    cleaned = raw_id.strip()
+    if cleaned.lower().startswith("arxiv:"):
+        cleaned = cleaned[6:].strip()
+    if not _ARXIV_ID_RE.match(cleaned):
+        msg = (
+            f"Invalid arXiv identifier format: {raw_id!r}. "
+            "Expected e.g. '2401.01234v2' or 'hep-th/9901001'."
+        )
+        raise InvalidInputURLError(msg)
+    return cleaned
+
+
+def arxiv_id_to_abs_url(arxiv_id: str) -> str:
+    """Convert a validated arXiv identifier to its canonical https://arxiv.org/abs/<id> URL."""
+    validated = validate_arxiv_id(arxiv_id)
+    return f"https://arxiv.org/abs/{validated}"

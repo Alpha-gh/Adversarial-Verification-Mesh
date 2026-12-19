@@ -21,6 +21,12 @@ from mesh.contracts import (
     VerdictsFile,
 )
 from mesh.orchestrator.guard import extract_arxiv_id, validate_arxiv_url
+from mesh.orchestrator.pdf_intake import (
+    PdfIntakeResult,
+    load_pdf_bytes_from_path,
+    store_pdf_input,
+    validate_and_inspect_pdf,
+)
 from mesh.orchestrator.settings import MeshSettings, load_stage
 from mesh.orchestrator.states import (
     JobState,
@@ -148,6 +154,51 @@ class Orchestrator:
             runs_dir=self.settings.runs_dir,
             job_id=job_id,
         )
+
+    def create_job_from_pdf(
+        self,
+        source: Path | bytes,
+        *,
+        filename: str | None = None,
+        arxiv_id_override: str | None = None,
+        job_id: str | None = None,
+    ) -> tuple[JobRecord, PdfIntakeResult]:
+        """Validate an uploaded arXiv PDF, persist it under input/, and queue the job."""
+        if isinstance(source, Path):
+            data = load_pdf_bytes_from_path(source, max_bytes=self.settings.pdf.max_bytes)
+            resolved_name = filename or source.name
+        else:
+            data = source
+            resolved_name = filename or "paper.pdf"
+
+        intake = validate_and_inspect_pdf(
+            data,
+            filename=resolved_name,
+            pdf_settings=self.settings.pdf,
+            arxiv_id_override=arxiv_id_override,
+        )
+        job = self.store.create_job(
+            arxiv_url=intake.canonical_url,
+            arxiv_id=intake.arxiv_id,
+            runs_dir=self.settings.runs_dir,
+            job_id=job_id,
+        )
+        stored_path = store_pdf_input(
+            data,
+            filename=intake.filename,
+            input_dir=job.artifacts.input_dir,
+        )
+        append_trace_event(
+            job.artifacts.trace_path,
+            from_state=JobState.QUEUED,
+            to_state=JobState.QUEUED,
+            detail=(
+                f"stored input PDF {stored_path.name} "
+                f"(sha256={intake.sha256}, size_bytes={intake.size_bytes}, "
+                f"pages={intake.page_count}, id_source={intake.source})"
+            ),
+        )
+        return job, intake
 
     def extract_job(self, job_id: str) -> ClaimsFile:
         """Run Stage 1 extraction, enforce budgets, persist claims.json, and pause."""

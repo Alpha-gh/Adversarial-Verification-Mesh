@@ -14,8 +14,10 @@ from mesh.orchestrator import (
     ConfigError,
     InvalidInputURLError,
     InvalidTransitionError,
+    JobRecord,
     MeshSettings,
     Orchestrator,
+    PdfIntakeError,
     format_approval_summary,
     load_settings,
 )
@@ -50,18 +52,57 @@ def main() -> None:
     """Deterministic Claim-to-Code Reproducibility Mesh."""
 
 
+PdfOpt = Annotated[
+    Path | None,
+    typer.Option("--pdf", help="Local arXiv PDF file to validate and ingest."),
+]
+ArxivIdOpt = Annotated[
+    str | None,
+    typer.Option("--arxiv-id", help="Optional arXiv ID override when using --pdf."),
+]
+
+
+def _create_job_from_inputs(
+    orch: Orchestrator,
+    *,
+    arxiv_url: str | None,
+    pdf: Path | None,
+    arxiv_id: str | None,
+) -> JobRecord:
+    if arxiv_url is not None and pdf is not None:
+        msg = "Provide exactly one input: either an arXiv URL or --pdf, not both."
+        raise InvalidInputURLError(msg)
+    if arxiv_url is None and pdf is None:
+        msg = "Provide exactly one input: either an arXiv URL or --pdf."
+        raise InvalidInputURLError(msg)
+    if pdf is None:
+        if arxiv_id is not None:
+            msg = "--arxiv-id can only be used together with --pdf."
+            raise InvalidInputURLError(msg)
+        assert arxiv_url is not None
+        return orch.create_job(arxiv_url)
+
+    job, _ = orch.create_job_from_pdf(pdf, arxiv_id_override=arxiv_id)
+    return job
+
+
 @app.command("extract")
 def cmd_extract(
-    arxiv_url: Annotated[str, typer.Argument(help="Public arXiv abs or pdf URL.")],
+    arxiv_url: Annotated[
+        str | None,
+        typer.Argument(help="Public arXiv abs or pdf URL."),
+    ] = None,
+    pdf: PdfOpt = None,
+    arxiv_id: ArxivIdOpt = None,
     config: ConfigOpt = None,
     runs_dir: RunsDirOpt = None,
 ) -> None:
-    """Validate URL, run Stage 1 extraction, and stop at AWAITING_APPROVAL."""
+    """Validate URL or PDF, run Stage 1 extraction, and stop at AWAITING_APPROVAL."""
     try:
         orch = _build_orchestrator(config, runs_dir)
-        job = orch.create_job(arxiv_url)
+        job = _create_job_from_inputs(orch, arxiv_url=arxiv_url, pdf=pdf, arxiv_id=arxiv_id)
         claims_file = orch.extract_job(job.job_id)
-    except (InvalidInputURLError, ConfigError, BudgetExceededError) as exc:
+    except (InvalidInputURLError, PdfIntakeError, ConfigError, BudgetExceededError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -142,7 +183,12 @@ def cmd_eval() -> None:
 
 @app.command("all")
 def cmd_all(
-    arxiv_url: Annotated[str, typer.Argument(help="Public arXiv abs or pdf URL.")],
+    arxiv_url: Annotated[
+        str | None,
+        typer.Argument(help="Public arXiv abs or pdf URL."),
+    ] = None,
+    pdf: PdfOpt = None,
+    arxiv_id: ArxivIdOpt = None,
     execute: Annotated[
         bool,
         typer.Option("--execute", help="Approve and execute Stage 2 and Stage 3."),
@@ -153,9 +199,9 @@ def cmd_all(
     """Run extract, and with --execute approve, run, and report all artifacts."""
     try:
         orch = _build_orchestrator(config, runs_dir)
-        job = orch.create_job(arxiv_url)
+        job = _create_job_from_inputs(orch, arxiv_url=arxiv_url, pdf=pdf, arxiv_id=arxiv_id)
         claims_file = orch.extract_job(job.job_id)
-    except (InvalidInputURLError, ConfigError, BudgetExceededError) as exc:
+    except (InvalidInputURLError, PdfIntakeError, ConfigError, BudgetExceededError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 

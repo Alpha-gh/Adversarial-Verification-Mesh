@@ -15,11 +15,19 @@ FIXTURES_ROOT = Path(__file__).resolve().parents[2] / "fixtures" / "repos"
 def _make_git_repo_from_fixture(fixture_name: str, tmp_path: Path) -> tuple[Path, str]:
     repo_dir = tmp_path / fixture_name
     shutil.copytree(FIXTURES_ROOT / fixture_name, repo_dir)
-    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "--quiet"], cwd=repo_dir, check=True)
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "init", "--quiet"],
+        cwd=repo_dir,
+        check=True,
+    )
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo_dir, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=repo_dir, check=True)
     subprocess.run(["git", "add", "."], cwd=repo_dir, check=True)
-    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture"], cwd=repo_dir, check=True)
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture"],
+        cwd=repo_dir,
+        check=True,
+    )
     sha = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=repo_dir,

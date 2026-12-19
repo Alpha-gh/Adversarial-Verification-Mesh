@@ -29,7 +29,8 @@ def test_detects_requirements_txt(tmp_path: Path) -> None:
 
 def test_detects_pyproject_toml(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "demo"\nversion = "0.1.0"\nrequires-python = ">=3.11"\ndependencies = ["torch>=2.1", "scipy"]\n',
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.11"\ndependencies = ["torch>=2.1", "scipy"]\n',
         encoding="utf-8",
     )
     plan = detect_env(tmp_path)

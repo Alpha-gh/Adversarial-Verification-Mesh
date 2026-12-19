@@ -150,7 +150,9 @@ def test_sha_mismatch_raises_and_cleans_up(
 
     real_run = subprocess.run
 
-    def fake_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(
+        cmd: list[str], *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         if "rev-parse" in cmd and "HEAD^{commit}" in cmd:
             return subprocess.CompletedProcess(
                 args=cmd,
@@ -195,7 +197,9 @@ def test_timeout_raises_checkout_timeout(
 
     real_run = subprocess.run
 
-    def slow_run(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def slow_run(
+        cmd: list[str], *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         if "fetch" in cmd:
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=0.01)
         return real_run(cmd, *args, **kwargs)  # type: ignore[arg-type]
@@ -306,4 +310,5 @@ def test_submodules_disabled_by_default_and_opt_in(tmp_path: Path) -> None:
     dst_opt_in = tmp_path / "dst_opt_in"
     res_opt_in = checkout_repo(parent, parent_sha, dst_opt_in, allow_submodules=True)
     assert res_opt_in.submodules_enabled is True
-    assert (dst_opt_in / "vendor" / "sub" / "subfile.txt").read_text(encoding="utf-8") == "from submodule\n"
+    subfile = dst_opt_in / "vendor" / "sub" / "subfile.txt"
+    assert subfile.read_text(encoding="utf-8") == "from submodule\n"

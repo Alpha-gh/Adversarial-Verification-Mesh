@@ -140,11 +140,18 @@ def _dir_size_bytes(root: Path) -> int:
 
 
 def _git_env(*, is_local: bool) -> dict[str, str]:
-    env = {
-        key: val
-        for key, val in os.environ.items()
-        if key in {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+    allowed_env = {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
     }
+    env = {key: val for key, val in os.environ.items() if key in allowed_env}
     env["GIT_LFS_SKIP_SMUDGE"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -238,8 +245,10 @@ def _check_tree_size(
             blob_bytes += int(parts[3])
 
     if git_dir_bytes + blob_bytes > max_size_bytes:
+        total_estimate = git_dir_bytes + blob_bytes
         raise RepoTooLargeError(
-            f"Repository size estimate ({git_dir_bytes + blob_bytes} bytes) exceeds limit ({max_size_bytes} bytes)"
+            f"Repository size estimate ({total_estimate} bytes) "
+            f"exceeds limit ({max_size_bytes} bytes)"
         )
 
 
@@ -406,7 +415,8 @@ def checkout_repo(
         total_bytes = _dir_size_bytes(dest)
         if total_bytes > max_size_bytes:
             raise RepoTooLargeError(
-                f"Checked-out repository ({total_bytes} bytes) exceeds limit ({max_size_bytes} bytes)"
+                f"Checked-out repository ({total_bytes} bytes) "
+                f"exceeds limit ({max_size_bytes} bytes)"
             )
 
         return CheckoutResult(

@@ -76,7 +76,9 @@ class FakeNetwork:
 class FakeContainer:
     kwargs: dict[str, Any]
     client: FakeDockerClient
-    log_factory: Callable[[FakeContainer], Iterable[tuple[bytes | None, bytes | None]]] | None = None
+    log_factory: (
+        Callable[[FakeContainer], Iterable[tuple[bytes | None, bytes | None]]] | None
+    ) = None
     files_out: dict[str, bytes] = field(default_factory=dict)
     stats_snapshots: list[dict[str, Any]] = field(default_factory=list)
     exit_code: int = 0
@@ -246,7 +248,14 @@ def test_egress_proxy_config_enforces_allowlist() -> None:
         for line in allowlist_path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     }
-    assert {"pypi.org", "files.pythonhosted.org", "huggingface.co", "github.com", "objects.githubusercontent.com"} <= allowlist_lines
+    expected_hosts = {
+        "pypi.org",
+        "files.pythonhosted.org",
+        "huggingface.co",
+        "github.com",
+        "objects.githubusercontent.com",
+    }
+    assert expected_hosts <= allowlist_lines
     assert "*" not in allowlist_lines
 
     squid_text = squid_path.read_text(encoding="utf-8")
@@ -359,7 +368,12 @@ def test_validator_rejects_missing_security_flags_socket_and_host_mounts(tmp_pat
                 **base.__dict__,
                 "mounts": (
                     *base.mounts[:2],
-                    MountSpec(target="/output", source="/var/run/docker.sock", mount_type="bind", read_only=False),
+                    MountSpec(
+                        target="/output",
+                        source="/var/run/docker.sock",
+                        mount_type="bind",
+                        read_only=False,
+                    ),
                 ),
             }
         ),
@@ -367,7 +381,9 @@ def test_validator_rejects_missing_security_flags_socket_and_host_mounts(tmp_pat
             **{
                 **base.__dict__,
                 "mounts": (
-                    MountSpec(target="/repo", source="/host/repo", mount_type="bind", read_only=True),
+                    MountSpec(
+                        target="/repo", source="/host/repo", mount_type="bind", read_only=True
+                    ),
                     *base.mounts[1:],
                 ),
             }
@@ -377,7 +393,9 @@ def test_validator_rejects_missing_security_flags_socket_and_host_mounts(tmp_pat
                 **base.__dict__,
                 "mounts": (
                     *base.mounts,
-                    MountSpec(target="/extra", source="extra-vol", mount_type="volume", read_only=True),
+                    MountSpec(
+                        target="/extra", source="extra-vol", mount_type="volume", read_only=True
+                    ),
                 ),
             }
         ),
@@ -437,7 +455,7 @@ def test_run_in_sandbox_two_phase_incremental_logs_and_cleanup(
 
             def phase_b_logs(_c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 yield (b"step 1\n", None)
-                # Wait briefly for test observer or flush directly, verifying incremental write on disk
+                # Wait briefly for test observer or flush directly to verify incremental writes
                 deadline = threading.Event()
                 deadline.wait(0.05)
                 if phase_b_stdout_path.exists():
@@ -487,7 +505,11 @@ def test_run_in_sandbox_two_phase_incremental_logs_and_cleanup(
     assert len(client.created_networks[0].connected) == 1
 
     # Phase A script includes uv pip with pip fallback
-    phase_a_containers = [c for c in client.created_containers if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_a"]
+    phase_a_containers = [
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_a"
+    ]
     assert len(phase_a_containers) == 1
     phase_a_script = phase_a_containers[0].kwargs["command"][2]
     assert "uv" in phase_a_script and "pip" in phase_a_script
@@ -546,7 +568,11 @@ def test_output_cap_exceeded_kills_container_immediately(tmp_path: Path) -> None
     assert result.stdout_bytes == 25
     assert chunks_yielded < 5  # killed immediately without running all 20 chunks
 
-    phase_b_c = next(c for c in client.created_containers if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b")
+    phase_b_c = next(
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
     assert phase_b_c.killed is True
     assert all(c.removed for c in client.created_containers)
     assert all(v.removed for v in client.created_volumes)
@@ -586,7 +612,11 @@ def test_phase_b_timeout_kills_and_cleans_up(tmp_path: Path) -> None:
     assert result.output_limit_exceeded is False
     assert result.failure_reason == "timeout"
     assert result.exit_code == 124
-    phase_b_c = next(c for c in client.created_containers if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b")
+    phase_b_c = next(
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
     assert phase_b_c.killed is True
     assert all(c.removed for c in client.created_containers)
     assert all(v.removed for v in client.created_volumes)
@@ -703,5 +733,9 @@ def test_stderr_cap_exceeded_kills_container_immediately(tmp_path: Path) -> None
     assert result.failure_reason == "output_limit_exceeded"
     assert result.stderr_truncated is True
     assert result.stderr_bytes == 16
-    phase_b_c = next(c for c in client.created_containers if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b")
+    phase_b_c = next(
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
     assert phase_b_c.killed is True

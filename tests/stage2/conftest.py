@@ -5,10 +5,9 @@ from __future__ import annotations
 import contextlib
 from functools import lru_cache
 
+import docker
 import pytest
 from docker.errors import DockerException
-
-import docker
 
 DOCKER_CHECK_TIMEOUT_SECONDS = 2
 

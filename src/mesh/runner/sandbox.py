@@ -17,10 +17,9 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
+import docker
 from docker.errors import APIError, DockerException, ImageNotFound, NotFound
 from docker.types import Mount
-
-import docker
 
 from .envdetect import SUPPORTED_PYTHON_VERSIONS, InstallPlan, detect_env
 
@@ -308,7 +307,10 @@ def is_allowlisted_url(url: str) -> bool:
         return bool(_GITHUB_RELEASE_PATH_RE.fullmatch(parsed.path))
     if host in EGRESS_ALLOWLIST_EXACT_HOSTS:
         return True
-    return any(host.endswith(suffix) and len(host) > len(suffix) for suffix in EGRESS_ALLOWLIST_SUFFIXES)
+    return any(
+        host.endswith(suffix) and len(host) > len(suffix)
+        for suffix in EGRESS_ALLOWLIST_SUFFIXES
+    )
 
 
 def validate_artifact_spec(spec: ArtifactSpec) -> tuple[str, str]:
@@ -330,7 +332,11 @@ def validate_artifact_spec(spec: ArtifactSpec) -> tuple[str, str]:
     filename = _validate_segment(raw_name, "artifact filename")
 
     if spec.subdir:
-        parts = [_validate_segment(part, "artifact subdir") for part in spec.subdir.split("/") if part]
+        parts = [
+            _validate_segment(part, "artifact subdir")
+            for part in spec.subdir.split("/")
+            if part
+        ]
         if not parts:
             raise ConfigValidationError(f"Invalid artifact subdir: {spec.subdir!r}")
         relpath = "/".join([*parts, filename])
@@ -358,7 +364,8 @@ def _validate_mounts_common(mounts: Sequence[MountSpec]) -> None:
                 )
         if mount.mount_type != "volume":
             raise ConfigValidationError(
-                f"Only named Docker volumes are allowed, got {mount.mount_type!r} for {mount.source!r}"
+                f"Only named Docker volumes are allowed, got {mount.mount_type!r} "
+                f"for {mount.source!r}"
             )
         if (
             mount.source.startswith(("/", "~", "."))
@@ -404,7 +411,8 @@ def validate_container_config(
             raise ConfigValidationError("Phase A egress network must have internal=True")
         if config.network_mode != expected_egress_network.name:
             raise ConfigValidationError(
-                f"Phase A must attach to internal network {expected_egress_network.name!r}, got {config.network_mode!r}"
+                f"Phase A must attach to internal network {expected_egress_network.name!r}, "
+                f"got {config.network_mode!r}"
             )
         expected_targets = {"/repo": True, "/cache": False}
         if {k: v.read_only for k, v in by_target.items()} != expected_targets:
@@ -415,7 +423,9 @@ def validate_container_config(
 
     # Phase B strict isolation checks
     if config.network_mode != "none":
-        raise ConfigValidationError(f"Phase B network_mode must be 'none', got {config.network_mode!r}")
+        raise ConfigValidationError(
+            f"Phase B network_mode must be 'none', got {config.network_mode!r}"
+        )
     if not config.read_only:
         raise ConfigValidationError("Phase B root filesystem must be read_only=True")
     if "/tmp" not in config.tmpfs:
@@ -467,7 +477,8 @@ def _install_with_fallback(uv_cmd, pip_cmd):
         proc = _run_cmd(uv_cmd)
         if proc.returncode == 0:
             return
-        print(f'[phase_a] uv exited {{proc.returncode}}; falling back to pip', file=sys.stderr, flush=True)
+        print(f'[phase_a] uv exited {{proc.returncode}}; falling back to pip', \
+file=sys.stderr, flush=True)
     except FileNotFoundError:
         print('[phase_a] uv not found; falling back to pip', file=sys.stderr, flush=True)
     proc = _run_cmd(pip_cmd)
@@ -533,7 +544,8 @@ for item in PAYLOAD['artifacts']:
             size += len(chunk)
     digest = hasher.hexdigest()
     if expected_sha and digest.lower() != expected_sha.lower():
-        print(f'[phase_a] sha256 mismatch for {{relpath}}: got {{digest}}, expected {{expected_sha}}', file=sys.stderr, flush=True)
+        print(f'[phase_a] sha256 mismatch for {{relpath}}: \
+got {{digest}}, expected {{expected_sha}}', file=sys.stderr, flush=True)
         raise SystemExit(1)
     manifest[relpath] = {{'url': url, 'sha256': digest, 'size_bytes': size}}
 
@@ -581,7 +593,8 @@ def build_sandbox_plan(
     plan = install_plan or detect_env(resolved_repo)
     if plan.unsupported_python or plan.python_version not in SUPPORTED_PYTHON_VERSIONS:
         raise UnsupportedEnvironmentError(
-            f"Unsupported Python environment for {resolved_repo}: version={plan.python_version!r}, warnings={plan.warnings!r}"
+            f"Unsupported Python environment for {resolved_repo}: "
+            f"version={plan.python_version!r}, warnings={plan.warnings!r}"
         )
     base_image = cfg.base_images.get(plan.python_version)
     if not base_image:
@@ -882,7 +895,8 @@ def _stream_and_wait_container(
                         err_fh.write(err_chunk)
                         err_fh.flush()
                         stderr_bytes += len(err_chunk)
-        except (DockerException, OSError, ValueError, RuntimeError) as exc:  # pragma: no cover - defensive stream guard
+        # pragma: no cover - defensive stream guard
+        except (DockerException, OSError, ValueError, RuntimeError) as exc:
             stream_error = exc
 
     def _poll_stats() -> None:
@@ -920,7 +934,12 @@ def _stream_and_wait_container(
     except Exception as exc:
         elapsed = time.monotonic() - start
         msg = str(exc).lower()
-        is_timeout = isinstance(exc, TimeoutError) or "timed out" in msg or "timeout" in msg or elapsed >= timeout_seconds
+        is_timeout = (
+            isinstance(exc, TimeoutError)
+            or "timed out" in msg
+            or "timeout" in msg
+            or elapsed >= timeout_seconds
+        )
         if is_timeout and not output_limit_exceeded:
             timed_out = True
             exit_code = 124
@@ -942,7 +961,9 @@ def _stream_and_wait_container(
     with contextlib.suppress(NotFound, APIError, DockerException, OSError):
         final_mem = _extract_peak_memory(container.stats(stream=False))
         if final_mem is not None:
-            peak_memory_bytes = final_mem if peak_memory_bytes is None else max(peak_memory_bytes, final_mem)
+            peak_memory_bytes = (
+                final_mem if peak_memory_bytes is None else max(peak_memory_bytes, final_mem)
+            )
 
     if stream_error is not None and not output_limit_exceeded and not timed_out:
         raise stream_error
@@ -986,7 +1007,9 @@ def _init_repo_volume(
         tmpfs={},
         cap_drop=("ALL",),
         security_opt=("no-new-privileges:true",),
-        mounts=(MountSpec(target="/repo", source=repo_volume, mount_type="volume", read_only=False),),
+        mounts=(
+            MountSpec(target="/repo", source=repo_volume, mount_type="volume", read_only=False),
+        ),
         environment={},
         resources=ResourceLimits(),
         labels={**labels, "mesh.phase": "init"},

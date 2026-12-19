@@ -7,11 +7,12 @@ import io
 import json
 import math
 import re
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from jsonpath_ng.exceptions import JSONPathError
-from jsonpath_ng.ext import parse as parse_jsonpath
+from jsonpath_ng.ext.parser import parse as parse_jsonpath
 
 DEFAULT_MAX_INPUT_LENGTH = 1_048_576  # 1 MiB character cap
 DEFAULT_MAX_PATTERN_LENGTH = 1_024
@@ -118,8 +119,8 @@ def extract_regex(
     if occurrence == "first":
         match = compiled.search(text)
     else:
-        for match in compiled.finditer(text):
-            pass
+        matches = deque(compiled.finditer(text), maxlen=1)
+        match = matches[0] if matches else None
 
     if match is None:
         return ParseResult(status="not_found", reason="regex did not match")

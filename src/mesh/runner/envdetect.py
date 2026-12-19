@@ -212,7 +212,9 @@ def _parse_pyproject_toml(
             py_req = raw_req.strip()
         raw_deps = project.get("dependencies")
         if isinstance(raw_deps, list):
-            deps.extend(str(item).strip() for item in raw_deps if isinstance(item, str) and item.strip())
+            deps.extend(
+                str(item).strip() for item in raw_deps if isinstance(item, str) and item.strip()
+            )
 
     tool = data.get("tool")
     if isinstance(tool, dict):
@@ -241,7 +243,8 @@ def _literal_from_ast(
     if isinstance(node, ast.Name) and node.id in bindings:
         return bindings[node.id]
     try:
-        return ast.literal_eval(node)
+        value: object = ast.literal_eval(node)
+        return value
     except (ValueError, TypeError):
         return None
 
@@ -461,7 +464,8 @@ def detect_env(repo_dir: str | Path) -> InstallPlan:
 
     if unsupported_python:
         warnings.append(
-            f"Python constraint {python_requires_text!r} excludes all supported images {SUPPORTED_PYTHON_VERSIONS}"
+            f"Python constraint {python_requires_text!r} excludes all supported images "
+            f"{SUPPORTED_PYTHON_VERSIONS}"
         )
 
     return InstallPlan(

@@ -23,6 +23,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "claim_started",
         "resource_sample",
         "verdict_ready",
+        "job_failed",
     }
 )
 

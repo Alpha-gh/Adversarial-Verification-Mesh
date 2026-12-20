@@ -1,6 +1,7 @@
 """Orchestrator package public surface."""
 
 from mesh.orchestrator.engine import (
+    ERROR_CODE_RUNNER_NOT_CONFIGURED,
     ApprovalRequiredError,
     BudgetExceededError,
     Orchestrator,
@@ -62,14 +63,19 @@ from mesh.orchestrator.pdf_intake import (
     validate_and_inspect_pdf,
 )
 from mesh.orchestrator.settings import (
+    DEFAULT_RUNNER_SPEC,
+    REAL_RUNNER_SPEC,
+    RUNNER_ALIASES,
     BudgetSettings,
     ConfigError,
     MeshSettings,
     PdfSettings,
     StageRegistry,
     WorkerSettings,
+    check_docker_available,
     load_settings,
     load_stage,
+    resolve_runner_spec,
 )
 from mesh.orchestrator.states import (
     ALLOWED_TRANSITIONS,
@@ -86,11 +92,15 @@ __all__ = [
     "ALLOWED_OVERLAY_TRANSITIONS",
     "ALLOWED_TRANSITIONS",
     "CURRENT_SCHEMA_VERSION",
+    "DEFAULT_RUNNER_SPEC",
+    "ERROR_CODE_RUNNER_NOT_CONFIGURED",
     "EVENTS_FILENAME",
     "KNOWN_EVENT_TYPES",
     "MAX_PAYLOAD_BYTES",
     "OVERLAY_FILENAME",
     "OVERLAY_VERDICT_FILENAME",
+    "REAL_RUNNER_SPEC",
+    "RUNNER_ALIASES",
     "STATUS_LOG_FILENAME",
     "ApprovalRequiredError",
     "ArxivIdNotFoundError",
@@ -129,6 +139,7 @@ __all__ = [
     "assert_overlay_transition",
     "assert_transition",
     "backup_database",
+    "check_docker_available",
     "compute_overlay_hash",
     "extract_arxiv_id",
     "extract_arxiv_stamp",
@@ -144,6 +155,7 @@ __all__ = [
     "redact_env_map",
     "redact_secrets",
     "resolve_input_source_id",
+    "resolve_runner_spec",
     "sanitize_pdf_filename",
     "skipped_to_verdict",
     "store_pdf_input",

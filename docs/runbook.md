@@ -55,8 +55,16 @@ Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MA
 ## Run Events (`events.jsonl`)
 Each job records optional progress events emitted by the Stage 2 runner into `runs/<job_id>/events.jsonl`.
 - **Event shape**: JSON object with keys `seq` (non-negative int), `ts` (non-empty string), `type` (non-empty string), `claim_id` (`str | null`), and `payload` (JSON value).
-- **Known types**: `phase_started`, `claim_started`, `resource_sample`, `verdict_ready`. Unknown event types are accepted and stored without error.
-- **Injection pattern**: `ClaimRunner` stays frozen; the orchestrator builds the runner per job and passes `event_sink=<JsonlRunEventSink>` **only** if the runner constructor accepts an `event_sink` keyword argument (or `**kwargs`). Runners without `event_sink` continue to work unchanged.
+- **Typed payload contracts (`src/mesh/contracts/events.py`)**:
+  - `phase_started`: `{"phase": "A_install" | "B_run", "network": "allowlist" | "none"}`
+  - `claim_started`: `{"argv": ["..."]}`
+  - `resource_sample`: `{"cpu_pct": float, "mem_mb": float, "elapsed_s": float, "timeout_s": float}`
+  - `verdict_ready`: `{"verdict": VerdictKind, "reason_code": ReasonCode}`
+  - Orchestrator failure event: `job_failed` (`{"error_code": "RUNNER_NOT_CONFIGURED", "detail": "..."}`). Unknown event types are also accepted and stored without error.
+- **Runner configuration & selection**:
+  - `ClaimRunner` stays frozen; the orchestrator passes `event_sink=<JsonlRunEventSink>` at construction time only when accepted, and calls optional `configure_job(repo, job_id, runs_root)` after loading `claims.json` on both normal runs and overlay reruns.
+  - `RunnerNotConfiguredError` fails the job (`state=FAILED`, `job_failed` event with `error_code="RUNNER_NOT_CONFIGURED"`) and is never converted into a skipped/UNVERIFIABLE claim.
+  - Default runner is `stub` (`mesh.orchestrator.stubs:FakeClaimRunner`). Select Member B's real runner via `MESH_RUNNER=sandbox` (or `mesh.runner:SandboxClaimRunner`), `[stages].runner = "sandbox"`, or CLI `--runner sandbox`. If Docker is unavailable when the real runner is chosen, `mesh` fails immediately with a clear error message.
 - **Safety guarantees**: the sink never raises into the runner; malformed events are logged and skipped; payloads exceeding 4,096 UTF-8 bytes are truncated into `{"truncated": true, "original_bytes": ..., "preview": "..."}`; secret-bearing keys and common token patterns are redacted.
 - **CLI**: `mesh events <job_id> [--since-seq N]`
 - **API**: `GET /jobs/{job_id}/events?since_seq=N`

@@ -1,4 +1,4 @@
-"""Stage 1 arXiv ingestion: input guard, cached fetcher, LaTeX & PDF table parsers."""
+"""Stage 1 arXiv ingestion: input guard, cached fetcher, table parsers, and GitHub recon."""
 
 from mesh.ingest.cells import clean_cell_text, detect_resolution, parse_cell_value
 from mesh.ingest.fetcher import (
@@ -8,6 +8,19 @@ from mesh.ingest.fetcher import (
     HttpResponse,
     extract_safe_tex_files,
     parse_arxiv_metadata_xml,
+)
+from mesh.ingest.github_guard import (
+    InvalidGitHubRepoError,
+    PrivateRepoError,
+    ensure_public_repo,
+    parse_github_repo_url,
+    validate_github_repo_url,
+)
+from mesh.ingest.github_recon import (
+    DEFAULT_GITHUB_TOKEN_ENV,
+    GitHubAuthError,
+    GitHubRateLimitError,
+    GitHubReconClient,
 )
 from mesh.ingest.guard import (
     InvalidArxivInputError,
@@ -20,16 +33,31 @@ from mesh.ingest.models import (
     PDF_DEFAULT_CONFIDENCE,
     CellProvenance,
     FetchedPaper,
+    LinkSource,
     PaperMetadata,
     ParsedArxivInput,
     ParsedCellValue,
+    ParsedGitHubRepo,
     ParsedTable,
+    ReconReasonCode,
+    ReconStatus,
+    ReleaseAsset,
+    RepoCandidate,
+    RepoLinkHit,
+    RepoReconResult,
+    RequirementFile,
     SourceKind,
     TableCell,
 )
 from mesh.ingest.pdf_parser import MissingDependencyError, parse_pdf_tables
+from mesh.ingest.repo_links import (
+    extract_github_links,
+    find_official_repo,
+    rank_repo_candidates,
+)
 
 __all__ = [
+    "DEFAULT_GITHUB_TOKEN_ENV",
     "LATEX_DEFAULT_CONFIDENCE",
     "PDF_DEFAULT_CONFIDENCE",
     "ArchiveSecurityError",
@@ -37,23 +65,43 @@ __all__ = [
     "CellProvenance",
     "FetchError",
     "FetchedPaper",
+    "GitHubAuthError",
+    "GitHubRateLimitError",
+    "GitHubReconClient",
     "HttpResponse",
     "InvalidArxivInputError",
+    "InvalidGitHubRepoError",
+    "LinkSource",
     "MissingDependencyError",
     "PaperMetadata",
     "ParsedArxivInput",
     "ParsedCellValue",
+    "ParsedGitHubRepo",
     "ParsedTable",
+    "PrivateRepoError",
+    "ReconReasonCode",
+    "ReconStatus",
+    "ReleaseAsset",
+    "RepoCandidate",
+    "RepoLinkHit",
+    "RepoReconResult",
+    "RequirementFile",
     "SourceKind",
     "TableCell",
     "clean_cell_text",
     "detect_resolution",
+    "ensure_public_repo",
+    "extract_github_links",
     "extract_safe_tex_files",
+    "find_official_repo",
     "parse_arxiv_input",
     "parse_arxiv_metadata_xml",
     "parse_cell_value",
+    "parse_github_repo_url",
     "parse_latex_tables",
     "parse_pdf_tables",
+    "rank_repo_candidates",
     "strip_latex_comments",
     "validate_arxiv_input",
+    "validate_github_repo_url",
 ]

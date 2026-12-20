@@ -108,3 +108,86 @@ class ParsedTable:
     source_file: str | None = None
     header_row_count: int = 0
     warnings: list[str] = field(default_factory=list)
+
+
+LinkSource = Literal["abstract", "footnote", "body", "readme"]
+ReconStatus = Literal["OK", "NO_REPO"]
+ReconReasonCode = Literal["NO_REPO"]
+
+
+@dataclass(frozen=True)
+class ParsedGitHubRepo:
+    """Validated public github.com repository identifier."""
+
+    owner: str
+    repo: str
+    slug: str
+    canonical_url: str
+
+
+@dataclass(frozen=True)
+class RepoLinkHit:
+    """Single extracted GitHub repository URL occurrence inside paper/README text."""
+
+    url: str
+    slug: str
+    source: LinkSource
+    context: str
+    position: int = 0
+
+
+@dataclass(frozen=True)
+class RepoCandidate:
+    """Ranked candidate GitHub repository extracted from paper text."""
+
+    repo: ParsedGitHubRepo
+    score: float
+    reasons: tuple[str, ...]
+    sources: tuple[LinkSource, ...]
+    hit_count: int
+
+
+@dataclass(frozen=True)
+class ReleaseAsset:
+    """Metadata for a single GitHub release asset (never downloaded or executed)."""
+
+    tag_name: str
+    name: str
+    content_type: str
+    size_bytes: int
+    download_url: str
+
+
+@dataclass(frozen=True)
+class RequirementFile:
+    """Detected dependency/build manifest path with optional bounded plain-text content."""
+
+    path: str
+    content: str | None = None
+
+
+@dataclass(frozen=True)
+class RepoReconResult:
+    """Result of GitHub reconnaissance for a paper (or explicit repo URL).
+
+    ``readme`` and requirement file contents are UNTRUSTED plain text data only.
+    """
+
+    status: ReconStatus
+    reason_code: ReconReasonCode | None
+    detail: str
+    repo: ParsedGitHubRepo | None = None
+    default_branch: str | None = None
+    commit_sha: str | None = None
+    description: str = ""
+    stars: int | None = None
+    license_spdx: str | None = None
+    archived: bool = False
+    readme: str = ""
+    file_tree: tuple[str, ...] = ()
+    tree_truncated: bool = False
+    requirement_files: tuple[RequirementFile, ...] = ()
+    script_names: tuple[str, ...] = ()
+    release_assets: tuple[ReleaseAsset, ...] = ()
+    candidates: tuple[RepoCandidate, ...] = ()
+    warnings: tuple[str, ...] = ()

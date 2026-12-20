@@ -9,6 +9,15 @@ from mesh.contracts.enums import (
     ToleranceMode,
     VerdictKind,
 )
+from mesh.contracts.events import (
+    EVENT_PAYLOAD_MODELS,
+    ClaimStartedPayload,
+    EventNetwork,
+    EventPhase,
+    PhaseStartedPayload,
+    ResourceSamplePayload,
+    VerdictReadyPayload,
+)
 from mesh.contracts.models import (
     BenchmarkCase,
     Claim,
@@ -32,15 +41,19 @@ from mesh.contracts.models import (
 from mesh.contracts.protocols import ClaimExtractor, ClaimRunner, PdfClaimExtractor, Reporter
 
 __all__ = [
+    "EVENT_PAYLOAD_MODELS",
     "VERDICT_REASON_CODES",
     "BenchmarkCase",
     "BenchmarkCategory",
     "Claim",
     "ClaimExtractor",
     "ClaimRunner",
+    "ClaimStartedPayload",
     "ClaimsFile",
     "EntrySpec",
     "EnvSnapshot",
+    "EventNetwork",
+    "EventPhase",
     "ExtractionTrace",
     "NeedsSpec",
     "OutputKind",
@@ -49,10 +62,12 @@ __all__ = [
     "PaperRef",
     "PaperSourceKind",
     "PdfClaimExtractor",
+    "PhaseStartedPayload",
     "Provenance",
     "ReasonCode",
     "RepoRef",
     "Reporter",
+    "ResourceSamplePayload",
     "RunConfig",
     "RunRecord",
     "SkippedItem",
@@ -60,5 +75,6 @@ __all__ = [
     "ToleranceMode",
     "Verdict",
     "VerdictKind",
+    "VerdictReadyPayload",
     "VerdictsFile",
 ]

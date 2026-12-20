@@ -1,0 +1,53 @@
+[
+  {
+    "seq": 1,
+    "ts": "2026-12-20T09:00:00Z",
+    "type": "phase_started",
+    "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+    "payload": {
+      "phase": "A_install",
+      "network": "allowlist"
+    }
+  },
+  {
+    "seq": 2,
+    "ts": "2026-12-20T09:00:05Z",
+    "type": "phase_started",
+    "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+    "payload": {
+      "phase": "B_run",
+      "network": "none"
+    }
+  },
+  {
+    "seq": 3,
+    "ts": "2026-12-20T09:00:06Z",
+    "type": "claim_started",
+    "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+    "payload": {
+      "argv": ["python", "eval.py", "--ckpt", "resnet20.pt"]
+    }
+  },
+  {
+    "seq": 4,
+    "ts": "2026-12-20T09:00:08Z",
+    "type": "resource_sample",
+    "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+    "payload": {
+      "cpu_pct": 12.5,
+      "mem_mb": 256.0,
+      "elapsed_s": 1.2,
+      "timeout_s": 600.0
+    }
+  },
+  {
+    "seq": 5,
+    "ts": "2026-12-20T09:00:10Z",
+    "type": "verdict_ready",
+    "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+    "payload": {
+      "verdict": "MISMATCH",
+      "reason_code": "OUTSIDE_BAND"
+    }
+  }
+]

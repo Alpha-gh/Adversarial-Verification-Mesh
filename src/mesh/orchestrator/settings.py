@@ -23,7 +23,14 @@ DEFAULT_ALLOWLIST_HOSTS = [
 
 DEFAULT_EXTRACTOR_SPEC = "mesh.orchestrator.stubs:FakeClaimExtractor"
 DEFAULT_RUNNER_SPEC = "mesh.orchestrator.stubs:FakeClaimRunner"
+REAL_RUNNER_SPEC = "mesh.runner:SandboxClaimRunner"
 DEFAULT_REPORTER_SPEC = "mesh.reporter:MeshReporter"
+
+RUNNER_ALIASES: dict[str, str] = {
+    "stub": DEFAULT_RUNNER_SPEC,
+    "sandbox": REAL_RUNNER_SPEC,
+    "real": REAL_RUNNER_SPEC,
+}
 
 T = TypeVar("T")
 
@@ -128,6 +135,37 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+def resolve_runner_spec(spec_or_alias: str) -> str:
+    """Resolve runner shorthand aliases ('stub', 'sandbox', 'real') to import specs."""
+    cleaned = spec_or_alias.strip()
+    return RUNNER_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def check_docker_available() -> None:
+    """Verify the Docker daemon is reachable for the real SandboxClaimRunner."""
+    try:
+        import docker  # lazy import so offline tests never touch Docker
+    except ImportError as exc:
+        msg = (
+            f"Real runner ({REAL_RUNNER_SPEC}) requires the 'docker' package, "
+            "but it is not installed."
+        )
+        raise ConfigError(msg) from exc
+
+    try:
+        client = docker.from_env()
+        try:
+            client.ping()
+        finally:
+            client.close()
+    except Exception as exc:
+        msg = (
+            f"Real runner ({REAL_RUNNER_SPEC}) requires Docker, but Docker is unavailable: "
+            f"{exc}. Start Docker or pass --runner stub."
+        )
+        raise ConfigError(msg) from exc
+
+
 def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
     merged = _deep_merge({}, data)
 
@@ -146,7 +184,7 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
     if "MESH_EXTRACTOR" in env:
         _set_nested("stages", "extractor", env["MESH_EXTRACTOR"])
     if "MESH_RUNNER" in env:
-        _set_nested("stages", "runner", env["MESH_RUNNER"])
+        _set_nested("stages", "runner", resolve_runner_spec(env["MESH_RUNNER"]))
     if "MESH_REPORTER" in env:
         _set_nested("stages", "reporter", env["MESH_REPORTER"])
 
@@ -193,6 +231,9 @@ def load_settings(
         raw = _load_toml(toml_path)
 
     merged = _apply_env_overrides(raw, source_env)
+    stages_sec = merged.get("stages")
+    if isinstance(stages_sec, dict) and isinstance(stages_sec.get("runner"), str):
+        stages_sec["runner"] = resolve_runner_spec(stages_sec["runner"])
     try:
         return MeshSettings.model_validate(merged)
     except Exception as exc:

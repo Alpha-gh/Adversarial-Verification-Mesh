@@ -160,18 +160,25 @@ def test_stub_job_writes_events_and_api_filters_since_seq(tmp_path: Path) -> Non
     assert job.artifacts.events_path.is_file()
     events = read_run_events(job.artifacts.events_path)
     event_types = [e["type"] for e in events]
-    assert set(event_types) == KNOWN_EVENT_TYPES
-    assert [e["seq"] for e in events] == [1, 2, 3, 4]
+    assert event_types == [
+        "phase_started",
+        "phase_started",
+        "claim_started",
+        "resource_sample",
+        "verdict_ready",
+    ]
+    assert set(event_types) <= KNOWN_EVENT_TYPES
+    assert [e["seq"] for e in events] == [1, 2, 3, 4, 5]
     assert all({"seq", "ts", "type", "claim_id", "payload"} <= set(e.keys()) for e in events)
 
     client = TestClient(create_app(settings, orchestrator=orch))
     all_resp = client.get(f"/jobs/{job.job_id}/events")
     assert all_resp.status_code == 200
-    assert len(all_resp.json()["events"]) == 4
+    assert len(all_resp.json()["events"]) == 5
 
-    filtered = client.get(f"/jobs/{job.job_id}/events?since_seq=2")
+    filtered = client.get(f"/jobs/{job.job_id}/events?since_seq=3")
     assert filtered.status_code == 200
-    assert [e["seq"] for e in filtered.json()["events"]] == [3, 4]
+    assert [e["seq"] for e in filtered.json()["events"]] == [4, 5]
 
     missing = client.get("/jobs/missing-id/events")
     assert missing.status_code == 404
@@ -192,12 +199,12 @@ def test_cli_mesh_events_prints_and_filters(tmp_path: Path) -> None:
         assert event_type in ev_res.output
 
     filt_res = runner.invoke(
-        app, ["events", job_id, "--since-seq", "3", "--runs-dir", str(tmp_path)]
+        app, ["events", job_id, "--since-seq", "4", "--runs-dir", str(tmp_path)]
     )
     assert filt_res.exit_code == 0, filt_res.output
     assert "verdict_ready" in filt_res.output
     assert "phase_started" not in filt_res.output
 
     raw_lines = (tmp_path / job_id / "events.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(raw_lines) == 4
+    assert len(raw_lines) == 5
     assert all(isinstance(json.loads(line), dict) for line in raw_lines)

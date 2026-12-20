@@ -1,14 +1,15 @@
-"""Stage 1 ArxivClaimExtractor producing validated ClaimsFile contracts."""
+"""Stage 1 ArxivClaimExtractor implementing ClaimExtractor (v1.0) and PdfClaimExtractor (v1.1)."""
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from mesh.contracts.enums import ReasonCode, ToleranceMode
+from mesh.contracts.enums import PaperSourceKind, ReasonCode, ToleranceMode
 from mesh.contracts.models import (
     Claim,
     ClaimsFile,
@@ -17,6 +18,7 @@ from mesh.contracts.models import (
     PaperInfo,
     Provenance,
     RepoRef,
+    SchemaVersion,
     SkippedItem,
     Tolerance,
 )
@@ -29,6 +31,7 @@ from mesh.extractor.validators import (
     DroppedClaimRecord,
     adjust_confidence_for_mentions,
     build_claim_id,
+    build_pdf_claim_id,
     clamp_timeout,
     dedupe_and_select_top,
     detect_needs,
@@ -38,9 +41,11 @@ from mesh.extractor.validators import (
     validate_grounding,
     validate_output_spec,
 )
+from mesh.ingest.github_guard import parse_github_repo_url
 from mesh.ingest.guard import parse_arxiv_input
 from mesh.ingest.latex_parser import parse_latex_tables
-from mesh.ingest.models import FetchedPaper, ParsedTable, RepoReconResult
+from mesh.ingest.models import FetchedPaper, PaperMetadata, ParsedTable, RepoReconResult
+from mesh.ingest.pdf_guard import InspectedPdf, PdfGuardSettings, inspect_pdf
 from mesh.ingest.pdf_parser import parse_pdf_tables
 from mesh.llm.errors import InvalidLLMOutputError, SchemaValidationError
 from mesh.llm.models import LLMClient, LLMRequest, LLMResponse
@@ -76,11 +81,15 @@ class RepoReconProtocol(Protocol):
     ) -> RepoReconResult: ...
 
 
+PdfInspectFn = Callable[..., InspectedPdf]
+
+
 @dataclass(frozen=True)
 class ExtractorSettings:
     """Configurable knobs for ``ArxivClaimExtractor``."""
 
     schema_version: Literal["1.0"] = "1.0"
+    pdf_schema_version: Literal["1.1"] = "1.1"
     max_claims: int = 3
     default_tolerance_mode: ToleranceMode = ToleranceMode.ABS
     default_tolerance_value: float = 0.005
@@ -91,6 +100,7 @@ class ExtractorSettings:
     pdf_confidence: float = 0.6
     skip_gpu_claims: bool = True
     context_limits: ContextLimits = field(default_factory=ContextLimits)
+    pdf_guard: PdfGuardSettings = field(default_factory=PdfGuardSettings)
 
 
 def _extract_tex_sections(paper: FetchedPaper) -> tuple[str, list[str], str]:
@@ -113,7 +123,7 @@ def _parse_paper_tables(paper: FetchedPaper) -> list[ParsedTable]:
 
 
 class ArxivClaimExtractor:
-    """Stage 1 claim extractor producing frozen-contract ``ClaimsFile`` (v1.0 for arXiv)."""
+    """Stage 1 extractor supporting both arXiv URLs (v1.0) and uploaded PDFs (v1.1)."""
 
     def __init__(
         self,
@@ -122,11 +132,13 @@ class ArxivClaimExtractor:
         recon_client: RepoReconProtocol,
         llm_client: LLMClient,
         settings: ExtractorSettings | None = None,
+        pdf_inspector: PdfInspectFn | None = None,
     ) -> None:
         self._fetcher = fetcher
         self._recon_client = recon_client
         self._llm_client = llm_client
         self._settings = settings or ExtractorSettings()
+        self._pdf_inspector: PdfInspectFn = pdf_inspector or inspect_pdf
         self.last_dropped: list[DroppedClaimRecord] = []
 
     def _trace_from_usage(self) -> ExtractionTrace:
@@ -145,6 +157,7 @@ class ArxivClaimExtractor:
         base_user_prompt: str,
         prompt_name: str,
         prompt_version: str,
+        source_hash: str | None = None,
     ) -> LLMResponse:
         max_attempts = max(0, self._settings.max_schema_retries) + 1
         last_error: Exception | None = None
@@ -164,6 +177,7 @@ class ArxivClaimExtractor:
                 system_instruction=system_instruction,
                 prompt_name=prompt_name,
                 prompt_version=prompt_version,
+                source_hash=source_hash,
             )
             try:
                 return self._llm_client.generate_json(request)
@@ -182,54 +196,21 @@ class ArxivClaimExtractor:
         )
         raise ExtractionError(msg)
 
-    def extract(self, arxiv_url: str) -> ClaimsFile:
-        """Extract validated reproducibility claims from a public arXiv URL or ID."""
-        self.last_dropped = []
-
-        # 1. Input guard BEFORE any fetch, recon, or LLM call.
-        parsed_input = parse_arxiv_input(arxiv_url)
-
-        # 2. Fetch arXiv paper (LaTeX preferred, PDF fallback).
-        paper = self._fetcher.fetch(parsed_input.abs_url)
-        paper_info = PaperInfo(
-            arxiv_id=paper.metadata.arxiv_id,
-            title=paper.metadata.title or paper.metadata.arxiv_id,
-        )
-
-        # 3. Extract tables and link-discovery text.
-        tables = _parse_paper_tables(paper)
-        if paper.source_kind == "latex":
-            abstract, footnotes, body = _extract_tex_sections(paper)
-        else:
-            abstract, footnotes, body = paper.metadata.summary, [], ""
-
-        # 4. GitHub reconnaissance (NO_REPO returns immediately with 0 LLM calls).
-        recon = self._recon_client.recon_from_paper_text(
-            abstract=abstract,
-            footnotes=footnotes,
-            body=body,
-            paper_title=paper_info.title,
-        )
-        if recon.status == "NO_REPO" or recon.repo is None or recon.commit_sha is None:
-            return ClaimsFile(
-                schema_version=self._settings.schema_version,
-                paper=paper_info,
-                repo=None,
-                claims=[],
-                skipped=[
-                    SkippedItem(
-                        hint=recon.detail or "No public GitHub repository link found in paper.",
-                        reason_code=ReasonCode.NO_REPO,
-                    )
-                ],
-                extraction_trace=self._trace_from_usage(),
-            )
-
-        repo_ref = RepoRef(url=recon.repo.canonical_url, commit=recon.commit_sha)
-
+    def _run_extraction_pipeline(
+        self,
+        *,
+        schema_version: SchemaVersion,
+        paper_info: PaperInfo,
+        repo_ref: RepoRef,
+        prompt_metadata: PaperMetadata,
+        tables: Sequence[ParsedTable],
+        recon: RepoReconResult,
+        claim_id_fn: Callable[[ParsedTable, int, int, int], str],
+        source_hash: str | None = None,
+    ) -> ClaimsFile:
         if not tables:
             return ClaimsFile(
-                schema_version=self._settings.schema_version,
+                schema_version=schema_version,
                 paper=paper_info,
                 repo=repo_ref,
                 claims=[],
@@ -242,22 +223,23 @@ class ArxivClaimExtractor:
                 extraction_trace=self._trace_from_usage(),
             )
 
-        # 5. Build compact prompt (untrusted data ONLY in user_prompt).
+        # Build compact prompt (all untrusted paper/table/README text ONLY in user_prompt).
         prompt_template = load_prompt("claim_extraction", "v1")
         user_prompt = build_claim_extraction_prompt(
-            metadata=paper.metadata,
+            metadata=prompt_metadata,
             tables=tables,
             recon=recon,
             max_claims=self._settings.max_claims,
             limits=self._settings.context_limits,
         )
 
-        # 6. Call LLM with bounded schema retries (max 2 retries = 3 total attempts).
+        # Call LLM with bounded schema retries (max 2 retries = 3 total attempts).
         llm_response = self._call_llm_with_retries(
             system_instruction=prompt_template.text,
             base_user_prompt=user_prompt,
             prompt_name=prompt_template.name,
             prompt_version=prompt_template.version,
+            source_hash=source_hash,
         )
         raw_proposals = (
             llm_response.data.get("proposals", [])
@@ -265,7 +247,7 @@ class ArxivClaimExtractor:
             else []
         )
 
-        # 7. Pure-code deterministic validation and authoritative field assembly.
+        # Pure-code deterministic validation and authoritative field assembly.
         valid_claims: list[Claim] = []
         skipped_items: list[SkippedItem] = []
         dropped_records: list[DroppedClaimRecord] = []
@@ -273,7 +255,7 @@ class ArxivClaimExtractor:
         for raw_prop in raw_proposals:
             if not isinstance(raw_prop, dict):
                 dropped_records.append(
-                    DroppedClaimRecord(reason="proposal is not an object", hint=repr(raw_prop))
+                    DroppedClaimRecord(reason="proposal is not an object", hint="non-dict proposal")
                 )
                 continue
 
@@ -289,7 +271,12 @@ class ArxivClaimExtractor:
 
             grounded, g_res = validate_grounding(raw_prop, tables, metric)
             if not g_res.ok or grounded is None:
-                logger.info("Dropping ungrounded proposal: %s", g_res.reason)
+                logger.info(
+                    "Dropping ungrounded proposal (table=%s r=%s c=%s)",
+                    table_id,
+                    row_idx,
+                    col_idx,
+                )
                 dropped_records.append(
                     DroppedClaimRecord(
                         reason=f"grounding failed: {g_res.reason}",
@@ -395,15 +382,14 @@ class ArxivClaimExtractor:
                 readme=recon.readme,
             )
 
-            claim_id = build_claim_id(
-                paper.metadata.arxiv_id,
+            claim_id = claim_id_fn(
                 grounded.table,
                 grounded.table_index,
                 grounded.row,
                 grounded.column,
             )
             claim = Claim(
-                schema_version=self._settings.schema_version,
+                schema_version=schema_version,
                 claim_id=claim_id,
                 paper_ref=grounded.paper_ref,
                 dataset=dataset,
@@ -431,8 +417,6 @@ class ArxivClaimExtractor:
             )
             valid_claims.append(claim)
 
-        # 8. Dedupe, rank by estimated run cost, keep top max_claims.
-        # Over-limit drops are logged and written to dropped.json ONLY (never in skipped).
         kept_claims, dedupe_dropped = dedupe_and_select_top(
             valid_claims,
             max_claims=self._settings.max_claims,
@@ -441,10 +425,153 @@ class ArxivClaimExtractor:
         self.last_dropped = dropped_records
 
         return ClaimsFile(
-            schema_version=self._settings.schema_version,
+            schema_version=schema_version,
             paper=paper_info,
             repo=repo_ref,
             claims=kept_claims,
             skipped=skipped_items,
             extraction_trace=self._trace_from_usage(),
+        )
+
+    def extract(self, arxiv_url: str) -> ClaimsFile:
+        """Extract validated reproducibility claims from a public arXiv URL or ID (v1.0)."""
+        self.last_dropped = []
+
+        # 1. Input guard BEFORE any fetch, recon, or LLM call.
+        parsed_input = parse_arxiv_input(arxiv_url)
+
+        # 2. Fetch arXiv paper (LaTeX preferred, PDF fallback).
+        paper = self._fetcher.fetch(parsed_input.abs_url)
+        paper_info = PaperInfo(
+            arxiv_id=paper.metadata.arxiv_id,
+            title=paper.metadata.title or paper.metadata.arxiv_id,
+        )
+
+        # 3. Extract tables and link-discovery text.
+        tables = _parse_paper_tables(paper)
+        if paper.source_kind == "latex":
+            abstract, footnotes, body = _extract_tex_sections(paper)
+        else:
+            abstract, footnotes, body = paper.metadata.summary, [], ""
+
+        # 4. GitHub reconnaissance (NO_REPO returns immediately with 0 LLM calls).
+        recon = self._recon_client.recon_from_paper_text(
+            abstract=abstract,
+            footnotes=footnotes,
+            body=body,
+            paper_title=paper_info.title,
+        )
+        if recon.status == "NO_REPO" or recon.repo is None or recon.commit_sha is None:
+            return ClaimsFile(
+                schema_version=self._settings.schema_version,
+                paper=paper_info,
+                repo=None,
+                claims=[],
+                skipped=[
+                    SkippedItem(
+                        hint=recon.detail or "No public GitHub repository link found in paper.",
+                        reason_code=ReasonCode.NO_REPO,
+                    )
+                ],
+                extraction_trace=self._trace_from_usage(),
+            )
+
+        return self._run_extraction_pipeline(
+            schema_version=self._settings.schema_version,
+            paper_info=paper_info,
+            repo_ref=RepoRef(url=recon.repo.canonical_url, commit=recon.commit_sha),
+            prompt_metadata=paper.metadata,
+            tables=tables,
+            recon=recon,
+            claim_id_fn=lambda tbl, idx, r, c: build_claim_id(
+                paper.metadata.arxiv_id, tbl, idx, r, c
+            ),
+            source_hash=None,
+        )
+
+    def extract_pdf(
+        self,
+        pdf_path: Path,
+        *,
+        repo_url: str | None = None,
+        source_sha256: str | None = None,
+    ) -> ClaimsFile:
+        """Extract validated v1.1 claims from an uploaded PDF (``PdfClaimExtractor``)."""
+        self.last_dropped = []
+
+        # 1. Validate explicit repo_url immediately (before parsing or any LLM call).
+        validated_repo_url: str | None = None
+        if repo_url is not None:
+            validated_repo_url = parse_github_repo_url(repo_url).canonical_url
+
+        # 2. PDF guard, SHA-256 verification, and isolated child-process parsing.
+        #    Never executes anything from the PDF and never logs paper text.
+        inspected = self._pdf_inspector(
+            Path(pdf_path),
+            source_sha256=source_sha256,
+            settings=self._settings.pdf_guard,
+            extract_tables=True,
+        )
+
+        paper_info = PaperInfo(
+            arxiv_id=None,
+            title=inspected.title,
+            source_kind=PaperSourceKind.PDF_UPLOAD,
+            source_sha256=inspected.sha256,
+            doi=None,
+        )
+
+        # 3. GitHub recon: explicit validated URL or link discovery from PDF text.
+        if validated_repo_url is not None:
+            recon_repo_fn = getattr(self._recon_client, "recon_repo", None)
+            if callable(recon_repo_fn):
+                recon = recon_repo_fn(validated_repo_url)
+            else:
+                recon = self._recon_client.recon_from_paper_text(
+                    abstract=validated_repo_url,
+                    paper_title=inspected.title,
+                )
+        else:
+            recon = self._recon_client.recon_from_paper_text(
+                abstract=inspected.first_page_text,
+                body=inspected.full_text,
+                paper_title=inspected.title,
+            )
+
+        if recon.status == "NO_REPO" or recon.repo is None or recon.commit_sha is None:
+            return ClaimsFile(
+                schema_version=self._settings.pdf_schema_version,
+                paper=paper_info,
+                repo=None,
+                claims=[],
+                skipped=[
+                    SkippedItem(
+                        hint=recon.detail or "No public GitHub repository link found in PDF.",
+                        reason_code=ReasonCode.NO_REPO,
+                    )
+                ],
+                extraction_trace=self._trace_from_usage(),
+            )
+
+        pdf_id_prefix = f"pdf:{inspected.sha256[:12]}"
+        prompt_metadata = PaperMetadata(
+            arxiv_id=pdf_id_prefix,
+            base_id=pdf_id_prefix,
+            version=None,
+            title=inspected.title,
+            authors=(),
+            summary=inspected.first_page_text,
+        )
+
+        return self._run_extraction_pipeline(
+            schema_version=self._settings.pdf_schema_version,
+            paper_info=paper_info,
+            repo_ref=RepoRef(url=recon.repo.canonical_url, commit=recon.commit_sha),
+            prompt_metadata=prompt_metadata,
+            tables=inspected.tables,
+            recon=recon,
+            claim_id_fn=lambda tbl, idx, r, c: build_pdf_claim_id(
+                inspected.sha256, tbl, idx, r, c
+            ),
+            source_hash=inspected.sha256,
         )

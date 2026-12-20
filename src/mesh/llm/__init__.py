@@ -1,6 +1,11 @@
 """Provider-neutral LLM layer with Gemini REST implementation, caching, cassettes, and caps."""
 
-from mesh.llm.cache import CassetteStore, DiskLLMCache, StoredLLMRecord
+from mesh.llm.cache import (
+    CassetteStore,
+    DiskLLMCache,
+    StoredLLMRecord,
+    delete_cached_responses_for_hash,
+)
 from mesh.llm.errors import (
     BudgetExceededError,
     CassetteMissError,
@@ -65,6 +70,7 @@ __all__ = [
     "UsageSummary",
     "combine_prompt_hashes",
     "compute_prompt_hash",
+    "delete_cached_responses_for_hash",
     "load_prompt",
     "render_prompt",
 ]

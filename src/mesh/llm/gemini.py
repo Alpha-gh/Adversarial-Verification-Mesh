@@ -473,6 +473,7 @@ class GeminiLLMClient:
             usage=usage,
             prompt_name=request.prompt_name,
             prompt_version=request.prompt_version,
+            source_hash=request.source_hash,
         )
         if self._cache is not None:
             self._cache.put(record)
@@ -491,6 +492,12 @@ class GeminiLLMClient:
             prompt_name=request.prompt_name,
             prompt_version=request.prompt_version,
         )
+
+    def delete_cache_for_source_hash(self, source_hash: str) -> int:
+        """Delete cached LLM responses associated with a specific file SHA-256."""
+        if self._cache is None:
+            return 0
+        return self._cache.delete_by_source_hash(source_hash)
 
     def usage_summary(self) -> UsageSummary:
         """Return aggregate per-job usage aligned with ``ClaimsFile.extraction_trace``."""

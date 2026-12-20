@@ -29,6 +29,7 @@ class StoredLLMRecord:
     usage: LLMUsage
     prompt_name: str | None = None
     prompt_version: str | None = None
+    source_hash: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -37,6 +38,7 @@ class StoredLLMRecord:
             "raw_text": self.raw_text,
             "prompt_name": self.prompt_name,
             "prompt_version": self.prompt_version,
+            "source_hash": self.source_hash,
             "usage": {
                 "prompt_tokens": self.usage.prompt_tokens,
                 "completion_tokens": self.usage.completion_tokens,
@@ -59,6 +61,7 @@ class StoredLLMRecord:
             usage = LLMUsage()
         prompt_name = payload.get("prompt_name")
         prompt_version = payload.get("prompt_version")
+        source_hash = payload.get("source_hash")
         return cls(
             model=str(payload["model"]),
             prompt_hash=str(payload["prompt_hash"]),
@@ -66,6 +69,7 @@ class StoredLLMRecord:
             usage=usage,
             prompt_name=str(prompt_name) if prompt_name is not None else None,
             prompt_version=str(prompt_version) if prompt_version is not None else None,
+            source_hash=str(source_hash) if source_hash is not None else None,
         )
 
 
@@ -103,6 +107,33 @@ class DiskLLMCache:
             encoding="utf-8",
         )
         return path
+
+    def delete_by_source_hash(self, source_hash: str) -> int:
+        """Delete all cached LLM responses matching ``source_hash`` (case-insensitive)."""
+        target = source_hash.strip().lower()
+        if not target or not self.cache_dir.is_dir():
+            return 0
+        deleted = 0
+        for path in sorted(self.cache_dir.rglob("*.json")):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            entry_hash = payload.get("source_hash")
+            if isinstance(entry_hash, str) and entry_hash.strip().lower() == target:
+                try:
+                    path.unlink()
+                    deleted += 1
+                except OSError:
+                    continue
+        return deleted
+
+
+def delete_cached_responses_for_hash(cache_dir: Path, source_hash: str) -> int:
+    """Remove all cached LLM responses tagged with the given file SHA-256 hash."""
+    return DiskLLMCache(cache_dir).delete_by_source_hash(source_hash)
 
 
 class CassetteStore:

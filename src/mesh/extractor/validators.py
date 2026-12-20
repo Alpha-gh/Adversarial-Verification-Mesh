@@ -613,6 +613,16 @@ def adjust_confidence_for_mentions(
     return round(max(0.1, min(1.0, confidence)), 4)
 
 
+def _table_slug(table: ParsedTable, table_index: int) -> str:
+    raw_label = table.label or table.table_id
+    num_match = _TABLE_NUM_RE.search(table.caption or "")
+    if raw_label and raw_label != f"table_{table_index}":
+        return _SAFE_SLUG_RE.sub("_", raw_label.replace(":", "_")).strip("_").lower()
+    if num_match is not None:
+        return f"tab{num_match.group(1)}"
+    return f"tab{table_index}"
+
+
 def build_claim_id(
     arxiv_id: str,
     table: ParsedTable,
@@ -621,15 +631,21 @@ def build_claim_id(
     column: int,
 ) -> str:
     """Build a stable deterministic claim ID such as ``arxiv:2401.01234v2#tab2.r3.c2``."""
-    raw_label = table.label or table.table_id
-    num_match = _TABLE_NUM_RE.search(table.caption or "")
-    if raw_label and raw_label != f"table_{table_index}":
-        slug = _SAFE_SLUG_RE.sub("_", raw_label.replace(":", "_")).strip("_").lower()
-    elif num_match is not None:
-        slug = f"tab{num_match.group(1)}"
-    else:
-        slug = f"tab{table_index}"
+    slug = _table_slug(table, table_index)
     return f"arxiv:{arxiv_id}#{slug}.r{row}.c{column}"
+
+
+def build_pdf_claim_id(
+    source_sha256: str,
+    table: ParsedTable,
+    table_index: int,
+    row: int,
+    column: int,
+) -> str:
+    """Build a stable deterministic PDF claim ID: ``pdf:<sha256[:12]>#<table>.r<row>.c<col>``."""
+    prefix = source_sha256.strip().lower()[:12]
+    slug = _table_slug(table, table_index)
+    return f"pdf:{prefix}#{slug}.r{row}.c{column}"
 
 
 def estimate_run_cost(claim: Claim) -> float:

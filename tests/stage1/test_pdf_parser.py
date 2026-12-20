@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -111,10 +110,6 @@ def test_missing_pdfplumber_raises_clear_error(monkeypatch: pytest.MonkeyPatch) 
         parse_pdf_tables(PDF_FIXTURE)
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("pdfplumber") is None,
-    reason="pdfplumber is not installed; Member C must add pdfplumber>=0.11.0 to pyproject.toml",
-)
 def test_pdf_parser_with_real_fixture() -> None:
     tables = parse_pdf_tables(PDF_FIXTURE)
     assert len(tables) == 1

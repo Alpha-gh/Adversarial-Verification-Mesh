@@ -74,6 +74,7 @@ class LLMRequest:
     system_instruction: str = ""
     prompt_name: str | None = None
     prompt_version: str | None = None
+    source_hash: str | None = None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,450 @@
+"""Stage 1 ArxivClaimExtractor producing validated ClaimsFile contracts."""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+
+from mesh.contracts.enums import ReasonCode, ToleranceMode
+from mesh.contracts.models import (
+    Claim,
+    ClaimsFile,
+    EntrySpec,
+    ExtractionTrace,
+    PaperInfo,
+    Provenance,
+    RepoRef,
+    SkippedItem,
+    Tolerance,
+)
+from mesh.extractor.schema import (
+    LLM_PROPOSAL_SCHEMA,
+    ContextLimits,
+    build_claim_extraction_prompt,
+)
+from mesh.extractor.validators import (
+    DroppedClaimRecord,
+    adjust_confidence_for_mentions,
+    build_claim_id,
+    clamp_timeout,
+    dedupe_and_select_top,
+    detect_needs,
+    detect_private_data_hint,
+    resolve_seed_and_determinism,
+    validate_argv_allowlist,
+    validate_grounding,
+    validate_output_spec,
+)
+from mesh.ingest.guard import parse_arxiv_input
+from mesh.ingest.latex_parser import parse_latex_tables
+from mesh.ingest.models import FetchedPaper, ParsedTable, RepoReconResult
+from mesh.ingest.pdf_parser import parse_pdf_tables
+from mesh.llm.errors import InvalidLLMOutputError, SchemaValidationError
+from mesh.llm.models import LLMClient, LLMRequest, LLMResponse
+from mesh.llm.prompts import load_prompt
+
+logger = logging.getLogger(__name__)
+
+_ABSTRACT_RE = re.compile(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", re.DOTALL)
+_FOOTNOTE_RE = re.compile(r"\\footnote\{([^{}]*)\}")
+
+
+class ExtractionError(RuntimeError):
+    """Raised when Stage 1 claim extraction fails after bounded schema retries."""
+
+
+class PaperFetcherProtocol(Protocol):
+    """Structural interface matching ``mesh.ingest.ArxivFetcher``."""
+
+    def fetch(self, raw_input: str) -> FetchedPaper: ...
+
+
+class RepoReconProtocol(Protocol):
+    """Structural interface matching ``mesh.ingest.GitHubReconClient``."""
+
+    def recon_from_paper_text(
+        self,
+        *,
+        abstract: str = "",
+        footnotes: Sequence[str] = (),
+        body: str = "",
+        readme: str = "",
+        paper_title: str = "",
+    ) -> RepoReconResult: ...
+
+
+@dataclass(frozen=True)
+class ExtractorSettings:
+    """Configurable knobs for ``ArxivClaimExtractor``."""
+
+    schema_version: Literal["1.0"] = "1.0"
+    max_claims: int = 3
+    default_tolerance_mode: ToleranceMode = ToleranceMode.ABS
+    default_tolerance_value: float = 0.005
+    min_timeout_s: int = 30
+    max_timeout_s: int = 600
+    max_schema_retries: int = 2
+    latex_confidence: float = 0.9
+    pdf_confidence: float = 0.6
+    skip_gpu_claims: bool = True
+    context_limits: ContextLimits = field(default_factory=ContextLimits)
+
+
+def _extract_tex_sections(paper: FetchedPaper) -> tuple[str, list[str], str]:
+    all_tex = "\n\n".join(paper.tex_files.values())
+    abstract_parts = [m.group(1).strip() for m in _ABSTRACT_RE.finditer(all_tex)]
+    abstract = "\n".join(abstract_parts) if abstract_parts else paper.metadata.summary
+    footnotes = [m.group(1).strip() for m in _FOOTNOTE_RE.finditer(all_tex)]
+    return abstract, footnotes, all_tex
+
+
+def _parse_paper_tables(paper: FetchedPaper) -> list[ParsedTable]:
+    if paper.source_kind == "latex":
+        tables: list[ParsedTable] = []
+        for filename, content in sorted(paper.tex_files.items()):
+            tables.extend(parse_latex_tables(content, source_file=filename))
+        return tables
+    if paper.pdf_path is not None:
+        return parse_pdf_tables(paper.pdf_path)
+    return []
+
+
+class ArxivClaimExtractor:
+    """Stage 1 claim extractor producing frozen-contract ``ClaimsFile`` (v1.0 for arXiv)."""
+
+    def __init__(
+        self,
+        *,
+        fetcher: PaperFetcherProtocol,
+        recon_client: RepoReconProtocol,
+        llm_client: LLMClient,
+        settings: ExtractorSettings | None = None,
+    ) -> None:
+        self._fetcher = fetcher
+        self._recon_client = recon_client
+        self._llm_client = llm_client
+        self._settings = settings or ExtractorSettings()
+        self.last_dropped: list[DroppedClaimRecord] = []
+
+    def _trace_from_usage(self) -> ExtractionTrace:
+        summary = self._llm_client.usage_summary()
+        return ExtractionTrace(
+            model=summary.model or self._llm_client.model,
+            prompt_hash=summary.prompt_hash,
+            tokens=summary.tokens,
+            cost=summary.cost,
+        )
+
+    def _call_llm_with_retries(
+        self,
+        *,
+        system_instruction: str,
+        base_user_prompt: str,
+        prompt_name: str,
+        prompt_version: str,
+    ) -> LLMResponse:
+        max_attempts = max(0, self._settings.max_schema_retries) + 1
+        last_error: Exception | None = None
+
+        for attempt in range(max_attempts):
+            if attempt == 0:
+                user_prompt = base_user_prompt
+            else:
+                user_prompt = (
+                    f"{base_user_prompt}\n\n"
+                    f"[SCHEMA_RETRY {attempt}] Previous reply was invalid ({last_error}). "
+                    "Return ONLY valid JSON matching the exact schema."
+                )
+            request = LLMRequest(
+                user_prompt=user_prompt,
+                response_schema=LLM_PROPOSAL_SCHEMA,
+                system_instruction=system_instruction,
+                prompt_name=prompt_name,
+                prompt_version=prompt_version,
+            )
+            try:
+                return self._llm_client.generate_json(request)
+            except (InvalidLLMOutputError, SchemaValidationError) as exc:
+                last_error = exc
+                logger.warning(
+                    "Claim proposal attempt %d/%d failed schema/output validation: %s",
+                    attempt + 1,
+                    max_attempts,
+                    exc,
+                )
+
+        msg = (
+            f"Failed to obtain schema-valid claim proposals after {max_attempts} attempts: "
+            f"{last_error}"
+        )
+        raise ExtractionError(msg)
+
+    def extract(self, arxiv_url: str) -> ClaimsFile:
+        """Extract validated reproducibility claims from a public arXiv URL or ID."""
+        self.last_dropped = []
+
+        # 1. Input guard BEFORE any fetch, recon, or LLM call.
+        parsed_input = parse_arxiv_input(arxiv_url)
+
+        # 2. Fetch arXiv paper (LaTeX preferred, PDF fallback).
+        paper = self._fetcher.fetch(parsed_input.abs_url)
+        paper_info = PaperInfo(
+            arxiv_id=paper.metadata.arxiv_id,
+            title=paper.metadata.title or paper.metadata.arxiv_id,
+        )
+
+        # 3. Extract tables and link-discovery text.
+        tables = _parse_paper_tables(paper)
+        if paper.source_kind == "latex":
+            abstract, footnotes, body = _extract_tex_sections(paper)
+        else:
+            abstract, footnotes, body = paper.metadata.summary, [], ""
+
+        # 4. GitHub reconnaissance (NO_REPO returns immediately with 0 LLM calls).
+        recon = self._recon_client.recon_from_paper_text(
+            abstract=abstract,
+            footnotes=footnotes,
+            body=body,
+            paper_title=paper_info.title,
+        )
+        if recon.status == "NO_REPO" or recon.repo is None or recon.commit_sha is None:
+            return ClaimsFile(
+                schema_version=self._settings.schema_version,
+                paper=paper_info,
+                repo=None,
+                claims=[],
+                skipped=[
+                    SkippedItem(
+                        hint=recon.detail or "No public GitHub repository link found in paper.",
+                        reason_code=ReasonCode.NO_REPO,
+                    )
+                ],
+                extraction_trace=self._trace_from_usage(),
+            )
+
+        repo_ref = RepoRef(url=recon.repo.canonical_url, commit=recon.commit_sha)
+
+        if not tables:
+            return ClaimsFile(
+                schema_version=self._settings.schema_version,
+                paper=paper_info,
+                repo=repo_ref,
+                claims=[],
+                skipped=[
+                    SkippedItem(
+                        hint="No parseable tables found in paper.",
+                        reason_code=ReasonCode.METRIC_NOT_FOUND,
+                    )
+                ],
+                extraction_trace=self._trace_from_usage(),
+            )
+
+        # 5. Build compact prompt (untrusted data ONLY in user_prompt).
+        prompt_template = load_prompt("claim_extraction", "v1")
+        user_prompt = build_claim_extraction_prompt(
+            metadata=paper.metadata,
+            tables=tables,
+            recon=recon,
+            max_claims=self._settings.max_claims,
+            limits=self._settings.context_limits,
+        )
+
+        # 6. Call LLM with bounded schema retries (max 2 retries = 3 total attempts).
+        llm_response = self._call_llm_with_retries(
+            system_instruction=prompt_template.text,
+            base_user_prompt=user_prompt,
+            prompt_name=prompt_template.name,
+            prompt_version=prompt_template.version,
+        )
+        raw_proposals = (
+            llm_response.data.get("proposals", [])
+            if isinstance(llm_response.data, dict)
+            else []
+        )
+
+        # 7. Pure-code deterministic validation and authoritative field assembly.
+        valid_claims: list[Claim] = []
+        skipped_items: list[SkippedItem] = []
+        dropped_records: list[DroppedClaimRecord] = []
+
+        for raw_prop in raw_proposals:
+            if not isinstance(raw_prop, dict):
+                dropped_records.append(
+                    DroppedClaimRecord(reason="proposal is not an object", hint=repr(raw_prop))
+                )
+                continue
+
+            table_id = str(raw_prop.get("table_id", ""))
+            row_idx = raw_prop.get("row") if isinstance(raw_prop.get("row"), int) else None
+            col_idx = raw_prop.get("column") if isinstance(raw_prop.get("column"), int) else None
+            dataset = str(raw_prop.get("dataset", "")).strip()
+            metric = str(raw_prop.get("metric", "")).strip()
+            argv_raw: Any = raw_prop.get("argv", [])
+            cwd_raw = str(raw_prop.get("cwd", ".")).strip() or "."
+            output_raw: Any = raw_prop.get("output", {})
+            timeout_raw = int(raw_prop.get("timeout_s", self._settings.max_timeout_s))
+
+            grounded, g_res = validate_grounding(raw_prop, tables, metric)
+            if not g_res.ok or grounded is None:
+                logger.info("Dropping ungrounded proposal: %s", g_res.reason)
+                dropped_records.append(
+                    DroppedClaimRecord(
+                        reason=f"grounding failed: {g_res.reason}",
+                        hint=f"{table_id} r={row_idx} c={col_idx}",
+                        table_id=table_id,
+                        row=row_idx,
+                        column=col_idx,
+                    )
+                )
+                continue
+
+            cell_hint = (
+                f"{grounded.paper_ref.table} row={grounded.row} col={grounded.column} "
+                f"({grounded.paper_ref.row_label} / {grounded.paper_ref.column_label})"
+            )
+
+            argv_res = validate_argv_allowlist(argv_raw, cwd_raw, recon.file_tree)
+            if not argv_res.ok:
+                logger.info("Dropping proposal with disallowed argv: %s", argv_res.reason)
+                dropped_records.append(
+                    DroppedClaimRecord(
+                        reason=f"argv rejected: {argv_res.reason}",
+                        hint=cell_hint,
+                        table_id=table_id,
+                        row=grounded.row,
+                        column=grounded.column,
+                    )
+                )
+                continue
+
+            out_spec, out_res = validate_output_spec(output_raw)
+            if not out_res.ok or out_spec is None:
+                logger.info("Dropping proposal with invalid output spec: %s", out_res.reason)
+                dropped_records.append(
+                    DroppedClaimRecord(
+                        reason=f"output spec invalid: {out_res.reason}",
+                        hint=cell_hint,
+                        table_id=table_id,
+                        row=grounded.row,
+                        column=grounded.column,
+                    )
+                )
+                continue
+
+            if detect_private_data_hint(recon.readme, argv_raw):
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"{cell_hint}: repository indicates private/restricted dataset.",
+                        reason_code=ReasonCode.PRIVATE_DATA,
+                    )
+                )
+                dropped_records.append(
+                    DroppedClaimRecord(
+                        reason="private/restricted dataset detected",
+                        hint=cell_hint,
+                        table_id=table_id,
+                        row=grounded.row,
+                        column=grounded.column,
+                    )
+                )
+                continue
+
+            needs = detect_needs(
+                readme=recon.readme,
+                argv=argv_raw,
+                release_assets=recon.release_assets,
+            )
+            if needs.gpu and self._settings.skip_gpu_claims:
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"{cell_hint}: requires GPU according to README/argv evidence.",
+                        reason_code=ReasonCode.GPU_REQUIRED,
+                    )
+                )
+                dropped_records.append(
+                    DroppedClaimRecord(
+                        reason="GPU required (skip_gpu_claims=True)",
+                        hint=cell_hint,
+                        table_id=table_id,
+                        row=grounded.row,
+                        column=grounded.column,
+                    )
+                )
+                continue
+
+            seed, deterministic = resolve_seed_and_determinism(argv_raw, recon.readme)
+            timeout_s = clamp_timeout(
+                timeout_raw,
+                min_timeout_s=self._settings.min_timeout_s,
+                max_timeout_s=self._settings.max_timeout_s,
+            )
+
+            base_conf = (
+                self._settings.pdf_confidence
+                if grounded.cell.provenance.source_kind == "pdf"
+                else self._settings.latex_confidence
+            )
+            confidence = adjust_confidence_for_mentions(
+                base_conf,
+                dataset=dataset,
+                metric=metric,
+                table=grounded.table,
+                readme=recon.readme,
+            )
+
+            claim_id = build_claim_id(
+                paper.metadata.arxiv_id,
+                grounded.table,
+                grounded.table_index,
+                grounded.row,
+                grounded.column,
+            )
+            claim = Claim(
+                schema_version=self._settings.schema_version,
+                claim_id=claim_id,
+                paper_ref=grounded.paper_ref,
+                dataset=dataset,
+                metric=metric,
+                reported=grounded.reported,
+                reported_resolution=grounded.reported_resolution,
+                tolerance=Tolerance(
+                    mode=self._settings.default_tolerance_mode,
+                    value=self._settings.default_tolerance_value,
+                ),
+                entry=EntrySpec(
+                    argv=list(argv_raw),
+                    cwd=cwd_raw,
+                    timeout_s=timeout_s,
+                    seed=seed,
+                    deterministic=deterministic,
+                    output=out_spec,
+                ),
+                needs=needs,
+                provenance=Provenance(
+                    model=llm_response.model,
+                    prompt_hash=llm_response.prompt_hash,
+                    confidence=confidence,
+                ),
+            )
+            valid_claims.append(claim)
+
+        # 8. Dedupe, rank by estimated run cost, keep top max_claims.
+        # Over-limit drops are logged and written to dropped.json ONLY (never in skipped).
+        kept_claims, dedupe_dropped = dedupe_and_select_top(
+            valid_claims,
+            max_claims=self._settings.max_claims,
+        )
+        dropped_records.extend(dedupe_dropped)
+        self.last_dropped = dropped_records
+
+        return ClaimsFile(
+            schema_version=self._settings.schema_version,
+            paper=paper_info,
+            repo=repo_ref,
+            claims=kept_claims,
+            skipped=skipped_items,
+            extraction_trace=self._trace_from_usage(),
+        )

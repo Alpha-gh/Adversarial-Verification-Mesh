@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import tarfile
 import threading
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-from docker.errors import APIError, NotFound
+import requests
+from docker import APIClient, DockerClient
+from docker.constants import DEFAULT_DOCKER_API_VERSION
+from docker.errors import APIError, DeprecatedMethod, ImageNotFound, NotFound
+from docker.models.containers import Container, ContainerCollection, _create_container_args
+from docker.models.images import ImageCollection
+from docker.models.networks import Network
+from docker.models.volumes import Volume
 
 from mesh.runner import sandbox as sandbox_mod
 from mesh.runner.envdetect import InstallPlan
@@ -46,13 +55,83 @@ def _tar_bytes_for_file(arcname: str, data: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _bind_sdk(sdk_callable: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Bind arguments against a real Docker SDK signature without daemon access."""
+    sig = inspect.signature(sdk_callable)
+    bound = sig.bind(None, *args, **kwargs)
+    bound.apply_defaults()
+    args_dict = dict(bound.arguments)
+    args_dict.pop("self", None)
+    return args_dict
+
+
+def _validate_containers_create_args(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Validate ContainerCollection.create args against docker==7.2.0 forwarding rules."""
+    bound = inspect.signature(ContainerCollection.create).bind(None, *args, **kwargs)
+    bound.apply_defaults()
+    arguments = dict(bound.arguments)
+    arguments.pop("self", None)
+    extra = dict(arguments.pop("kwargs", {}))
+    extra["image"] = arguments["image"]
+    extra["command"] = arguments["command"]
+    extra["version"] = DEFAULT_DOCKER_API_VERSION
+    # Isolated test-only use of docker==7.2.0 _create_container_args to validate
+    # RUN_CREATE_KWARGS, RUN_HOST_CONFIG_KWARGS, and HostConfig transformations.
+    create_kwargs = _create_container_args(dict(extra))
+    inspect.signature(APIClient.create_container).bind(None, **create_kwargs)
+    merged = dict(extra)
+    merged.pop("version", None)
+    return merged
+
+
+@dataclass
+class FakeImage:
+    id: str
+    tags: list[str] = field(default_factory=list)
+    attrs: dict[str, Any] = field(default_factory=dict)
+
+
+class _FakeAttachStream:
+    """Closeable iterator mirroring Docker SDK CancellableStream lifecycle."""
+
+    def __init__(
+        self,
+        generator: Iterator[Any],
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        self._gen = generator
+        self._on_close = on_close
+        self.closed = False
+
+    def __iter__(self) -> _FakeAttachStream:
+        return self
+
+    def __next__(self) -> Any:
+        if self.closed:
+            raise StopIteration
+        return next(self._gen)
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            if hasattr(self._gen, "close"):
+                self._gen.close()
+            if self._on_close is not None:
+                self._on_close()
+
+
 @dataclass
 class FakeVolume:
     name: str
     labels: dict[str, str]
     removed: bool = False
 
-    def remove(self, force: bool = False) -> None:
+    @property
+    def id(self) -> str:
+        return self.name
+
+    def remove(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(Volume.remove, *args, **kwargs)
         self.removed = True
 
 
@@ -62,13 +141,30 @@ class FakeNetwork:
     driver: str
     internal: bool
     labels: dict[str, str]
+    id: str = ""
     connected: list[tuple[Any, list[str] | None]] = field(default_factory=list)
     removed: bool = False
 
-    def connect(self, container: Any, aliases: list[str] | None = None) -> None:
-        self.connected.append((container, aliases))
+    def __post_init__(self) -> None:
+        if not self.id:
+            self.id = f"net-{self.name}"
 
-    def remove(self) -> None:
+    def connect(self, *args: Any, **kwargs: Any) -> None:
+        if not args and "container" not in kwargs:
+            raise TypeError("Network.connect() missing required positional argument: 'container'")
+        container = args[0] if args else kwargs["container"]
+        rest_args = args[1:] if args else ()
+        rest_kwargs = dict(kwargs)
+        if not args:
+            rest_kwargs.pop("container")
+        cid = container.id if hasattr(container, "id") else str(container)
+        bound = _bind_sdk(
+            APIClient.connect_container_to_network, cid, self.id, *rest_args, **rest_kwargs
+        )
+        self.connected.append((container, bound.get("aliases")))
+
+    def remove(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(Network.remove, *args, **kwargs)
         self.removed = True
 
 
@@ -76,70 +172,177 @@ class FakeNetwork:
 class FakeContainer:
     kwargs: dict[str, Any]
     client: FakeDockerClient
+    id: str = ""
     log_factory: (
         Callable[[FakeContainer], Iterable[tuple[bytes | None, bytes | None]]] | None
     ) = None
     files_out: dict[str, bytes] = field(default_factory=dict)
     stats_snapshots: list[dict[str, Any]] = field(default_factory=list)
     exit_code: int = 0
+    oom_killed: bool = False
     wait_hook: Callable[[FakeContainer, float | None], int] | None = None
     started: bool = False
     killed: bool = False
     removed: bool = False
+    reload_calls: int = 0
     archives_put: list[tuple[str, bytes]] = field(default_factory=list)
+    attach_calls: list[dict[str, Any]] = field(default_factory=list)
+    attach_streams: list[_FakeAttachStream] = field(default_factory=list)
+    attrs: dict[str, Any] = field(default_factory=dict)
     _done: threading.Event = field(default_factory=threading.Event)
     _stats_idx: int = 0
+
+    def __post_init__(self) -> None:
+        if not self.id:
+            self.id = f"fake-container-{len(self.client.created_containers) + 1:04d}"
+        self._sync_attrs()
+
+    def _sync_attrs(self) -> None:
+        status = "exited" if self._done.is_set() else ("running" if self.started else "created")
+        self.attrs = {
+            "Id": self.id,
+            "Name": f"/{self.name}",
+            "Config": {
+                "Tty": bool(self.kwargs.get("tty", False)),
+                "Labels": dict(self.kwargs.get("labels") or {}),
+            },
+            "State": {
+                "Status": status,
+                "OOMKilled": self.oom_killed,
+                "ExitCode": 137 if self.killed else self.exit_code,
+            },
+        }
 
     @property
     def name(self) -> str:
         return str(self.kwargs.get("name", ""))
 
-    def put_archive(self, path: str, data: bytes) -> bool:
-        self.archives_put.append((path, data))
+    def reload(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(Container.reload, *args, **kwargs)
+        self.reload_calls += 1
+        self._sync_attrs()
+
+    def put_archive(self, *args: Any, **kwargs: Any) -> bool:
+        bound = _bind_sdk(Container.put_archive, *args, **kwargs)
+        self.archives_put.append((bound["path"], bound["data"]))
         return True
 
-    def get_archive(self, path: str) -> tuple[list[bytes], dict[str, Any]]:
+    def get_archive(self, *args: Any, **kwargs: Any) -> tuple[list[bytes], dict[str, Any]]:
+        bound = _bind_sdk(Container.get_archive, *args, **kwargs)
+        path = bound["path"]
         if path not in self.files_out:
             raise NotFound(f"not found: {path}")
         tar_data = _tar_bytes_for_file(Path(path).name, self.files_out[path])
         return [tar_data], {"name": Path(path).name, "size": len(self.files_out[path])}
 
-    def start(self) -> None:
+    def start(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(APIClient.start, self.id, *args, **kwargs)
+        if args or kwargs:
+            raise DeprecatedMethod(
+                "Providing configuration in the start() method is no longer supported."
+            )
         self.started = True
+        self._sync_attrs()
 
-    def kill(self) -> None:
+    def kill(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(Container.kill, *args, **kwargs)
         self.killed = True
         self._done.set()
+        self._sync_attrs()
 
-    def remove(self, force: bool = False) -> None:
+    def remove(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(APIClient.remove_container, self.id, *args, **kwargs)
         self.removed = True
 
-    def commit(self, repository: str, tag: str) -> dict[str, str]:
-        full = f"{repository}:{tag}"
+    def commit(self, *args: Any, **kwargs: Any) -> FakeImage:
+        bound = _bind_sdk(APIClient.commit, self.id, *args, **kwargs)
+        repository = bound.get("repository")
+        tag = bound.get("tag")
+        if repository and tag:
+            full = f"{repository}:{tag}"
+        elif repository:
+            full = repository
+        else:
+            full = f"sha256:{self.id}"
         self.client.committed_images.append(full)
-        return {"Id": full}
+        img = FakeImage(
+            id=f"sha256:{full}",
+            tags=[full],
+            attrs={"Id": f"sha256:{full}", "RepoTags": [full], "RepoDigests": []},
+        )
+        self.client._images[full] = img
+        return img
 
-    def logs(
-        self,
-        *,
-        stdout: bool = True,
-        stderr: bool = True,
-        stream: bool = True,
-        follow: bool = True,
-        demux: bool = True,
-    ) -> Iterable[tuple[bytes | None, bytes | None]]:
-        if self.log_factory is not None:
-            yield from self.log_factory(self)
-        self._done.set()
+    def logs(self, *args: Any, **kwargs: Any) -> Any:
+        _bind_sdk(APIClient.logs, self.id, *args, **kwargs)
+        raw_items = list(self.log_factory(self)) if self.log_factory is not None else []
+        chunks: list[bytes] = []
+        for out_chunk, err_chunk in raw_items:
+            if out_chunk:
+                chunks.append(out_chunk)
+            if err_chunk:
+                chunks.append(err_chunk)
+        return iter(chunks) if kwargs.get("stream") else b"".join(chunks)
 
-    def stats(self, stream: bool = False) -> dict[str, Any]:
+    def attach(self, *args: Any, **kwargs: Any) -> Any:
+        bound = _bind_sdk(APIClient.attach, self.id, *args, **kwargs)
+        bound.pop("container", None)
+        self.attach_calls.append(dict(bound))
+
+        want_stdout = bool(bound["stdout"])
+        want_stderr = bool(bound["stderr"])
+        stream = bool(bound["stream"])
+        demux = bool(bound["demux"])
+
+        def _demux_iter() -> Iterator[tuple[bytes | None, bytes | None]]:
+            try:
+                if self.log_factory is not None:
+                    for item in self.log_factory(self):
+                        if isinstance(item, tuple) and len(item) == 2:
+                            out_chunk, err_chunk = item
+                        else:
+                            out_chunk, err_chunk = item, None
+                        filtered_out = out_chunk if want_stdout else None
+                        filtered_err = err_chunk if want_stderr else None
+                        yield (filtered_out, filtered_err)
+            finally:
+                self._done.set()
+                self._sync_attrs()
+
+        def _mux_iter() -> Iterator[bytes]:
+            for out_chunk, err_chunk in _demux_iter():
+                if out_chunk:
+                    yield out_chunk
+                if err_chunk:
+                    yield err_chunk
+
+        if stream:
+            gen: Iterator[Any] = _demux_iter() if demux else _mux_iter()
+            stream_obj = _FakeAttachStream(gen, on_close=self._done.set)
+            self.attach_streams.append(stream_obj)
+            return stream_obj
+
+        items = list(_demux_iter())
+        if demux:
+            out_parts = [o for o, _ in items if o is not None]
+            err_parts = [e for _, e in items if e is not None]
+            return (
+                b"".join(out_parts) if out_parts else None,
+                b"".join(err_parts) if err_parts else None,
+            )
+        return b"".join((o or b"") + (e or b"") for o, e in items)
+
+    def stats(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        _bind_sdk(APIClient.stats, self.id, *args, **kwargs)
         if not self.stats_snapshots:
             return {"memory_stats": {"usage": 1024}}
         idx = min(self._stats_idx, len(self.stats_snapshots) - 1)
         self._stats_idx += 1
         return self.stats_snapshots[idx]
 
-    def wait(self, timeout: float | None = None) -> dict[str, int]:
+    def wait(self, *args: Any, **kwargs: Any) -> dict[str, int]:
+        bound = _bind_sdk(APIClient.wait, self.id, *args, **kwargs)
+        timeout = bound.get("timeout")
         if self.wait_hook is not None:
             code = self.wait_hook(self, timeout)
             return {"StatusCode": code}
@@ -151,25 +354,33 @@ class _ContainersAPI:
     def __init__(self, client: FakeDockerClient) -> None:
         self._client = client
 
-    def create(self, **kwargs: Any) -> FakeContainer:
-        container = self._client.make_container(kwargs)
+    def create(self, *args: Any, **kwargs: Any) -> FakeContainer:
+        validated = _validate_containers_create_args(*args, **kwargs)
+        container = self._client.make_container(validated)
         self._client.created_containers.append(container)
         return container
+
+    def get(self, *args: Any, **kwargs: Any) -> FakeContainer:
+        bound = _bind_sdk(ContainerCollection.get, *args, **kwargs)
+        cid = bound["container_id"]
+        for c in self._client.created_containers:
+            if c.id == cid or c.name == cid:
+                return c
+        raise NotFound(f"No such container: {cid}")
 
 
 class _NetworksAPI:
     def __init__(self, client: FakeDockerClient) -> None:
         self._client = client
 
-    def create(
-        self,
-        *,
-        name: str,
-        driver: str = "bridge",
-        internal: bool = False,
-        labels: dict[str, str] | None = None,
-    ) -> FakeNetwork:
-        net = FakeNetwork(name=name, driver=driver, internal=internal, labels=dict(labels or {}))
+    def create(self, *args: Any, **kwargs: Any) -> FakeNetwork:
+        bound = _bind_sdk(APIClient.create_network, *args, **kwargs)
+        net = FakeNetwork(
+            name=bound["name"],
+            driver=bound["driver"] or "bridge",
+            internal=bool(bound["internal"]),
+            labels=dict(bound["labels"] or {}),
+        )
         self._client.created_networks.append(net)
         return net
 
@@ -178,8 +389,12 @@ class _VolumesAPI:
     def __init__(self, client: FakeDockerClient) -> None:
         self._client = client
 
-    def create(self, *, name: str, labels: dict[str, str] | None = None) -> FakeVolume:
-        vol = FakeVolume(name=name, labels=dict(labels or {}))
+    def create(self, *args: Any, **kwargs: Any) -> FakeVolume:
+        bound = _bind_sdk(APIClient.create_volume, *args, **kwargs)
+        vol = FakeVolume(
+            name=bound["name"] or f"anon-vol-{len(self._client.created_volumes) + 1}",
+            labels=dict(bound["labels"] or {}),
+        )
         self._client.created_volumes.append(vol)
         return vol
 
@@ -188,7 +403,28 @@ class _ImagesAPI:
     def __init__(self, client: FakeDockerClient) -> None:
         self._client = client
 
-    def remove(self, *, image: str, force: bool = False) -> None:
+    def get(self, *args: Any, **kwargs: Any) -> FakeImage:
+        bound = _bind_sdk(ImageCollection.get, *args, **kwargs)
+        name = bound["name"]
+        if name in self._client.missing_images:
+            raise ImageNotFound(f"No such image: {name}")
+        if name in self._client._images:
+            return self._client._images[name]
+        if not self._client.auto_register_base_images:
+            raise ImageNotFound(f"No such image: {name}")
+        digest = "sha256:" + "b" * 64
+        img = FakeImage(
+            id=digest,
+            tags=[name],
+            attrs={"Id": digest, "RepoTags": [name], "RepoDigests": [f"{name}@{digest}"]},
+        )
+        self._client._images[name] = img
+        return img
+
+    def remove(self, *args: Any, **kwargs: Any) -> None:
+        bound = _bind_sdk(APIClient.remove_image, *args, **kwargs)
+        image = bound["image"]
+        self._client._images.pop(image, None)
         self._client.removed_images.append(image)
 
 
@@ -196,12 +432,20 @@ class FakeDockerClient:
     def __init__(
         self,
         container_customizer: Callable[[FakeContainer], None] | None = None,
+        *,
+        auto_register_base_images: bool = True,
     ) -> None:
         self.created_containers: list[FakeContainer] = []
         self.created_networks: list[FakeNetwork] = []
         self.created_volumes: list[FakeVolume] = []
         self.committed_images: list[str] = []
         self.removed_images: list[str] = []
+        self.missing_images: set[str] = set()
+        self._images: dict[str, FakeImage] = {}
+        self.auto_register_base_images = auto_register_base_images
+        self.closed = False
+        self.close_calls = 0
+        self.ping_calls = 0
         self._customizer = container_customizer
         self.containers = _ContainersAPI(self)
         self.networks = _NetworksAPI(self)
@@ -213,6 +457,16 @@ class FakeDockerClient:
         if self._customizer is not None:
             self._customizer(container)
         return container
+
+    def ping(self, *args: Any, **kwargs: Any) -> bool:
+        _bind_sdk(DockerClient.ping, *args, **kwargs)
+        self.ping_calls += 1
+        return True
+
+    def close(self, *args: Any, **kwargs: Any) -> None:
+        _bind_sdk(DockerClient.close, *args, **kwargs)
+        self.closed = True
+        self.close_calls += 1
 
 
 def _make_sample_repo(tmp_path: Path, *, with_reqs: bool = True) -> Path:
@@ -794,3 +1048,315 @@ def test_run_in_sandbox_emits_events_in_exact_order(tmp_path: Path) -> None:
     assert "resource_sample" in types
     sample_payload = next(pl for t, pl in seen if t == "resource_sample")
     assert set(sample_payload.keys()) == {"cpu_pct", "mem_mb", "elapsed_s", "timeout_s"}
+
+
+def test_fake_docker_sdk_rejects_logs_demux_and_invalid_args() -> None:
+    client = FakeDockerClient()
+    vol = client.volumes.create("test-vol", labels={"k": "v"})
+    assert vol.name == "test-vol"
+    net = client.networks.create("test-net", driver="bridge", internal=True)
+    container = client.containers.create(
+        image="mesh/sandbox-py311:latest",
+        command=["python", "-c", "print(1)"],
+        name="c-check",
+        network_mode="none",
+        read_only=True,
+    )
+
+    # 1. Old logs(demux=True) call is rejected just like real Docker SDK 7.2.0
+    with pytest.raises(TypeError, match="demux"):
+        container.logs(stdout=True, stderr=True, stream=True, follow=True, demux=True)
+
+    # 2. attach(stdout=True, stderr=True, stream=True, logs=True, demux=True) is accepted
+    stream = container.attach(stdout=True, stderr=True, stream=True, logs=True, demux=True)
+    assert list(stream) == []
+    stream.close()
+    assert stream.closed is True
+
+    # 3. Unsupported keyword arguments are rejected
+    with pytest.raises(TypeError):
+        container.attach(stdout=True, follow=True)
+    with pytest.raises(TypeError):
+        client.containers.create(image="mesh/sandbox-py311:latest", totally_bogus_kwarg=True)
+    with pytest.raises(TypeError):
+        client.networks.create(name="bad-net", bogus_opt=123)
+    with pytest.raises(TypeError):
+        net.connect(container, invalid_alias_kw=True)
+    with pytest.raises(TypeError):
+        client.volumes.create(name="bad-vol", unknown=True)
+    with pytest.raises(TypeError):
+        vol.remove(bad_flag=True)
+    with pytest.raises(TypeError):
+        container.wait(bad_timeout=1)
+    with pytest.raises(TypeError):
+        container.stats(bad_arg=True)
+    with pytest.raises(TypeError):
+        container.remove(bad_flag=True)
+    with pytest.raises(TypeError):
+        container.commit(bad_flag=True)
+    with pytest.raises(TypeError):
+        client.images.remove("tag", bogus=True)
+    with pytest.raises(DeprecatedMethod):
+        container.start(network_mode="none")
+
+    # 4. Missing required arguments are rejected
+    with pytest.raises(TypeError):
+        client.containers.create()
+    with pytest.raises(TypeError):
+        client.networks.create()
+    with pytest.raises(TypeError):
+        net.connect()
+    with pytest.raises(TypeError):
+        container.put_archive("/repo")
+    with pytest.raises(TypeError):
+        container.get_archive()
+    with pytest.raises(TypeError):
+        client.images.get()
+    with pytest.raises(TypeError):
+        client.images.remove()
+
+    # 5. Valid positional and keyword high-level SDK forms remain accepted
+    net.connect(container, aliases=["alias1"])
+    committed = container.commit(repository="mesh-phase-b-test", tag="latest")
+    assert committed.id == "sha256:mesh-phase-b-test:latest"
+    assert client.images.get("mesh-phase-b-test:latest") is committed
+    client.images.remove("mesh-phase-b-test:latest", force=True)
+    assert client.ping() is True
+    client.close()
+    assert client.closed is True
+
+
+def test_attach_handles_none_empty_bytes_and_separate_streams(tmp_path: Path) -> None:
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b"pytest==8.3.0\n"
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.log_factory = lambda _c: iter(
+                [
+                    (None, None),
+                    (b"", b""),
+                    (b"", None),
+                    (None, b""),
+                    (b"out-one\n", None),
+                    (None, b"err-one\n"),
+                    (b"out-two\n", None),
+                ]
+            )
+
+    client = FakeDockerClient(container_customizer=customizer)
+    result = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-demux",
+        claim="demux-c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs"),
+        docker_client=client,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout_path.read_bytes() == b"out-one\nout-two\n"
+    assert result.stderr_path.read_bytes() == b"err-one\n"
+    assert result.stdout_bytes == len(b"out-one\nout-two\n")
+    assert result.stderr_bytes == len(b"err-one\n")
+    assert result.stdout_truncated is False
+    assert result.stderr_truncated is False
+    assert result.image_digest == "sha256:" + "b" * 64
+
+    phase_b_c = next(
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_c.attach_calls == [
+        {"stdout": True, "stderr": True, "stream": True, "logs": True, "demux": True}
+    ]
+    assert len(phase_b_c.attach_streams) == 1
+    assert phase_b_c.attach_streams[0].closed is True
+    # Injected docker_client must NOT be closed by run_in_sandbox
+    assert client.closed is False
+
+
+def test_attach_stream_closed_on_output_limit_and_stream_error(tmp_path: Path) -> None:
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    # Case 1: early break due to output limit closes stream
+    def cap_customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.log_factory = lambda _c: iter(
+                [(b"0123456789abcdef", None), (b"more-bytes", None)]
+            )
+
+    client_cap = FakeDockerClient(container_customizer=cap_customizer)
+    res_cap = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-stream-cap",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs1", max_output_bytes=10),
+        docker_client=client_cap,
+    )
+    assert res_cap.output_limit_exceeded is True
+    assert res_cap.exit_code == 137
+    phase_b_cap = next(
+        c
+        for c in client_cap.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert len(phase_b_cap.attach_streams) == 1
+    assert phase_b_cap.attach_streams[0].closed is True
+
+    # Case 2: streaming exception closes stream and propagates original error
+    def err_customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            def broken_gen(_c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
+                yield (b"partial\n", None)
+                raise RuntimeError("stream socket broken")
+
+            container.log_factory = broken_gen
+
+    client_err = FakeDockerClient(container_customizer=err_customizer)
+    with pytest.raises(RuntimeError, match="stream socket broken"):
+        run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id="job-stream-err",
+            claim="c2",
+            config=SandboxConfig(runs_root=tmp_path / "runs2"),
+            docker_client=client_err,
+        )
+    phase_b_err = next(
+        c
+        for c in client_err.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert len(phase_b_err.attach_streams) == 1
+    assert phase_b_err.attach_streams[0].closed is True
+    assert all(c.removed for c in client_err.created_containers)
+    assert all(v.removed for v in client_err.created_volumes)
+
+
+def test_wait_timeout_vs_unrelated_connection_and_api_errors(tmp_path: Path) -> None:
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def _run_with_wait_exc(
+        job_id: str,
+        exc_factory: Callable[[], BaseException],
+        *,
+        timeout_seconds: float,
+        sleep_before_raise: float = 0.0,
+    ) -> tuple[Any, FakeDockerClient]:
+        def customizer(container: FakeContainer) -> None:
+            phase = container.kwargs.get("labels", {}).get("mesh.phase")
+            if phase == "phase_a":
+                container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+                container.files_out["/cache/.manifest.json"] = b"{}"
+            elif phase == "phase_b":
+                def hook(_c: FakeContainer, _t: float | None) -> int:
+                    if sleep_before_raise > 0:
+                        time.sleep(sleep_before_raise)
+                    raise exc_factory()
+
+                container.wait_hook = hook
+
+        client = FakeDockerClient(container_customizer=customizer)
+        res = run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id=job_id,
+            claim="c1",
+            config=SandboxConfig(runs_root=tmp_path / job_id, timeout_seconds=timeout_seconds),
+            docker_client=client,
+        )
+        return res, client
+
+    # 1. requests.exceptions.ReadTimeout (even without "timed out" wording) -> timeout
+    res_rt, client_rt = _run_with_wait_exc(
+        "job-rt",
+        lambda: requests.exceptions.ReadTimeout("socket wait expired"),
+        timeout_seconds=10.0,
+    )
+    assert res_rt.timed_out is True
+    assert res_rt.exit_code == 124
+    assert all(c.removed for c in client_rt.created_containers)
+
+    # 2. ConnectionError wrapping timeout after elapsed >= timeout -> timeout fallback
+    res_ce_to, _ = _run_with_wait_exc(
+        "job-ce-to",
+        lambda: requests.exceptions.ConnectionError("read failure on wait"),
+        timeout_seconds=0.05,
+        sleep_before_raise=0.08,
+    )
+    assert res_ce_to.timed_out is True
+    assert res_ce_to.exit_code == 124
+
+    # 3. Unrelated ConnectionError("Connection refused") AFTER elapsed >= timeout -> NOT timeout
+    with pytest.raises(requests.exceptions.ConnectionError, match="Connection refused"):
+        _run_with_wait_exc(
+            "job-ce-refused",
+            lambda: requests.exceptions.ConnectionError("Connection refused"),
+            timeout_seconds=0.05,
+            sleep_before_raise=0.08,
+        )
+
+    # 4. APIError AFTER elapsed >= timeout -> NOT timeout
+    with pytest.raises(APIError, match="daemon internal error"):
+        _run_with_wait_exc(
+            "job-api-err",
+            lambda: APIError("daemon internal error"),
+            timeout_seconds=0.05,
+            sleep_before_raise=0.08,
+        )
+
+
+def test_oom_killed_reload_and_owned_client_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.exit_code = 137
+            container.oom_killed = True
+
+    owned_client = FakeDockerClient(container_customizer=customizer)
+    monkeypatch.setattr(sandbox_mod.docker, "from_env", lambda: owned_client)
+
+    result = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-oom-owned",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs"),
+    )
+
+    assert result.exit_code == 137
+    assert result.oom_killed is True
+    assert owned_client.closed is True
+    assert owned_client.close_calls == 1
+    phase_b_c = next(
+        c
+        for c in owned_client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_c.reload_calls == 1
+    assert all(c.removed for c in owned_client.created_containers)
+    assert all(n.removed for n in owned_client.created_networks)
+    assert all(v.removed for v in owned_client.created_volumes)
+    assert owned_client.removed_images == [result.plan.phase_b_image_tag]

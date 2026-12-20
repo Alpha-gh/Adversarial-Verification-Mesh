@@ -2,32 +2,99 @@
 
 Stage 2 (`mesh.runner` and `mesh.judge`) executes pinned public repositories inside a hardened two-phase rootless Docker sandbox and evaluates extracted numeric claims deterministically with zero LLM calls.
 
-## 1. How to Run Everything
+## 1. Environments & Workflows (WSL Offline vs. VM Live Docker)
 
-### Environment & Quality Gates
-Requires Python 3.11 and `uv`:
+Stage 2 uses two strictly separated environments:
+
+- **WSL Development Environment (Offline Only)**: Edit code, run mocked unit/static tests, Ruff, MyPy, and Import Linter. **Do not install, start, or connect to Docker Engine in WSL.**
+- **Isolated VirtualBox VM (`[VM ONLY]`)**: Ubuntu Server 24.04.5 LTS with rootless Docker Engine, system-wide Docker masked, 4 vCPUs, ~3.8 GiB usable RAM, and cgroup v2 CPU/memory/PID controllers enabled. All `@pytest.mark.docker` tests and real container runs happen only inside this VM.
+
+### Python 3.11 Setup via `uv`
+Repository `.python-version` pins `3.11` (`pyproject.toml` requires `>=3.11,<3.12`):
 
 ```bash
+uv python install 3.11
 uv sync --frozen
-uv run ruff check .
-uv run mypy src/mesh/runner src/mesh/judge
-uv run lint-imports
 ```
 
-### Offline Tests (Default)
-`docker` and `network` markers are deselected by default in `pyproject.toml`:
+In an already-provisioned offline environment (such as WSL), use `--offline --frozen`:
 
 ```bash
-uv run pytest tests/stage2 tests/security -q
-uv run pytest -q
+uv run --offline --frozen ruff check .
+uv run --offline --frozen mypy src/mesh/runner src/mesh/judge
+uv run --offline --frozen lint-imports
 ```
 
-### Docker Red-Team & Smoke Tests
-Requires a local rootless Docker daemon and prebuilt sandbox/proxy images (`docker/Dockerfile.py310`, `docker/Dockerfile.py311`, `docker/Dockerfile.py312`, `docker/egress-proxy/Dockerfile`):
+### Offline Tests (WSL & Default CI)
+`docker` and `network` markers are deselected by default in `pyproject.toml` (`addopts = "-m 'not docker and not network'"`):
 
 ```bash
-uv run pytest -m docker tests/stage2 tests/security -q
+uv run --offline --frozen pytest tests/stage2 tests/security -q
+uv run --offline --frozen pytest -q
 ```
+
+### `[VM ONLY]` Rootless Docker Environment Verification
+Verify rootless Docker inside the VM without enabling system-wide Docker or adding the user to a `docker` group:
+
+```bash
+systemctl --user status docker --no-pager
+docker context show
+docker info --format '{{.SecurityOptions}} {{.CgroupDriver}} {{.CgroupVersion}}'
+ls -la "$XDG_RUNTIME_DIR/docker.sock"
+```
+
+Do not assume a fixed UID of `1000`; always reference `$XDG_RUNTIME_DIR/docker.sock` rather than hardcoding `/run/user/1000/docker.sock`.
+
+### `[VM ONLY]` Python Docker SDK Connectivity Verification
+Docker CLI context (`rootless`) does not automatically guarantee `DOCKER_HOST` is exported for every process. Export `DOCKER_HOST` explicitly if needed and verify SDK connectivity:
+
+```bash
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/docker.sock"
+uv run python -c "import docker; c = docker.from_env(); print(c.ping()); c.close()"
+```
+
+### `[VM ONLY]` Sandbox & Proxy Image Prerequisites
+Build the three Python sandbox base images and the Squid egress proxy image locally inside the VM before running Docker-marked tests:
+
+```bash
+docker build -f docker/Dockerfile.py310 -t mesh/sandbox-py310:latest docker
+docker build -f docker/Dockerfile.py311 -t mesh/sandbox-py311:latest docker
+docker build -f docker/Dockerfile.py312 -t mesh/sandbox-py312:latest docker
+docker build -f docker/egress-proxy/Dockerfile -t mesh/egress-proxy:latest docker/egress-proxy
+```
+
+### `[VM ONLY]` Live Integration & Strict Docker Test Execution
+Run Docker-marked tests inside the VM with `MESH_REQUIRE_DOCKER=1` so an unavailable daemon fails loudly instead of silently skipping:
+
+```bash
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/docker.sock"
+MESH_REQUIRE_DOCKER=1 uv run pytest -m docker tests/stage2 tests/security -q
+```
+
+- **Strict mode (`MESH_REQUIRE_DOCKER=1`)**: Activates **only** when `MESH_REQUIRE_DOCKER` equals exact `"1"` and `docker`-marked tests are selected. If the daemon is unreachable, `pytest` fails with a redacted endpoint diagnostic (stripping URL credentials and query strings). Unset, `"0"`, `"true"`, `"yes"`, or any other value preserves the default `pytest.skip(...)` behavior.
+- **Smoke test memory cap (`MESH_DOCKER_TEST_MEM_MB`)**: `tests/stage2/test_sandbox_docker.py` defaults to `1024` MiB (`1024 MiB` memory and swap, preserving CPU, PID, and timeout limits) so it fits safely within the VM's ~3.8 GiB usable RAM. Override if needed for testing (positive integer MiB only), e.g.:
+
+```bash
+MESH_REQUIRE_DOCKER=1 MESH_DOCKER_TEST_MEM_MB=1024 \
+  uv run pytest -m docker tests/stage2/test_sandbox_docker.py -q
+```
+
+### `[VM ONLY]` Resource Cleanup Verification
+After live Docker runs, confirm no temporary `mesh` containers, volumes, networks, or committed `mesh-phase-b-*` images remain:
+
+```bash
+docker ps -a --filter "label=mesh.job_id"
+docker volume ls --filter "label=mesh.job_id"
+docker network ls --filter "label=mesh.job_id"
+docker images "mesh-phase-b-*"
+```
+
+### Troubleshooting Unavailable Docker Connections & Skipped Tests
+- **Tests silently skipped with `Docker daemon is not available`**:
+  - Ensure `-m docker` was passed and `MESH_REQUIRE_DOCKER=1` is exported so misconfigured daemon connections fail immediately.
+  - Ensure `DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/docker.sock"` is set (or `~/.docker/config.json` `currentContext` is `rootless`), because `docker.from_env()` falls back to `unix:///var/run/docker.sock` if neither `DOCKER_HOST` nor an active CLI context points to the rootless socket.
+  - Confirm `systemctl --user is-active docker` is `active` inside the VM. Never enable system-wide `docker.service` or add the user to the `docker` group.
+- **Base image missing errors (`ImageNotFound`)**: Rebuild `mesh/sandbox-py310:latest`, `mesh/sandbox-py311:latest`, `mesh/sandbox-py312:latest`, and `mesh/egress-proxy:latest` using the build commands above.
 
 > **Safety rule**: Never execute or import anything under `fixtures/repos/` directly on the host machine. Every hostile `eval.py` also checks for `/.dockerenv` or `/run/.containerenv` and exits immediately if run outside a container.
 
@@ -77,10 +144,39 @@ export MESH_RUNNER="mesh.runner:SandboxClaimRunner"
 | `n_runs` | `1` | `MESH_N_RUNS` | Raised to `max(3, n_runs)` when `not (claim.entry.deterministic and claim.entry.seed is not None)` |
 | `cache_dir` | `".mesh-cache"` | `MESH_CACHE_DIR` | Passed into `SandboxConfig.cache_dir` |
 | `max_cpus` | `2.0` | — | Mapped to `nano_cpus = max(1, round(max_cpus * 1e9))` |
-| `max_mem_mb` | `4096` | — | Mapped to `mem_limit` and `memswap_limit` in bytes |
+| `max_mem_mb` | `4096` | — | Mapped to `mem_limit` and `memswap_limit` in bytes (override via TOML `[run_config]` for low-RAM VMs) |
 | `pids_limit` | `256` | — | Mapped to container `pids_limit` |
 | `allowlist_hosts` | `["pypi.org", "files.pythonhosted.org", "huggingface.co", "github.com"]` | — | Passed to `SandboxConfig.allowlist_hosts` |
 | `offline_phase_b` | `True` | — | Setting `False` raises `ValueError` |
+
+### `[VM ONLY]` Recommended Initial VM Resource Configuration (1024 MiB)
+Production defaults (`RunConfig.max_mem_mb = 4096` in `src/mesh/orchestrator/settings.py` and `DEFAULT_MEMORY_LIMIT = 4 GiB` in `src/mesh/runner/sandbox.py`) exceed the ~3.8 GiB usable RAM of the VirtualBox VM. Do not modify those defaults for VM testing; instead pass a TOML configuration via `--config` or `MESH_CONFIG`:
+
+```toml
+# /tmp/mesh-vm.toml
+[stages]
+runner = "mesh.runner:SandboxClaimRunner"
+
+[run_config]
+timeout_s = 300
+n_runs = 1
+max_cpus = 2.0
+max_mem_mb = 1024
+pids_limit = 256
+offline_phase_b = true
+```
+
+Run `mesh eval` inside the VM using that config:
+
+```bash
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/docker.sock"
+MESH_CONFIG=/tmp/mesh-vm.toml uv run mesh eval \
+  --cases-dir /tmp/mesh-mutated-cases \
+  --use-registry-runner \
+  --output-dir runs/eval-mutated
+```
+
+(Or pass `--config /tmp/mesh-vm.toml` directly to `uv run mesh eval`.)
 
 ### `SandboxConfig` Defaults (`src/mesh/runner/sandbox.py`)
 - `phase_a_timeout_seconds`: `300.0`

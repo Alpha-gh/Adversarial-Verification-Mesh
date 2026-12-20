@@ -18,6 +18,7 @@ from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
 import docker
+import requests
 from docker.errors import APIError, DockerException, ImageNotFound, NotFound
 from docker.types import Mount
 
@@ -887,6 +888,82 @@ def _extract_cpu_pct(stats: dict[str, Any] | None) -> float:
     return round((cpu_delta / sys_delta) * online_cpus * 100.0, 2)
 
 
+_UNRELATED_CONNECTION_MARKERS: tuple[str, ...] = (
+    "connection aborted",
+    "connection refused",
+    "no such file or directory",
+    "permission denied",
+    "broken pipe",
+    "connection reset",
+    "remote end closed",
+    "cannot connect to the docker daemon",
+    "name or service not known",
+)
+
+
+def _iter_exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        cur = stack.pop()
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        chain.append(cur)
+        if cur.__cause__ is not None:
+            stack.append(cur.__cause__)
+        if cur.__context__ is not None:
+            stack.append(cur.__context__)
+        for arg in getattr(cur, "args", ()):
+            if isinstance(arg, BaseException):
+                stack.append(arg)
+    return chain
+
+
+def _is_wait_timeout_exception(
+    exc: BaseException,
+    *,
+    elapsed: float,
+    timeout_seconds: float,
+) -> bool:
+    if isinstance(exc, APIError):
+        return False
+
+    chain = _iter_exception_chain(exc)
+    for err in chain:
+        if isinstance(err, (TimeoutError, requests.exceptions.Timeout)):
+            return True
+
+    if any(
+        isinstance(
+            err,
+            (
+                ConnectionAbortedError,
+                ConnectionRefusedError,
+                FileNotFoundError,
+                PermissionError,
+                BrokenPipeError,
+                ConnectionResetError,
+            ),
+        )
+        for err in chain
+    ):
+        return False
+
+    messages = [str(err).lower() for err in chain]
+    if any(
+        any(marker in msg for marker in _UNRELATED_CONNECTION_MARKERS)
+        for msg in messages
+    ):
+        return False
+
+    if any("timed out" in msg or "timeout" in msg for msg in messages):
+        return True
+
+    return isinstance(exc, requests.exceptions.ConnectionError) and elapsed >= timeout_seconds
+
+
 def _safe_kill(container: Any) -> None:
     with contextlib.suppress(NotFound, APIError, DockerException):
         container.kill()
@@ -926,13 +1003,14 @@ def _stream_and_wait_container(
 
     def _stream_logs() -> None:
         nonlocal stdout_bytes, stderr_bytes, stdout_truncated, stderr_truncated, stream_error
+        log_iter: Iterable[Any] | None = None
         try:
             with stdout_path.open("wb") as out_fh, stderr_path.open("wb") as err_fh:
-                log_iter: Iterable[Any] = container.logs(
+                log_iter = container.attach(
                     stdout=True,
                     stderr=True,
                     stream=True,
-                    follow=True,
+                    logs=True,
                     demux=True,
                 )
                 for item in log_iter:
@@ -971,6 +1049,11 @@ def _stream_and_wait_container(
         # pragma: no cover - defensive stream guard
         except (DockerException, OSError, ValueError, RuntimeError) as exc:
             stream_error = exc
+        finally:
+            close_fn = getattr(log_iter, "close", None)
+            if callable(close_fn):
+                with contextlib.suppress(Exception):
+                    close_fn()
 
     def _poll_stats() -> None:
         nonlocal peak_memory_bytes
@@ -1022,12 +1105,10 @@ def _stream_and_wait_container(
             exit_code = int(wait_res)
     except Exception as exc:
         elapsed = time.monotonic() - start
-        msg = str(exc).lower()
-        is_timeout = (
-            isinstance(exc, TimeoutError)
-            or "timed out" in msg
-            or "timeout" in msg
-            or elapsed >= timeout_seconds
+        is_timeout = _is_wait_timeout_exception(
+            exc,
+            elapsed=elapsed,
+            timeout_seconds=timeout_seconds,
         )
         if is_timeout and not output_limit_exceeded:
             timed_out = True

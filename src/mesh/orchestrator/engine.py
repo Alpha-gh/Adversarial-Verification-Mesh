@@ -15,13 +15,14 @@ from mesh.contracts import (
     ClaimsFile,
     EnvSnapshot,
     PdfClaimExtractor,
+    RepoRef,
     Reporter,
     SkippedItem,
     Verdict,
     VerdictKind,
     VerdictsFile,
 )
-from mesh.orchestrator.events import JsonlRunEventSink
+from mesh.orchestrator.events import JsonlRunEventSink, read_run_events
 from mesh.orchestrator.guard import (
     extract_arxiv_id,
     validate_arxiv_url,
@@ -42,17 +43,60 @@ from mesh.orchestrator.pdf_intake import (
     store_pdf_input,
     validate_and_inspect_pdf,
 )
-from mesh.orchestrator.settings import MeshSettings, load_stage
+from mesh.orchestrator.settings import (
+    REAL_RUNNER_SPEC,
+    MeshSettings,
+    check_docker_available,
+    load_stage,
+    resolve_runner_spec,
+)
 from mesh.orchestrator.states import (
     JobState,
     append_trace_event,
     read_trace_events,
+    redact_secrets,
     utc_now_iso,
 )
 from mesh.orchestrator.store import JobRecord, JobStore, OverlayRecord
 from mesh.reporter import format_source_line, inject_history_section, inject_source_header
 
 JUDGE_VERSION = "0.1.0"
+ERROR_CODE_RUNNER_NOT_CONFIGURED = "RUNNER_NOT_CONFIGURED"
+
+
+def _is_runner_not_configured_error(exc: Exception) -> bool:
+    return any(cls.__name__ == "RunnerNotConfiguredError" for cls in type(exc).__mro__)
+
+
+def _maybe_configure_runner(
+    runner: ClaimRunner,
+    repo: RepoRef | None,
+    job_id: str,
+    runs_root: Path,
+) -> None:
+    configure = getattr(runner, "configure_job", None)
+    if callable(configure):
+        configure(repo, job_id, runs_root)
+
+
+def _emit_job_failed_event(job: JobRecord, *, error_code: str, detail: str) -> None:
+    existing = read_run_events(job.artifacts.events_path)
+    next_seq = (
+        max((int(e["seq"]) for e in existing if isinstance(e.get("seq"), int)), default=0) + 1
+    )
+    sink = JsonlRunEventSink(job.artifacts.events_path)
+    sink.emit(
+        {
+            "seq": next_seq,
+            "ts": utc_now_iso(),
+            "type": "job_failed",
+            "claim_id": None,
+            "payload": {
+                "error_code": error_code,
+                "detail": redact_secrets(detail),
+            },
+        }
+    )
 
 
 class ApprovalRequiredError(RuntimeError):
@@ -152,15 +196,21 @@ class Orchestrator:
     @property
     def runner(self) -> ClaimRunner:
         if self._runner is None:
-            self._runner = load_stage(self.settings.stages.runner, ClaimRunner)  # type: ignore[type-abstract]
+            resolved_spec = resolve_runner_spec(self.settings.stages.runner)
+            if resolved_spec == REAL_RUNNER_SPEC:
+                check_docker_available()
+            self._runner = load_stage(resolved_spec, ClaimRunner)  # type: ignore[type-abstract]
         return self._runner
 
     def build_runner_for_job(self, job: JobRecord) -> ClaimRunner:
         """Build a per-job runner, injecting JsonlRunEventSink when supported."""
         if self._runner is not None:
             return self._runner
+        resolved_spec = resolve_runner_spec(self.settings.stages.runner)
+        if resolved_spec == REAL_RUNNER_SPEC:
+            check_docker_available()
         sink = JsonlRunEventSink(job.artifacts.events_path)
-        return load_stage(self.settings.stages.runner, ClaimRunner, event_sink=sink)  # type: ignore[type-abstract]
+        return load_stage(resolved_spec, ClaimRunner, event_sink=sink)  # type: ignore[type-abstract]
 
     @property
     def reporter(self) -> Reporter:
@@ -389,6 +439,9 @@ class Orchestrator:
         verdicts: list[Verdict] = []
         job_runner = self.build_runner_for_job(job)
         try:
+            _maybe_configure_runner(
+                job_runner, claims_file.repo, job.job_id, self.settings.runs_dir
+            )
             for claim in claims_file.claims:
                 self._check_wall_budget(job_id, started)
                 verdicts.append(job_runner.run(claim, self.settings.run_config))
@@ -396,6 +449,14 @@ class Orchestrator:
         except BudgetExceededError:
             raise
         except Exception as exc:
+            if _is_runner_not_configured_error(exc):
+                _emit_job_failed_event(
+                    job,
+                    error_code=ERROR_CODE_RUNNER_NOT_CONFIGURED,
+                    detail=str(exc),
+                )
+                self._fail(job_id, ERROR_CODE_RUNNER_NOT_CONFIGURED, str(exc))
+                raise
             self._fail(job_id, "RUNNER_ERROR", str(exc))
             raise
 
@@ -638,12 +699,25 @@ class Orchestrator:
         new_ref = f"overlays/{overlay_id}/{OVERLAY_VERDICT_FILENAME}#{spec.claim_id}"
         job_runner = self.build_runner_for_job(job)
         try:
+            _maybe_configure_runner(
+                job_runner, claims_file.repo, job.job_id, self.settings.runs_dir
+            )
             verdict = job_runner.run(derived_claim, self.settings.run_config)
         except Exception as exc:
+            not_configured = _is_runner_not_configured_error(exc)
+            reason_text = (
+                f"{ERROR_CODE_RUNNER_NOT_CONFIGURED}: {exc}" if not_configured else str(exc)
+            )
+            if not_configured:
+                _emit_job_failed_event(
+                    job,
+                    error_code=ERROR_CODE_RUNNER_NOT_CONFIGURED,
+                    detail=str(exc),
+                )
             overlay = self.store.transition_overlay(
                 overlay_id,
                 OverlayState.RERUN_FAILED,
-                decision_reason=str(exc),
+                decision_reason=reason_text,
             )
             append_status_event(
                 job.artifacts.status_log_path,
@@ -659,10 +733,14 @@ class Orchestrator:
                 new_verdict_ref=None,
                 recorded_pins=spec.dependency_pins,
                 recorded_env=spec.env,
-                detail=str(exc),
+                detail=reason_text,
             )
+            if not_configured and job.job_state not in {JobState.REPORTED, JobState.FAILED}:
+                self._fail(job.job_id, ERROR_CODE_RUNNER_NOT_CONFIGURED, str(exc))
             if job.job_state == JobState.REPORTED and job.artifacts.verdicts_path.is_file():
                 self._render_report_files(job)
+            if not_configured:
+                raise
             return overlay, None
 
         verdict_path.parent.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@ import rawClaimsPdfUpload from "@fixtures/claims_pdf_upload.json";
 import rawVerdicts from "@fixtures/verdicts.json";
 import type { ClaimsFile, Verdict, VerdictsFile } from "@/api/generated";
 import type { JobBudget, JobTraceEntry, SourceTableGrid } from "@/api/jobs";
+import type { RunEventRecord } from "@/api/runs";
 
 type VerdictKind = Verdict["verdict"];
 
@@ -29,12 +30,7 @@ export interface DemoStoryMeta {
   isDerivedDemo?: boolean;
 }
 
-export interface MockRunEvent {
-  seq: number;
-  type: "phase_started" | "claim_started" | "resource_sample" | "verdict_ready";
-  timestamp: string;
-  payload: Record<string, unknown>;
-}
+export type MockRunEvent = RunEventRecord;
 
 const claimsFixture = rawClaims as unknown as ClaimsFile;
 const claimsPdfFixture = rawClaimsPdfUpload as unknown as ClaimsFile;
@@ -180,7 +176,6 @@ export function getStoryClaims(story: DemoStoryId): ClaimsFile {
     return claimsPdfFixture;
   }
   if (story === "pdf-lowconf") {
-    // Derived strictly from golden claims_pdf_upload.json inside the mock layer only.
     return {
       ...claimsPdfFixture,
       paper: {
@@ -433,7 +428,7 @@ export function getStoryVerdicts(story: DemoStoryId): VerdictsFile {
   }
 }
 
-export function getStoryEvents(story: DemoStoryId): MockRunEvent[] {
+export function getStoryEvents(story: DemoStoryId): RunEventRecord[] {
   const verdict = getStoryVerdicts(story).verdicts[0];
   if (
     !verdict ||
@@ -444,36 +439,159 @@ export function getStoryEvents(story: DemoStoryId): MockRunEvent[] {
   ) {
     return [];
   }
-  return [
+
+  const cid = verdict.claim_id;
+  if (story === "gpu-skip") {
+    return [
+      {
+        seq: 1,
+        type: "verdict_ready",
+        timestamp: "2026-12-20T12:00:01Z",
+        claim_id: cid,
+        payload: {
+          verdict: verdict.verdict,
+          reason_code: verdict.reason_code,
+          detail: "Skipped prior to sandbox launch: GPU required.",
+        },
+      },
+    ];
+  }
+
+  const argvInstall = verdict.commands_run[0] ?? ["pip", "install", "-r", "requirements.txt"];
+  const argvRun = verdict.commands_run[1] ?? ["python", "eval.py"];
+  const wallS = verdict.runs[0]?.wall_s ?? 18.4;
+  const peakMem = verdict.runs[0]?.peak_mem_mb ?? 512.0;
+
+  const events: RunEventRecord[] = [
     {
       seq: 1,
       type: "phase_started",
       timestamp: "2026-12-20T12:00:01Z",
-      payload: { phase: "A_install", network: "allowlist" },
+      claim_id: cid,
+      payload: { phase: "A_install", network: "allowlist", argv: argvInstall },
     },
     {
       seq: 2,
-      type: "resource_sample",
-      timestamp: "2026-12-20T12:00:12Z",
-      payload: { cpu_pct: 48.2, mem_mb: 342.0, elapsed_s: 11.4, timeout_s: 600 },
+      type: "log_line",
+      timestamp: "2026-12-20T12:00:02Z",
+      claim_id: cid,
+      payload: { stream: "stdout", line: `[phase A] $ ${argvInstall.join(" ")}` },
     },
     {
       seq: 3,
-      type: "phase_started",
-      timestamp: "2026-12-20T12:00:25Z",
-      payload: { phase: "B_run", network: "none" },
+      type: "log_line",
+      timestamp: "2026-12-20T12:00:06Z",
+      claim_id: cid,
+      payload: { stream: "stdout", line: "Collecting torch==2.3.1 (from allowlisted index)" },
     },
     {
       seq: 4,
-      type: "claim_started",
-      timestamp: "2026-12-20T12:00:26Z",
-      payload: { argv: verdict.commands_run[1] ?? ["python", "eval.py"] },
+      type: "resource_sample",
+      timestamp: "2026-12-20T12:00:08Z",
+      claim_id: cid,
+      payload: { cpu_pct: 32.5, mem_mb: Math.round(peakMem * 0.42), elapsed_s: 7.0, timeout_s: 600 },
     },
     {
       seq: 5,
-      type: "verdict_ready",
-      timestamp: "2026-12-20T12:01:08Z",
-      payload: { verdict: verdict.verdict, reason_code: verdict.reason_code },
+      type: "resource_sample",
+      timestamp: "2026-12-20T12:00:14Z",
+      claim_id: cid,
+      payload: { cpu_pct: 54.0, mem_mb: Math.round(peakMem * 0.65), elapsed_s: 13.0, timeout_s: 600 },
+    },
+    {
+      seq: 6,
+      type: "log_line",
+      timestamp: "2026-12-20T12:00:16Z",
+      claim_id: cid,
+      payload: { stream: "stdout", line: "Successfully installed torch-2.3.1" },
+    },
+    {
+      seq: 7,
+      type: "phase_started",
+      timestamp: "2026-12-20T12:00:18Z",
+      claim_id: cid,
+      payload: { phase: "B_run", network: "none" },
+    },
+    {
+      seq: 8,
+      type: "claim_started",
+      timestamp: "2026-12-20T12:00:19Z",
+      claim_id: cid,
+      payload: { argv: argvRun, network: "none" },
+    },
+    {
+      seq: 9,
+      type: "log_line",
+      timestamp: "2026-12-20T12:00:20Z",
+      claim_id: cid,
+      payload: { stream: "stdout", line: `[phase B network:none] $ ${argvRun.join(" ")}` },
     },
   ];
+
+  // Add deterministic log lines so search, pause auto-scroll, and windowed rendering are exercised.
+  for (let i = 1; i <= 40; i++) {
+    events.push({
+      seq: 9 + i,
+      type: "log_line",
+      timestamp: `2026-12-20T12:00:${String(20 + (i % 35)).padStart(2, "0")}Z`,
+      claim_id: cid,
+      payload: {
+        stream: "stdout",
+        line:
+          story === "build-failed" && i === 12
+            ? "Traceback (most recent call last):"
+            : story === "build-failed" && i === 13
+              ? "ModuleNotFoundError: No module named 'timm'"
+              : `eval batch ${i}/40 — running deterministically offline (seed=42)`,
+      },
+    });
+  }
+
+  let nextSeq = 50;
+  events.push({
+    seq: nextSeq++,
+    type: "resource_sample",
+    timestamp: "2026-12-20T12:00:34Z",
+    claim_id: cid,
+    payload: { cpu_pct: 68.4, mem_mb: Math.round(peakMem * 0.9), elapsed_s: wallS * 0.72, timeout_s: 600 },
+  });
+  events.push({
+    seq: nextSeq++,
+    type: "resource_sample",
+    timestamp: "2026-12-20T12:00:46Z",
+    claim_id: cid,
+    payload: { cpu_pct: 41.2, mem_mb: peakMem, elapsed_s: wallS, timeout_s: 600 },
+  });
+
+  if (verdict.measured_runs.length > 0) {
+    verdict.measured_runs.forEach((m, idx) => {
+      events.push({
+        seq: nextSeq++,
+        type: "log_line",
+        timestamp: "2026-12-20T12:00:52Z",
+        claim_id: cid,
+        payload: { stream: "stdout", line: `Run ${idx + 1} Test acc: ${m.toFixed(3)}` },
+      });
+    });
+  }
+
+  if (verdict.traceback) {
+    events.push({
+      seq: nextSeq++,
+      type: "log_line",
+      timestamp: "2026-12-20T12:00:53Z",
+      claim_id: cid,
+      payload: { stream: "stderr", line: verdict.traceback },
+    });
+  }
+
+  events.push({
+    seq: nextSeq,
+    type: "verdict_ready",
+    timestamp: "2026-12-20T12:01:08Z",
+    claim_id: cid,
+    payload: { verdict: verdict.verdict, reason_code: verdict.reason_code },
+  });
+
+  return events;
 }

@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 import samplePdfUrl from "@fixtures/sample_arxiv_paper.pdf?url";
 import type { JobRecordView, JobTraceEntry } from "@/api/jobs";
+import type { JobOverlaysView, OverlayRecordView, OverlayStatusLogEntry } from "@/api/runs";
 import {
   DEMO_STORIES,
   getStoryBaseTrace,
@@ -16,6 +17,7 @@ import {
 const STORAGE_STORY_KEY = "mesh-demo-story";
 const STORAGE_DOWN_KEY = "mesh-demo-backend-down";
 const STORAGE_OVERRIDES_KEY = "mesh-demo-job-overrides";
+const STORAGE_OVERLAYS_KEY = "mesh-demo-overlays";
 
 interface JobStateOverride {
   state: string;
@@ -62,10 +64,7 @@ function readOverrides(): Record<string, JobStateOverride> {
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_OVERRIDES_KEY);
-    if (!raw) {
-      return {};
-    }
-    return JSON.parse(raw) as Record<string, JobStateOverride>;
+    return raw ? (JSON.parse(raw) as Record<string, JobStateOverride>) : {};
   } catch {
     return {};
   }
@@ -80,9 +79,28 @@ function writeOverride(jobId: string, override: JobStateOverride): void {
   window.localStorage.setItem(STORAGE_OVERRIDES_KEY, JSON.stringify(current));
 }
 
+function readOverlaysStore(): Record<string, JobOverlaysView> {
+  if (typeof window === "undefined") {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_OVERLAYS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, JobOverlaysView>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeOverlaysStore(store: Record<string, JobOverlaysView>): void {
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(STORAGE_OVERLAYS_KEY, JSON.stringify(store));
+  }
+}
+
 export function resetDemoJobOverrides(): void {
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(STORAGE_OVERRIDES_KEY);
+    window.localStorage.removeItem(STORAGE_OVERLAYS_KEY);
   }
 }
 
@@ -131,6 +149,87 @@ function buildJobRecord(jobId: string): JobRecordView {
     trace,
     story_id: meta.id,
   };
+}
+
+function getOrInitJobOverlays(jobId: string): JobOverlaysView {
+  const store = readOverlaysStore();
+  if (store[jobId]) {
+    return store[jobId]!;
+  }
+  const story = resolveStoryByJobId(jobId);
+  const verdict = getStoryVerdicts(story).verdicts[0];
+  const initialLog: OverlayStatusLogEntry[] = verdict
+    ? [
+        {
+          timestamp: "2026-12-20T12:01:08Z",
+          claim_id: verdict.claim_id,
+          event: "INITIAL_VERDICT",
+          detail: `Earlier verdict preserved: ${verdict.verdict} (${verdict.reason_code})`,
+          actor: "mesh-judge",
+        },
+      ]
+    : [];
+  return {
+    job_id: jobId,
+    overlays: [],
+    status_log: initialLog,
+  };
+}
+
+function parseOverlayYamlSubset(raw: string): {
+  claim_id: string;
+  extra_flags: string[];
+  dep_pins: string[];
+  env_vars: Record<string, string>;
+} {
+  const lines = raw.split(/\r?\n/);
+  let claim_id = "";
+  const extra_flags: string[] = [];
+  const dep_pins: string[] = [];
+  const env_vars: Record<string, string> = {};
+  let section: "none" | "extra_flags" | "dep_pins" | "env_vars" = "none";
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+    if (line.startsWith("claim_id:")) {
+      claim_id = line.slice("claim_id:".length).trim().replace(/^["']|["']$/g, "");
+      section = "none";
+      continue;
+    }
+    if (line === "extra_flags:") {
+      section = "extra_flags";
+      continue;
+    }
+    if (line === "dep_pins:") {
+      section = "dep_pins";
+      continue;
+    }
+    if (line === "env_vars:") {
+      section = "env_vars";
+      continue;
+    }
+    if (line.startsWith("- ")) {
+      const val = line.slice(2).trim().replace(/^["']|["']$/g, "");
+      if (section === "extra_flags" && val) {
+        extra_flags.push(val);
+      } else if (section === "dep_pins" && val) {
+        dep_pins.push(val);
+      }
+      continue;
+    }
+    if (section === "env_vars" && line.includes(":")) {
+      const idx = line.indexOf(":");
+      const k = line.slice(0, idx).trim();
+      const v = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
+      if (k) {
+        env_vars[k] = v;
+      }
+    }
+  }
+  return { claim_id, extra_flags, dep_pins, env_vars };
 }
 
 export const handlers = [
@@ -255,16 +354,41 @@ export const handlers = [
     return HttpResponse.json(buildJobRecord(jobId));
   }),
 
-  http.get("/jobs/:jobId/events", ({ params }) => {
+  http.get("/jobs/:jobId/events", ({ params, request }) => {
     if (isBackendDownSimulated()) {
       return HttpResponse.error();
     }
     const jobId = String(params.jobId);
     const story = resolveStoryByJobId(jobId);
+    const url = new URL(request.url);
+    const sinceParam = url.searchParams.get("since_seq");
+    const sinceSeq = sinceParam !== null ? Number(sinceParam) : null;
+    const allEvents = getStoryEvents(story);
+    const events =
+      sinceSeq !== null && Number.isFinite(sinceSeq)
+        ? allEvents.filter((e) => e.seq > sinceSeq)
+        : allEvents;
     return HttpResponse.json({
       job_id: jobId,
-      since_seq: null,
-      events: getStoryEvents(story),
+      since_seq: sinceSeq,
+      events,
+    });
+  }),
+
+  http.get("/jobs/:jobId/events/stream", ({ params }) => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    const jobId = String(params.jobId);
+    const story = resolveStoryByJobId(jobId);
+    const events = getStoryEvents(story);
+    const sseBody = events.map((e) => `id: ${e.seq}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+    return new HttpResponse(sseBody, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      },
     });
   }),
 
@@ -282,6 +406,138 @@ export const handlers = [
     }
     const story = resolveStoryByJobId(String(params.jobId));
     return HttpResponse.json(getStoryVerdicts(story));
+  }),
+
+  http.get("/jobs/:jobId/report", ({ params, request }) => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    const jobId = String(params.jobId);
+    const story = resolveStoryByJobId(jobId);
+    const verdictsFile = getStoryVerdicts(story);
+    const url = new URL(request.url);
+    const format = url.searchParams.get("format") ?? "md";
+    const lines = [
+      `# Reproducibility Diff — ${jobId}`,
+      "",
+      `Schema: v${verdictsFile.schema_version}`,
+      "",
+      ...verdictsFile.verdicts.map(
+        (v) =>
+          `- **${v.claim_id}**: ${v.verdict} (${v.reason_code})` +
+          (v.reported !== null ? ` | reported ${v.reported}` : "") +
+          (v.measured_agg !== null ? ` | measured ${v.measured_agg}` : "") +
+          (v.delta !== null ? ` | delta ${v.delta}` : ""),
+      ),
+    ];
+    return new HttpResponse(lines.join("\n"), {
+      status: 200,
+      headers: {
+        "Content-Type": format === "html" ? "text/plain; charset=utf-8" : "text/markdown; charset=utf-8",
+      },
+    });
+  }),
+
+  http.get("/jobs/:jobId/overlays", ({ params }) => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    return HttpResponse.json(getOrInitJobOverlays(String(params.jobId)));
+  }),
+
+  http.post("/jobs/:jobId/overlays", async ({ params, request }) => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    const jobId = String(params.jobId);
+    const rawYaml = await request.text();
+    const parsed = parseOverlayYamlSubset(rawYaml);
+    const now = new Date().toISOString();
+    const store = readOverlaysStore();
+    const current = getOrInitJobOverlays(jobId);
+    const overlayId = `ovl-${current.overlays.length + 1}-${Date.now().toString(36)}`;
+    const record: OverlayRecordView = {
+      overlay_id: overlayId,
+      job_id: jobId,
+      claim_id: parsed.claim_id || "unknown",
+      overlay_hash: Math.abs(
+        rawYaml.split("").reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7),
+      )
+        .toString(16)
+        .padStart(8, "0"),
+      state: "PENDING_APPROVAL",
+      extra_flags: parsed.extra_flags,
+      dep_pins: parsed.dep_pins,
+      env_vars: parsed.env_vars,
+      raw_yaml: rawYaml,
+      submitted_by: "author",
+      decided_by: null,
+      decision_reason: null,
+      created_at: now,
+      updated_at: now,
+    };
+
+    const next: JobOverlaysView = {
+      job_id: jobId,
+      overlays: [...current.overlays, record],
+      status_log: [
+        ...current.status_log,
+        {
+          timestamp: now,
+          overlay_id: overlayId,
+          claim_id: record.claim_id,
+          event: "OVERLAY_SUBMITTED",
+          detail: "Pending maintainer approval before re-run. Earlier verdict remains visible.",
+          actor: "author",
+        },
+      ],
+    };
+    store[jobId] = next;
+    writeOverlaysStore(store);
+    return HttpResponse.json(record, { status: 201 });
+  }),
+
+  http.post("/overlays/:overlayId/approve", ({ params }) => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    const overlayId = String(params.overlayId);
+    const store = readOverlaysStore();
+    const now = new Date().toISOString();
+    for (const [jobId, view] of Object.entries(store)) {
+      const idx = view.overlays.findIndex((o) => o.overlay_id === overlayId);
+      if (idx === -1) {
+        continue;
+      }
+      const existing = view.overlays[idx]!;
+      const updated: OverlayRecordView = {
+        ...existing,
+        state: "RERUN_QUEUED",
+        decided_by: "maintainer",
+        decision_reason: "Approved in demo mode for isolated re-run.",
+        updated_at: now,
+      };
+      const overlays = [...view.overlays];
+      overlays[idx] = updated;
+      store[jobId] = {
+        ...view,
+        overlays,
+        status_log: [
+          ...view.status_log,
+          {
+            timestamp: now,
+            overlay_id: overlayId,
+            claim_id: existing.claim_id,
+            event: "OVERLAY_APPROVED_RERUN",
+            detail: "Overlay approved; isolated re-run queued. Earlier verdict preserved.",
+            actor: "maintainer",
+          },
+        ],
+      };
+      writeOverlaysStore(store);
+      return HttpResponse.json(updated);
+    }
+    return HttpResponse.json({ detail: `Overlay not found: ${overlayId}` }, { status: 404 });
   }),
 
   http.get("/jobs/:jobId/source/tables", ({ params }) => {

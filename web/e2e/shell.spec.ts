@@ -10,7 +10,7 @@ for (const vp of VIEWPORTS) {
   test(`captures shell and verdict components at ${vp.name}px`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.goto("/jobs/demo-mismatch-002/results");
-    await expect(page.getByText("All four verdict states")).toBeVisible();
+    await expect(page.getByText("Deterministic verdicts")).toBeVisible();
     await expect(page.getByTestId("sandbox-status")).toBeVisible();
 
     await page.screenshot({

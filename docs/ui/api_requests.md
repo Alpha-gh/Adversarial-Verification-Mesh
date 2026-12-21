@@ -59,3 +59,11 @@ This file records API contract gaps discovered while scaffolding `web/` against 
 | `paper_ref.page_number` & `paper_ref.bbox` | Not in frozen `Claim` contract v1.0 / v1.1. | Optional `page_number` (1-indexed) and `bbox` (`[x0, y0, x1, y1]` in PDF user-space points) so `pdf.js` highlights the exact rectangle instead of falling back to approximate text matching. |
 | Job list & budget fields | `GET /jobs` missing; `JobStatusResponse` lacks `budget`, `file_name`, `repo`, `primary_verdict`, `selected_claim_ids`, `cancelled`. | History filtering (verdict, state, source) and Job Frame reload reconstruction (`llm_tokens_used`, `llm_tokens_cap`, `llm_cost_usd`, `llm_cost_cap_usd`, `wall_time_cap_s`). |
 | Per-claim cost/time estimates | Not in `Claim` contract. | Optional `estimated_cost_usd` and `estimated_time_s` for the sticky approval bar; currently UI derives caps honestly from `entry.timeout_s` and `extraction_trace.cost`. |
+
+## 6. Endpoints & Requirements for Live Run, Results & Author Fix Drawer
+| Gap | Current Backend State | Needed by UI |
+|---|---|---|
+| `GET /jobs/{jobId}/events/stream` | Not exposed yet (only polled `GET /jobs/{jobId}/events?since_seq=`). | Server-Sent Events (`text/event-stream`) stream replaying full history from `seq=0` (honouring `Last-Event-ID`). UI falls back to 2-second polling on `/events?since_seq=...` when SSE is unavailable or disconnects. |
+| `log_line` & `resource_sample` event schemas | `events.py` is not exported as JSON Schema. | Standardise `{ seq, type, timestamp, claim_id?, payload }` including `phase_started` (`phase: "A_install" \| "B_run"`, `network: "allowlist" \| "none"`), `claim_started`, `resource_sample` (`cpu_pct`, `mem_mb`, `elapsed_s`, `timeout_s`), `log_line` (`stream`, `line`), and `verdict_ready`. |
+| Append-only server-side overlay & status log | Mock API persists overlays and `status_log` in `localStorage` **only in demo mode**. | The real API must persist overlays and the **append-only** status log server-side so earlier verdicts and submission/approval events are immutable and survive reloads across devices. |
+| Overlay re-run linkage | `POST /overlays/{overlayId}/approve` exists on FastAPI. | Confirm response shape and link re-run verdict records back to `overlay_id` while keeping the original verdict immutable. |

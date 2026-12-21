@@ -1,23 +1,16 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { apiFetchJson } from "@/api/client";
-import type { VerdictsFile } from "@/api/generated";
-import { BackendDownState } from "@/components/BackendDownState";
-import { ToleranceNumberLine } from "@/components/ToleranceNumberLine";
-import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useTheme } from "@/design/theme";
-import {
-  getActiveStory,
-  setActiveStory,
-  setBackendDownSimulated,
-} from "@/mocks/handlers";
-import { ALL_DEMO_VERDICTS, DEMO_STORIES, type DemoStoryId } from "@/mocks/stories";
+import { getActiveStory, setActiveStory } from "@/mocks/handlers";
+import { DEMO_STORIES, type DemoStoryId } from "@/mocks/stories";
 import { SubmitPage } from "@/features/submit";
 import { HistoryPage } from "@/features/history";
 import { ClaimsReviewPage } from "@/features/claims";
+import { LiveRunPage } from "@/features/run";
+import { ResultsPage } from "@/features/results";
+import { useState } from "react";
 
 const LazyMeshHero = lazy(() => import("@/features/hero/MeshHero"));
 
@@ -104,149 +97,11 @@ export function ReviewRoute() {
 }
 
 export function RunRoute() {
-  const { jobId = "demo-mismatch-002" } = useParams();
-  const query = useQuery({
-    queryKey: ["events", jobId],
-    queryFn: () =>
-      apiFetchJson<{
-        events: Array<{ seq: number; type: string; timestamp: string; payload: Record<string, unknown> }>;
-      }>(`/jobs/${jobId}/events`),
-    retry: false,
-  });
-
-  if (query.isError) {
-    return <BackendDownState onRetry={() => void query.refetch()} />;
-  }
-
-  return (
-    <div>
-      <PageHeader
-        eyebrow={`Run · ${jobId}`}
-        title="Sandbox execution log"
-        description="Phase A (allowlisted install) transitions into Phase B (completely offline evaluation)."
-      />
-      <div className="flex flex-col gap-2">
-        {(query.data?.events ?? []).map((evt) => (
-          <div
-            key={evt.seq}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 font-mono-tabular text-xs"
-          >
-            <span>
-              #{evt.seq} <strong>{evt.type}</strong>
-            </span>
-            <span className="text-[var(--ink-secondary)]">{JSON.stringify(evt.payload)}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <LiveRunPage />;
 }
 
 export function ResultsRoute() {
-  const { jobId = "demo-mismatch-002" } = useParams();
-  const [refreshTick, setRefreshTick] = useState(0);
-
-  useEffect(() => {
-    const handler = () => setRefreshTick((n) => n + 1);
-    window.addEventListener("mesh:demo-state-change", handler);
-    return () => window.removeEventListener("mesh:demo-state-change", handler);
-  }, []);
-
-  const query = useQuery({
-    queryKey: ["verdicts", jobId, refreshTick],
-    queryFn: () => apiFetchJson<VerdictsFile>(`/jobs/${jobId}/verdicts`),
-    retry: false,
-  });
-
-  if (query.isError) {
-    return (
-      <BackendDownState
-        onRetry={() => void query.refetch()}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
-      />
-    );
-  }
-
-  const mismatchSample = ALL_DEMO_VERDICTS.find((v) => v.verdict === "MISMATCH")!;
-  const matchSample = ALL_DEMO_VERDICTS.find((v) => v.verdict === "MATCH_WITHIN_TOLERANCE")!;
-
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        eyebrow={`Results · ${jobId}`}
-        title="Deterministic verdicts"
-        description="Placeholder results view showcasing the four colour-blind-safe verdict badges and tolerance number line."
-      />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>All four verdict states</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2.5">
-          {ALL_DEMO_VERDICTS.map((v) => (
-            <VerdictBadge key={v.claim_id} verdict={v.verdict} reasonCode={v.reason_code} />
-          ))}
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle>Table 2 · Row 3 · ResNet-20</CardTitle>
-              <VerdictBadge
-                verdict={mismatchSample.verdict}
-                reasonCode={mismatchSample.reason_code}
-                compact
-              />
-            </div>
-          </CardHeader>
-          <CardContent>
-            {mismatchSample.reported !== null && mismatchSample.tolerance_applied && (
-              <ToleranceNumberLine
-                label="CIFAR-10 Acc (%)"
-                reported={mismatchSample.reported}
-                measuredRuns={mismatchSample.measured_runs}
-                measuredAgg={mismatchSample.measured_agg}
-                tolerance={mismatchSample.tolerance_applied}
-                verdict={mismatchSample.verdict}
-                unit="percent"
-              />
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle>Table 2 · Row 1 · Baseline</CardTitle>
-              <VerdictBadge
-                verdict={matchSample.verdict}
-                reasonCode={matchSample.reason_code}
-                compact
-              />
-            </div>
-          </CardHeader>
-          <CardContent>
-            {matchSample.reported !== null && matchSample.tolerance_applied && (
-              <ToleranceNumberLine
-                label="CIFAR-10 Acc (%)"
-                reported={matchSample.reported}
-                measuredRuns={matchSample.measured_runs}
-                measuredAgg={matchSample.measured_agg}
-                tolerance={matchSample.tolerance_applied}
-                verdict={matchSample.verdict}
-                unit="percent"
-              />
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  );
+  return <ResultsPage />;
 }
 
 export function ClaimDetailRoute() {

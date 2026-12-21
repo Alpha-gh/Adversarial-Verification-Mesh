@@ -157,7 +157,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={toggleTheme}
+                onClick={(e) => toggleTheme(e.currentTarget)}
                 aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
               >
                 {theme === "light" ? (

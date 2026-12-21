@@ -1,4 +1,24 @@
 export type HeroThemeMode = "light" | "dark";
+export type HeroGlowMode = "additive" | "tint";
+
+/**
+ * Light-mode ("paper glass") tuning constants — kept together in one place.
+ * Tinted shards stay >= 4.5:1 (WCAG 2.2 AA) for every text & button colour even
+ * at peak Gaussian falloff on the darkest shard (#e9e3d8).
+ */
+export const LIGHT_GLOW_TEAL_HEX = "#1496a8";
+export const LIGHT_GLOW_VIOLET_HEX = "#8462d4";
+export const LIGHT_GLOW_TINT_STRENGTH = 0.35;
+export const LIGHT_GLOW_TEXT_SAFE_CAP = 0.35;
+export const LIGHT_IRIDESCENCE_BASE = 0.45;
+export const LIGHT_IRIDESCENCE_HOVER = 1.0;
+export const LIGHT_ENV_INTENSITY_BASE = 0.85;
+export const LIGHT_ENV_INTENSITY_HOVER = 1.9;
+export const LIGHT_CLEARCOAT = 0.88;
+export const LIGHT_CLEARCOAT_ROUGHNESS = 0.08;
+export const LIGHT_SPECULAR_INTENSITY = 0.9;
+export const LIGHT_ROUGHNESS = 0.32;
+export const LIGHT_SHEEN_BOOST_HOVER = 0.22;
 
 export interface HeroThemePreset {
   mode: HeroThemeMode;
@@ -20,8 +40,12 @@ export interface HeroThemePreset {
   keyLightIntensity: number;
   ambientColor: string;
   ambientIntensity: number;
+  glowMode: HeroGlowMode;
   glowColor: readonly [number, number, number];
+  glowColorOuter: readonly [number, number, number];
   glowStrength: number;
+  glowTextSafeCap: number;
+  sheenBoostHover: number;
   rimColor: string;
   rimOpacity: number;
   shadowColor: string;
@@ -54,6 +78,15 @@ export interface HeroThemePreset {
   focusRing: string;
 }
 
+function hexToRgb01(hex: string): readonly [number, number, number] {
+  const clean = hex.replace("#", "");
+  return [
+    parseInt(clean.slice(0, 2), 16) / 255,
+    parseInt(clean.slice(2, 4), 16) / 255,
+    parseInt(clean.slice(4, 6), 16) / 255,
+  ] as const;
+}
+
 /**
  * Dark preset preserves the Facet smoked-glass specification verbatim, with muted
  * text opacity lifted to clear WCAG 2.2 AA (>= 4.5:1) against #17171b glass.
@@ -78,8 +111,12 @@ export const DARK_HERO_THEME: HeroThemePreset = {
   keyLightIntensity: 2.2,
   ambientColor: "#1a1d26",
   ambientIntensity: 0.35,
+  glowMode: "additive",
   glowColor: [0.42, 0.37, 0.62],
+  glowColorOuter: [0.42, 0.37, 0.62],
   glowStrength: 0.16,
+  glowTextSafeCap: 0.16,
+  sheenBoostHover: 0.0,
   rimColor: "#8b92a8",
   rimOpacity: 0.32,
   shadowColor: "#000000",
@@ -114,8 +151,9 @@ export const DARK_HERO_THEME: HeroThemePreset = {
 
 /**
  * Light "paper glass" preset drawn from Mesh's warm off-white lab-notebook tokens.
- * Ivory and warm-grey shards carry thin dark rims and soft shadows so they read
- * as thick printed glass plates on #f7f4ee.
+ * Uses surface tinting (mineral-teal core fading to soft violet) and boosted
+ * thin-film iridescence so cursor glow and hover sheen stay clearly visible on
+ * pale shards while preserving WCAG 2.2 AA contrast under peak glow.
  */
 export const LIGHT_HERO_THEME: HeroThemePreset = {
   mode: "light",
@@ -123,21 +161,25 @@ export const LIGHT_HERO_THEME: HeroThemePreset = {
   glassColor: "#f3efe7",
   cellShades: ["#fcfbf8", "#efeae1", "#f4f0e8", "#e9e3d8", "#f7f3ec"],
   navColor: "#f8f5ef",
-  roughness: 0.44,
-  clearcoat: 0.55,
-  clearcoatRoughness: 0.2,
-  specularIntensity: 0.55,
-  iridescenceBase: 0.16,
-  iridescenceHover: 0.36,
-  envIntensityBase: 0.52,
-  envIntensityHover: 0.88,
-  sceneEnvIntensity: 0.38,
+  roughness: LIGHT_ROUGHNESS,
+  clearcoat: LIGHT_CLEARCOAT,
+  clearcoatRoughness: LIGHT_CLEARCOAT_ROUGHNESS,
+  specularIntensity: LIGHT_SPECULAR_INTENSITY,
+  iridescenceBase: LIGHT_IRIDESCENCE_BASE,
+  iridescenceHover: LIGHT_IRIDESCENCE_HOVER,
+  envIntensityBase: LIGHT_ENV_INTENSITY_BASE,
+  envIntensityHover: LIGHT_ENV_INTENSITY_HOVER,
+  sceneEnvIntensity: 0.44,
   keyLightColor: "#fffdf8",
-  keyLightIntensity: 1.7,
+  keyLightIntensity: 1.75,
   ambientColor: "#e8e2d6",
   ambientIntensity: 0.85,
-  glowColor: [0.094, 0.345, 0.42],
-  glowStrength: 0.11,
+  glowMode: "tint",
+  glowColor: hexToRgb01(LIGHT_GLOW_TEAL_HEX),
+  glowColorOuter: hexToRgb01(LIGHT_GLOW_VIOLET_HEX),
+  glowStrength: LIGHT_GLOW_TINT_STRENGTH,
+  glowTextSafeCap: LIGHT_GLOW_TEXT_SAFE_CAP,
+  sheenBoostHover: LIGHT_SHEEN_BOOST_HOVER,
   rimColor: "#3e434a",
   rimOpacity: 0.34,
   shadowColor: "#2a241b",
@@ -160,7 +202,7 @@ export const LIGHT_HERO_THEME: HeroThemePreset = {
   linkColor: "#18586b",
   linkHoverColor: "#124453",
   sliverColor: "#ece6db",
-  sliverIridescence: 0.22,
+  sliverIridescence: 0.55,
   sliverTextColor: "#1d2024",
   sliverTextHoverColor: "#18586b",
   definitionsTitleColor: "#1d2024",

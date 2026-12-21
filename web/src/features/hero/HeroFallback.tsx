@@ -6,7 +6,7 @@ import type { HeroThemePreset } from "./heroThemes";
 
 export interface HeroFallbackProps {
   theme: HeroThemePreset;
-  onToggleTheme: () => void;
+  onToggleTheme: (origin?: HTMLElement | null) => void;
   initialShowDefinitions?: boolean;
 }
 
@@ -77,7 +77,7 @@ export function HeroFallback({
             </span>
             <button
               type="button"
-              onClick={onToggleTheme}
+              onClick={(e) => onToggleTheme(e.currentTarget)}
               aria-label={`Switch to ${theme.mode === "light" ? "dark" : "light"} theme`}
               className="inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-xs cursor-pointer"
               style={{ borderColor: theme.demoTagBorder, color: theme.navLinkColor }}

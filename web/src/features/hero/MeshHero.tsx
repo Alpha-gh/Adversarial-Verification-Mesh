@@ -42,7 +42,7 @@ const DEFAULT_LAYOUT: PanelLayoutMetrics = {
 };
 
 export default function MeshHero() {
-  const { theme: themeMode, toggleTheme } = useTheme();
+  const { theme: themeMode, toggleTheme, registerThemeSync } = useTheme();
   const theme = HERO_THEMES[themeMode];
 
   const [useFallback, setUseFallback] = useState<boolean>(() => {
@@ -116,6 +116,12 @@ export default function MeshHero() {
     // Theme updates flow through the dedicated effect below without recreating WebGL.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useFallback]);
+
+  useEffect(() => {
+    return registerThemeSync((next) => {
+      sceneRef.current?.setTheme(HERO_THEMES[next], { renderNow: true });
+    });
+  }, [registerThemeSync]);
 
   useEffect(() => {
     sceneRef.current?.setTheme(theme);
@@ -204,7 +210,7 @@ export default function MeshHero() {
             </span>
             <button
               type="button"
-              onClick={toggleTheme}
+              onClick={(e) => toggleTheme(e.currentTarget)}
               aria-label={`Switch to ${theme.mode === "light" ? "dark" : "light"} theme`}
               className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{
@@ -291,7 +297,7 @@ export default function MeshHero() {
           {/* Keyboard-focusable primary CTA */}
           <Link
             to={HERO_CONTENT.primaryCta.to}
-            className="pointer-events-auto absolute rounded-[6px] focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="pointer-events-auto absolute z-10 rounded-[6px] focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{
               left: layout.ctaRect.x,
               top: layout.ctaRect.y,
@@ -313,7 +319,7 @@ export default function MeshHero() {
             ref={shatterTriggerRef}
             type="button"
             onClick={handleOpenDefinitions}
-            className="pointer-events-auto absolute rounded-[4px] bg-transparent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="pointer-events-auto absolute z-10 rounded-[4px] bg-transparent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{
               left: layout.linkRect.x,
               top: layout.linkRect.y,

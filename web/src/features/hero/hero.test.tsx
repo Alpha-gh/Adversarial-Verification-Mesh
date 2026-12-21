@@ -10,7 +10,14 @@ import {
   insetPolygon,
 } from "./glassGeometry";
 import { HERO_CONTENT } from "./heroContent";
-import { DARK_HERO_THEME, LIGHT_HERO_THEME } from "./heroThemes";
+import {
+  DARK_HERO_THEME,
+  LIGHT_ENV_INTENSITY_HOVER,
+  LIGHT_GLOW_TEXT_SAFE_CAP,
+  LIGHT_GLOW_TINT_STRENGTH,
+  LIGHT_HERO_THEME,
+  LIGHT_IRIDESCENCE_HOVER,
+} from "./heroThemes";
 import { HeroFallback } from "./HeroFallback";
 import MeshHero from "./MeshHero";
 
@@ -43,11 +50,24 @@ describe("hero geometry & presets", () => {
   it("preserves agreed light and dark preset tokens", () => {
     expect(LIGHT_HERO_THEME.pageBg).toBe("#f7f4ee");
     expect(LIGHT_HERO_THEME.buttonHoverBg).toBe("#18586b");
+    expect(LIGHT_HERO_THEME.glowMode).toBe("tint");
+    expect(LIGHT_HERO_THEME.glowStrength).toBe(LIGHT_GLOW_TINT_STRENGTH);
+    expect(LIGHT_HERO_THEME.glowTextSafeCap).toBe(LIGHT_GLOW_TEXT_SAFE_CAP);
+    expect(LIGHT_HERO_THEME.iridescenceHover).toBe(LIGHT_IRIDESCENCE_HOVER);
+    expect(LIGHT_HERO_THEME.envIntensityHover).toBe(LIGHT_ENV_INTENSITY_HOVER);
+
+    // Dark preset stays byte-for-byte unchanged.
     expect(DARK_HERO_THEME.pageBg).toBe("#050507");
     expect(DARK_HERO_THEME.glassColor).toBe("#17171b");
     expect(DARK_HERO_THEME.buttonHoverBg).toBe("#36d67e");
     expect(DARK_HERO_THEME.headlineTop).toBe("#dcdce0");
     expect(DARK_HERO_THEME.headlineBottom).toBe("#bdbdc3");
+    expect(DARK_HERO_THEME.glowMode).toBe("additive");
+    expect(DARK_HERO_THEME.glowStrength).toBe(0.16);
+    expect(DARK_HERO_THEME.iridescenceBase).toBe(0.55);
+    expect(DARK_HERO_THEME.iridescenceHover).toBe(1.0);
+    expect(DARK_HERO_THEME.envIntensityHover).toBe(1.9);
+    expect(DARK_HERO_THEME.sheenBoostHover).toBe(0);
   });
 });
 

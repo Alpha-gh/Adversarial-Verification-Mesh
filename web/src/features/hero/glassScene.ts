@@ -32,6 +32,7 @@ interface ShardPiece {
   tipXVel: number;
   tipY: number;
   tipYVel: number;
+  hoverFactor: number;
   hovered: boolean;
   // Shatter kinematics
   shatterDir: THREE.Vector3;
@@ -41,8 +42,13 @@ interface ShardPiece {
   glowUniforms: {
     uCursor: { value: THREE.Vector3 };
     uGlowStrength: { value: number };
+    uGlowTextSafeCap: { value: number };
     uGlowColor: { value: THREE.Color };
+    uGlowColorOuter: { value: THREE.Color };
     uGlowRadius: { value: number };
+    uGlowMode: { value: number };
+    uHoverFactor: { value: number };
+    uSheenBoost: { value: number };
   };
 }
 
@@ -108,11 +114,25 @@ function rectPolygon(x: number, y: number, w: number, h: number): Point2D[] {
 }
 
 function makeGlowUniforms(theme: HeroThemePreset, S: number) {
+  const inner = new THREE.Color();
+  const outer = new THREE.Color();
+  if (theme.glowMode === "tint") {
+    inner.setRGB(...theme.glowColor, THREE.SRGBColorSpace);
+    outer.setRGB(...theme.glowColorOuter, THREE.SRGBColorSpace);
+  } else {
+    inner.setRGB(...theme.glowColor);
+    outer.setRGB(...theme.glowColorOuter);
+  }
   return {
     uCursor: { value: new THREE.Vector3(0, 0, 0) },
     uGlowStrength: { value: 0 },
-    uGlowColor: { value: new THREE.Color(...theme.glowColor) },
+    uGlowTextSafeCap: { value: theme.glowTextSafeCap },
+    uGlowColor: { value: inner },
+    uGlowColorOuter: { value: outer },
     uGlowRadius: { value: Math.max(120, 300 * S) },
+    uGlowMode: { value: theme.glowMode === "tint" ? 1.0 : 0.0 },
+    uHoverFactor: { value: 0 },
+    uSheenBoost: { value: theme.sheenBoostHover },
   };
 }
 
@@ -139,17 +159,24 @@ function createGlassMaterial(
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uCursor = glowUniforms.uCursor;
       shader.uniforms.uGlowStrength = glowUniforms.uGlowStrength;
+      shader.uniforms.uGlowTextSafeCap = glowUniforms.uGlowTextSafeCap;
       shader.uniforms.uGlowColor = glowUniforms.uGlowColor;
+      shader.uniforms.uGlowColorOuter = glowUniforms.uGlowColorOuter;
       shader.uniforms.uGlowRadius = glowUniforms.uGlowRadius;
+      shader.uniforms.uGlowMode = glowUniforms.uGlowMode;
+      shader.uniforms.uHoverFactor = glowUniforms.uHoverFactor;
+      shader.uniforms.uSheenBoost = glowUniforms.uSheenBoost;
 
       shader.vertexShader = shader.vertexShader
         .replace(
           "#include <common>",
-          "#include <common>\nvarying vec3 vMeshWorldPos;",
+          "#include <common>\nvarying vec3 vMeshWorldPos;\nvarying vec3 vMeshWorldNormal;",
         )
         .replace(
           "#include <worldpos_vertex>",
-          "#include <worldpos_vertex>\nvMeshWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+          `#include <worldpos_vertex>
+vMeshWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vMeshWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
         );
 
       shader.fragmentShader = shader.fragmentShader
@@ -158,16 +185,42 @@ function createGlassMaterial(
           `#include <common>
 uniform vec3 uCursor;
 uniform float uGlowStrength;
+uniform float uGlowTextSafeCap;
 uniform vec3 uGlowColor;
+uniform vec3 uGlowColorOuter;
 uniform float uGlowRadius;
-varying vec3 vMeshWorldPos;`,
+uniform float uGlowMode;
+uniform float uHoverFactor;
+uniform float uSheenBoost;
+varying vec3 vMeshWorldPos;
+varying vec3 vMeshWorldNormal;`,
+        )
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+if (uGlowMode > 0.5) {
+  float dTint = distance(vMeshWorldPos.xy, uCursor.xy);
+  float rNorm = clamp(dTint / max(uGlowRadius, 1.0), 0.0, 1.0);
+  float tintFalloff = exp(-1.6 * pow(dTint / max(uGlowRadius, 1.0), 2.0));
+  vec3 tintGrad = mix(uGlowColor, uGlowColorOuter, smoothstep(0.08, 0.65, rNorm));
+  float effectiveTint = min(uGlowStrength, uGlowTextSafeCap) * tintFalloff;
+  // Angle-dependent dichroic green/violet hover sheen on pale paper glass.
+  float ndot = clamp(vMeshWorldNormal.x * 0.55 + vMeshWorldNormal.y * 0.45 + 0.5, 0.0, 1.0);
+  vec3 sheenGreen = vec3(0.20, 0.74, 0.54);
+  vec3 sheenViolet = vec3(0.56, 0.40, 0.94);
+  vec3 dichroic = mix(sheenGreen, sheenViolet, smoothstep(0.15, 0.85, ndot));
+  diffuseColor.rgb = mix(diffuseColor.rgb, tintGrad, clamp(effectiveTint, 0.0, 0.40));
+  diffuseColor.rgb = mix(diffuseColor.rgb, dichroic, clamp(uHoverFactor * uSheenBoost, 0.0, 0.24));
+}`,
         )
         .replace(
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
-float dCursor = distance(vMeshWorldPos.xy, uCursor.xy);
-float glowFalloff = exp(-1.6 * pow(dCursor / max(uGlowRadius, 1.0), 2.0));
-totalEmissiveRadiance += uGlowColor * uGlowStrength * glowFalloff;`,
+if (uGlowMode <= 0.5) {
+  float dCursor = distance(vMeshWorldPos.xy, uCursor.xy);
+  float glowFalloff = exp(-1.6 * pow(dCursor / max(uGlowRadius, 1.0), 2.0));
+  totalEmissiveRadiance += uGlowColor * uGlowStrength * glowFalloff;
+}`,
         );
     };
   }
@@ -307,7 +360,7 @@ export class GlassHeroScene {
     this.rafId = requestAnimationFrame(this.tick);
   }
 
-  public setTheme(next: HeroThemePreset): void {
+  public setTheme(next: HeroThemePreset, opts?: { renderNow?: boolean }): void {
     this.theme = next;
     this.scene.background = new THREE.Color(next.pageBg);
     this.scene.environmentIntensity = next.sceneEnvIntensity;
@@ -320,32 +373,35 @@ export class GlassHeroScene {
     this.shadowMaterial.color.set(next.shadowColor);
     this.shadowMaterial.opacity = next.shadowOpacity;
 
-    this.pieces.forEach((p, idx) => {
-      const shade = next.cellShades[idx] ?? next.glassColor;
-      p.glassMat.color.set(shade);
+    const applyPieceTheme = (p: ShardPiece, colorHex: string) => {
+      p.glassMat.color.set(colorHex);
       p.glassMat.roughness = next.roughness;
       p.glassMat.clearcoat = next.clearcoat;
       p.glassMat.clearcoatRoughness = next.clearcoatRoughness;
       p.glassMat.specularIntensity = next.specularIntensity;
-      p.glassMat.iridescence = next.iridescenceBase;
-      p.glassMat.envMapIntensity = next.envIntensityBase;
-      p.glowUniforms.uGlowColor.value.setRGB(...next.glowColor);
+      p.glassMat.iridescence = p.hovered ? next.iridescenceHover : next.iridescenceBase;
+      p.glassMat.envMapIntensity = p.hovered ? next.envIntensityHover : next.envIntensityBase;
+      if (next.glowMode === "tint") {
+        p.glowUniforms.uGlowColor.value.setRGB(...next.glowColor, THREE.SRGBColorSpace);
+        p.glowUniforms.uGlowColorOuter.value.setRGB(...next.glowColorOuter, THREE.SRGBColorSpace);
+      } else {
+        p.glowUniforms.uGlowColor.value.setRGB(...next.glowColor);
+        p.glowUniforms.uGlowColorOuter.value.setRGB(...next.glowColorOuter);
+      }
+      p.glowUniforms.uGlowTextSafeCap.value = next.glowTextSafeCap;
+      p.glowUniforms.uGlowMode.value = next.glowMode === "tint" ? 1.0 : 0.0;
+      p.glowUniforms.uSheenBoost.value = next.sheenBoostHover;
+      p.glowUniforms.uGlowStrength.value = next.glowStrength * this.cursorFade;
       if (p.shadowMesh) {
         p.shadowMesh.visible = next.shadowOpacity > 0.001;
       }
+    };
+
+    this.pieces.forEach((p, idx) => {
+      applyPieceTheme(p, next.cellShades[idx] ?? next.glassColor);
     });
     if (this.navPiece) {
-      this.navPiece.glassMat.color.set(next.navColor);
-      this.navPiece.glassMat.roughness = next.roughness;
-      this.navPiece.glassMat.clearcoat = next.clearcoat;
-      this.navPiece.glassMat.clearcoatRoughness = next.clearcoatRoughness;
-      this.navPiece.glassMat.specularIntensity = next.specularIntensity;
-      this.navPiece.glassMat.iridescence = next.iridescenceBase;
-      this.navPiece.glassMat.envMapIntensity = next.envIntensityBase;
-      this.navPiece.glowUniforms.uGlowColor.value.setRGB(...next.glowColor);
-      if (this.navPiece.shadowMesh) {
-        this.navPiece.shadowMesh.visible = next.shadowOpacity > 0.001;
-      }
+      applyPieceTheme(this.navPiece, next.navColor);
     }
     if (this.sliverPiece) {
       this.sliverPiece.glassMat.color.set(next.sliverColor);
@@ -353,6 +409,9 @@ export class GlassHeroScene {
     }
 
     this.redrawPanelCanvas();
+    if (opts?.renderNow) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public setInteractiveHover(cta: boolean, link: boolean): void {
@@ -528,6 +587,7 @@ export class GlassHeroScene {
       tipXVel: 0,
       tipY: 0,
       tipYVel: 0,
+      hoverFactor: 0,
       hovered: false,
       shatterDir,
       shatterAxis,
@@ -838,11 +898,14 @@ export class GlassHeroScene {
       // Sheen boost on hover.
       const iriTarget = isHovered ? this.theme.iridescenceHover : this.theme.iridescenceBase;
       const envTarget = isHovered ? this.theme.envIntensityHover : this.theme.envIntensityBase;
+      const hoverTarget = isHovered ? 1 : 0;
+      p.hoverFactor += (hoverTarget - p.hoverFactor) * Math.min(1, dt * 10);
       p.glassMat.iridescence += (iriTarget - p.glassMat.iridescence) * Math.min(1, dt * 10);
       p.glassMat.envMapIntensity += (envTarget - p.glassMat.envMapIntensity) * Math.min(1, dt * 10);
       p.glowUniforms.uCursor.value.copy(this.pointerWorld);
       p.glowUniforms.uGlowStrength.value = this.theme.glowStrength * this.cursorFade;
       p.glowUniforms.uGlowRadius.value = Math.max(120, 300 * this.scale);
+      p.glowUniforms.uHoverFactor.value = p.hoverFactor;
 
       let flyT = 0;
       let useBack = false;

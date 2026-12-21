@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Mesh — deterministic claim-to-code reproducibility verification for public research papers." />
     <title>Mesh — Reproducibility Diff</title>
+    <script>
+      try {
+        var t = window.localStorage.getItem("mesh-theme");
+        document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

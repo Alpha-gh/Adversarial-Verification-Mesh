@@ -1,5 +1,6 @@
 import { createBrowserRouter, Outlet } from "react-router-dom";
 import { AppShell } from "./AppShell";
+import { JobFrame } from "@/features/job";
 import {
   BenchmarkRoute,
   ClaimDetailRoute,
@@ -35,13 +36,19 @@ export const router = createBrowserRouter([
     children: [
       { path: "/check", element: <SubmitRoute /> },
       { path: "/jobs", element: <HistoryRoute /> },
-      { path: "/jobs/:jobId", element: <JobOverviewRoute /> },
-      { path: "/jobs/:jobId/review", element: <ReviewRoute /> },
-      { path: "/jobs/:jobId/run", element: <RunRoute /> },
-      { path: "/jobs/:jobId/results", element: <ResultsRoute /> },
-      { path: "/jobs/:jobId/results/:claimId", element: <ClaimDetailRoute /> },
-      { path: "/jobs/:jobId/report", element: <ReportRoute /> },
-      { path: "/jobs/:jobId/overlays", element: <OverlaysRoute /> },
+      {
+        path: "/jobs/:jobId",
+        element: <JobFrame />,
+        children: [
+          { index: true, element: <JobOverviewRoute /> },
+          { path: "review", element: <ReviewRoute /> },
+          { path: "run", element: <RunRoute /> },
+          { path: "results", element: <ResultsRoute /> },
+          { path: "results/:claimId", element: <ClaimDetailRoute /> },
+          { path: "report", element: <ReportRoute /> },
+          { path: "overlays", element: <OverlaysRoute /> },
+        ],
+      },
       { path: "/benchmark", element: <BenchmarkRoute /> },
       { path: "/methodology", element: <MethodologyRoute /> },
       { path: "/settings", element: <SettingsRoute /> },

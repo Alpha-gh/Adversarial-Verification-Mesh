@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetchJson } from "@/api/client";
-import type { ClaimsFile, VerdictsFile } from "@/api/generated";
+import type { VerdictsFile } from "@/api/generated";
 import { BackendDownState } from "@/components/BackendDownState";
 import { ToleranceNumberLine } from "@/components/ToleranceNumberLine";
 import { VerdictBadge } from "@/components/VerdictBadge";
@@ -16,6 +16,8 @@ import {
 } from "@/mocks/handlers";
 import { ALL_DEMO_VERDICTS, DEMO_STORIES, type DemoStoryId } from "@/mocks/stories";
 import { SubmitPage } from "@/features/submit";
+import { HistoryPage } from "@/features/history";
+import { ClaimsReviewPage } from "@/features/claims";
 
 const LazyMeshHero = lazy(() => import("@/features/hero/MeshHero"));
 
@@ -63,86 +65,8 @@ export function SubmitRoute() {
   return <SubmitPage />;
 }
 
-interface JobListRow {
-  job_id: string;
-  title: string;
-  source_kind: string;
-  state: string;
-  story_id: DemoStoryId;
-}
-
 export function HistoryRoute() {
-  const [refreshTick, setRefreshTick] = useState(0);
-
-  useEffect(() => {
-    const handler = () => setRefreshTick((n) => n + 1);
-    window.addEventListener("mesh:demo-state-change", handler);
-    return () => window.removeEventListener("mesh:demo-state-change", handler);
-  }, []);
-
-  const query = useQuery({
-    queryKey: ["jobs", refreshTick],
-    queryFn: () => apiFetchJson<{ jobs: JobListRow[] }>("/jobs"),
-    retry: false,
-  });
-
-  if (query.isError) {
-    return (
-      <BackendDownState
-        onRetry={() => void query.refetch()}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
-      />
-    );
-  }
-
-  return (
-    <div>
-      <PageHeader
-        eyebrow="History · /jobs"
-        title="Verification history"
-        description="Seven scripted mock stories covering every verdict and PDF intake outcome."
-      />
-      <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <table className="w-full min-w-[560px] border-collapse text-left text-sm">
-          <thead>
-            <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)]">
-              <th className="px-4 py-2.5 font-medium">Job ID</th>
-              <th className="px-4 py-2.5 font-medium">Story</th>
-              <th className="px-4 py-2.5 font-medium">Source</th>
-              <th className="px-4 py-2.5 font-medium">State</th>
-              <th className="px-4 py-2.5 font-medium">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(query.data?.jobs ?? []).map((row) => (
-              <tr
-                key={row.job_id}
-                className="border-b border-[var(--border-hairline)] last:border-b-0"
-              >
-                <td className="px-4 py-3 font-mono-tabular text-xs">{row.job_id}</td>
-                <td className="px-4 py-3">{row.title}</td>
-                <td className="px-4 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                  {row.source_kind}
-                </td>
-                <td className="px-4 py-3 font-mono-tabular text-xs">{row.state}</td>
-                <td className="px-4 py-3">
-                  <Link
-                    to={`/jobs/${row.job_id}/results`}
-                    className="text-xs font-medium text-[var(--accent)] underline underline-offset-2"
-                  >
-                    Open results
-                  </Link>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
+  return <HistoryPage />;
 }
 
 export function JobOverviewRoute() {
@@ -176,35 +100,7 @@ export function JobOverviewRoute() {
 }
 
 export function ReviewRoute() {
-  const { jobId = "demo-mismatch-002" } = useParams();
-  const query = useQuery({
-    queryKey: ["claims", jobId],
-    queryFn: () => apiFetchJson<ClaimsFile>(`/jobs/${jobId}/claims`),
-    retry: false,
-  });
-
-  if (query.isError) {
-    return <BackendDownState onRetry={() => void query.refetch()} />;
-  }
-
-  return (
-    <div>
-      <PageHeader
-        eyebrow={`Review · ${jobId}`}
-        title="Review extracted claims"
-        description="Inspect extracted table-cell references and approve opt-in sandbox execution."
-      />
-      <Card>
-        <CardHeader>
-          <CardTitle>{query.data?.paper.title ?? "Loading claims…"}</CardTitle>
-        </CardHeader>
-        <CardContent className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-          Claims: {query.data?.claims.length ?? 0} · Skipped: {query.data?.skipped.length ?? 0} ·
-          Schema v{query.data?.schema_version ?? "—"}
-        </CardContent>
-      </Card>
-    </div>
-  );
+  return <ClaimsReviewPage />;
 }
 
 export function RunRoute() {

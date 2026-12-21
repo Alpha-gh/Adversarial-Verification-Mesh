@@ -1,1 +1,2 @@
-export const JOB_ROUTE_PREFIX = "/jobs";
+export const JOB_ROUTE = "/jobs/:jobId";
+export { JobFrame } from "./JobFrame";

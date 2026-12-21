@@ -47,3 +47,15 @@ This file records API contract gaps discovered while scaffolding `web/` against 
 - `repo_url` (optional string) — already accepted on `POST /jobs/upload`; please also accept optionally on `POST /jobs`.
 - `confirm_public` (boolean) — already accepted on `POST /jobs/upload`; please also accept on `POST /jobs`.
 - `execute` (boolean, default `false`) — UI sends this opt-in toggle from `/check` so extraction stops at `AWAITING_APPROVAL` by default.
+
+## 5. Endpoints & Fields Needed by History, Job Frame, and Claims Review
+| Gap | Current Backend State | Needed by UI |
+|---|---|---|
+| `POST /jobs/{jobId}/approve` | Not exposed yet on FastAPI. | Approval gate accepts `{ "selected_claim_ids": string[] }` (reject empty list with HTTP 400 `NO_CLAIMS_SELECTED`), persists `approved`, `approved_at`, `approved_by`, `selected_claim_ids`, and appends to `trace`. |
+| `POST /jobs/{jobId}/cancel` | Not exposed yet on FastAPI. | Transitions active/awaiting job to `CANCELLED`, stops any pending run, and appends to `trace`. |
+| `GET /jobs/{jobId}/source/pdf` | Not exposed yet. | Streams uploaded/fetched PDF bytes (`application/pdf`) for the lazy-loaded `pdf.js` viewer on `/jobs/:jobId/review`. PDF stays strictly behind the job API. |
+| `GET /jobs/{jobId}/source/tables` | Not exposed yet. | Returns parsed LaTeX table grids (`{ tables: [{ table_id, label, caption, column_headers, row_headers, cells: [{ row, col, text, is_bold, claim_id }] }] }`) for exact table-cell highlighting. |
+| `GET /jobs/{jobId}/repo/file?path=...` | Not exposed yet. | Returns bounded plain-text read-only preview of the repo file referenced by `claim.entry.argv` at the pinned commit SHA (`{ path, commit, repo_url, content, truncated }`). |
+| `paper_ref.page_number` & `paper_ref.bbox` | Not in frozen `Claim` contract v1.0 / v1.1. | Optional `page_number` (1-indexed) and `bbox` (`[x0, y0, x1, y1]` in PDF user-space points) so `pdf.js` highlights the exact rectangle instead of falling back to approximate text matching. |
+| Job list & budget fields | `GET /jobs` missing; `JobStatusResponse` lacks `budget`, `file_name`, `repo`, `primary_verdict`, `selected_claim_ids`, `cancelled`. | History filtering (verdict, state, source) and Job Frame reload reconstruction (`llm_tokens_used`, `llm_tokens_cap`, `llm_cost_usd`, `llm_cost_cap_usd`, `wall_time_cap_s`). |
+| Per-claim cost/time estimates | Not in `Claim` contract. | Optional `estimated_cost_usd` and `estimated_time_s` for the sticky approval bar; currently UI derives caps honestly from `entry.timeout_s` and `extraction_trace.cost`. |

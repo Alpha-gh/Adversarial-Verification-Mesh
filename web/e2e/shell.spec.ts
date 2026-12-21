@@ -34,7 +34,7 @@ for (const vp of VIEWPORTS) {
 test("landing route renders outside AppShell and 404 works", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  await expect(page.getByText(/Landing Hero Placeholder/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Paper numbers,/i })).toBeVisible();
   await expect(page.getByTestId("sandbox-status")).toHaveCount(0);
 
   await page.goto("/unknown-route");

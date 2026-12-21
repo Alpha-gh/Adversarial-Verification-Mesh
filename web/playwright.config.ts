@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
+  workers: 2,
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: "list",
@@ -10,12 +11,14 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:4173",
     trace: "off",
   },
-  webServer: {
-    command: "pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173",
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer: process.env.MESH_E2E_MANAGED
+    ? undefined
+    : {
+        command: "pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort",
+        url: "http://127.0.0.1:4173",
+        reuseExistingServer: !process.env.CI,
+        timeout: 60_000,
+      },
   projects: [
     {
       name: "chromium",

@@ -64,9 +64,9 @@ function renderAt(path: string) {
 }
 
 describe("AppShell & Routes", () => {
-  it("renders / outside AppShell with no sidebar or demo banner", () => {
+  it("renders / outside AppShell with no sidebar or demo banner", async () => {
     renderAt("/");
-    expect(screen.getByText(/Landing Hero Placeholder/i)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Paper numbers,/i })).toBeInTheDocument();
     expect(screen.queryByTestId("sandbox-status")).not.toBeInTheDocument();
   });
 

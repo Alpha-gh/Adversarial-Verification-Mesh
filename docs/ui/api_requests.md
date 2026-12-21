@@ -19,3 +19,31 @@ This file records API contract gaps discovered while scaffolding `web/` against 
 | Typed error codes | FastAPI returns `{"detail": "..."}` strings without structured machine error codes. | Scanned PDF error (`NO_TEXT_LAYER`), `NO_REPO`, `INVALID_URL`, `PRIVATE_REPO`, `RATE_LIMITED`, `BUDGET_EXCEEDED` need structured `{ "code": string, "detail": string }`. |
 | Event payload schema | `contracts/schema/` has no JSON Schema for `src/mesh/contracts/events.py` (`phase_started`, `claim_started`, `resource_sample`, `verdict_ready`). | Export `events.schema.json` (or include inside `openapi.json`) so `/jobs/:jobId/run` uses generated event types. |
 | CORS configuration | Not configured in `create_app()`. | Allow configured dev origins (`http://localhost:5173`) or confirm same-origin proxy deployment. |
+
+## 3. Error Code Reconciliation (Agreed Upload Contract vs. Repo Exceptions)
+`web/src/features/submit/errorMessages.ts` currently maps **both** sets plus a calm generic fallback so the UI stays resilient regardless of which code string the backend emits. Please reconcile to one canonical `{ "code": string, "detail": string }` enum in `openapi.json`:
+
+| Agreed Upload Contract Code | Repo / Stage 1 Counterpart Observed | Difference / Action Needed from Member C |
+|---|---|---|
+| `NOT_PDF` | `INVALID_PDF` (from `PdfIntakeError` / magic bytes) | Naming mismatch — pick `NOT_PDF` or `INVALID_PDF` as the canonical code. |
+| `FILE_TOO_LARGE` | `PDF_TOO_LARGE` (`PdfTooLargeError`, HTTP 413) | Naming mismatch — pick `FILE_TOO_LARGE` or `PDF_TOO_LARGE` as canonical. |
+| `NO_TEXT_LAYER` | `NO_TEXT_LAYER` (Stage 1 scanned PDF error) | Matches; expose explicitly in FastAPI HTTP 400 JSON body instead of string `detail`. |
+| `PDF_PARSE_FAILED` | Generic `PdfIntakeError` string message | Emit structured `PDF_PARSE_FAILED` when parsing fails. |
+| `UPLOAD_DISABLED` | Not yet emitted in `src/mesh/api/app.py` | Add feature-flag response code when uploads are turned off. |
+| `CONSENT_REQUIRED` | `PUBLIC_CONFIRMATION_REQUIRED` (`PublicConfirmationRequiredError`) | Naming mismatch — align to `CONSENT_REQUIRED` or `PUBLIC_CONFIRMATION_REQUIRED`. |
+| `INVALID_URL` | `InvalidInputURLError` (HTTP 400 string) | Emit structured `INVALID_URL` for malformed arXiv or GitHub URLs. |
+| `NOT_ARXIV` | Collapsed under `InvalidInputURLError` | Distinguish non-arXiv URLs with `NOT_ARXIV` so UI can suggest Upload PDF tab. |
+| `BUDGET_EXCEEDED` | `BudgetExceededError` (currently suppressed in `create_job` / `upload_job`) | Expose `BUDGET_EXCEEDED` instead of silently suppressing when budget stops extraction. |
+| `EXECUTE_DISABLED` | Not yet exposed (execution not triggered by API) | Reserve for opt-in `execute: true` when sandbox execution is disabled on host. |
+| *(no agreed code)* | `PDF_ENCRYPTED` | Add to canonical contract so encrypted PDFs give a clear password-removal hint. |
+| *(no agreed code)* | `PDF_PAGE_LIMIT` | Add to canonical contract (200-page safety limit). |
+| *(no agreed code)* | `HASH_MISMATCH` | Add to canonical contract for optional supplied `source_sha256` verification. |
+| *(no agreed code)* | `NO_REPO` | Already used in `ClaimsFile.skipped`; confirm whether intake also returns it at job level. |
+| *(no agreed code)* | `PRIVATE_REPO` | Distinguish private/internal repos from malformed URLs. |
+| *(no agreed code)* | `RATE_LIMITED` | Map `GitHubRateLimitError` / Gemini 429 exhaustion (HTTP 403/429) to `RATE_LIMITED`. |
+| *(no agreed code)* | `BACKEND_DOWN` | Client-side network/fetch failure sentinel used by `web/src/api/client.ts`. |
+
+## 4. Additional `POST /jobs` / `POST /jobs/upload` Form Fields Used by `/check`
+- `repo_url` (optional string) — already accepted on `POST /jobs/upload`; please also accept optionally on `POST /jobs`.
+- `confirm_public` (boolean) — already accepted on `POST /jobs/upload`; please also accept on `POST /jobs`.
+- `execute` (boolean, default `false`) — UI sends this opt-in toggle from `/check` so extraction stops at `AWAITING_APPROVAL` by default.

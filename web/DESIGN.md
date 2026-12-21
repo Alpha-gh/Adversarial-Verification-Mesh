@@ -71,7 +71,7 @@ components:
 
 Mesh pairs the quiet authority of an archival research notebook with the precision of a calibrated laboratory instrument. Every operational screen favors warm paper legibility (or deep ink in dark mode), tabular numeric alignment, explicit provenance, and calm neutrality.
 
-> **Isolated Hero Exception (`/` only):** The landing route at `/` sits outside `AppShell` and is explicitly reserved for a dark `#050507` Facet-style WebGL hero of thick smoked-glass shards floating on black (`docs/ui/hero-spec.md`). That exception is strictly confined to `/`. No glassmorphism, dark theatrical backdrops, or gradient text appear on any other route.
+> **Isolated Hero Exception (`/` only):** The landing route at `/` sits outside `AppShell` and is explicitly reserved for a theme-aware Facet-style WebGL hero of thick glass shards (`docs/ui/hero-spec.md`). It switches presets with the app theme toggle: **Paper Glass** in light mode (`#f7f4ee` canvas, ivory/warm-grey shards, thin dark rims, soft shadows, mineral-teal `#18586b` cursor glow and CTA hover) and **Smoked Glass** in dark mode (`#050507` canvas, `#17171b` shards, lavender glow, green `#36d67e` CTA hover, exact `#dcdce0` → `#bdbdc3` headline gradient, muted text lifted for WCAG 2.2 AA). That exception is strictly confined to `/`, lazy-loaded so `three.js` and `Inter` never load on other routes. No glassmorphism or gradient text appear on any other route.
 
 **Key Characteristics:**
 - Hairline-bordered flat surfaces with minimal structural shadow (`0 1px 2px`).
@@ -115,6 +115,7 @@ Restrained warm neutrals paired with one mineral-teal accent and four distinct, 
 - Compact technical radii: `4px` (`sm` buttons/badges/inputs), `6px` (`md` cards/tables), `10px` (`lg`), `9999px` (`pill` sandbox status).
 
 ## Components
+- **`/` Theme-Aware Hero (`MeshHero`):** Isolated, lazy-loaded WebGL hero outside `AppShell` using bundled `three@0.169.0` and `@fontsource/inter`. Preserves the exact 5-cell live cut geometry, sine drift, cursor repulsion, tilt, hover lift, shatter, four-verdict definitions view, and `"← Back"` sliver shard from `docs/ui/hero-spec.md`. Light preset ("Paper Glass") pulls `#f7f4ee` canvas, ivory/warm-grey shards, ink text, and mineral-teal `#18586b` glow/hover. Dark preset ("Smoked Glass") keeps `#050507` canvas, `#17171b` glass, lavender glow, `#36d67e` CTA hover, and `#dcdce0` → `#bdbdc3` headline gradient, with muted copy raised to clear WCAG 2.2 AA. Includes a static HTML fallback for `prefers-reduced-motion: reduce`, missing WebGL, or viewports `< 600 px`, pauses rendering when the tab is hidden, keeps nav first in Tab order, and maps selectable DOM text onto the panel.
 - **`VerdictBadge`:** Icon + human-readable label + secondary monospace contract code (`verdict · reason_code`). Never communicates verdict by colour alone.
 - **`ToleranceNumberLine`:** Accessible SVG number line showing reported value pin, effective tolerance band, every individual run plotted as a hollow dot, aggregate value as a filled diamond, dual-scale readout (`91.2%` vs `86.4%`, `Δ -4.8 pp`), and `0–1` normalized tooltips.
 - **`SandboxStatusBar`:** Always-visible indicator of Phase A allowlist, Phase B offline sandbox, or Demo offline mode.

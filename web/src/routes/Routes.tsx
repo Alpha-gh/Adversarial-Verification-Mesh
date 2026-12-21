@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetchJson } from "@/api/client";
@@ -15,6 +15,9 @@ import {
   setBackendDownSimulated,
 } from "@/mocks/handlers";
 import { ALL_DEMO_VERDICTS, DEMO_STORIES, type DemoStoryId } from "@/mocks/stories";
+import { SubmitPage } from "@/features/submit";
+
+const LazyMeshHero = lazy(() => import("@/features/hero/MeshHero"));
 
 function PageHeader({
   title,
@@ -39,63 +42,25 @@ function PageHeader({
 }
 
 /**
- * "/" sits OUTSIDE AppShell (no sidebar, no topbar) so Prompt 2 can mount the
- * full-screen Facet-style smoked-glass WebGL hero directly here.
+ * "/" sits OUTSIDE AppShell (no sidebar, no topbar) and lazy-loads the isolated
+ * theme-aware WebGL landing hero so three.js never loads on other routes.
  */
 export function LandingPlaceholderRoute() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-[#050507] px-6 text-center text-[#eae6df]">
-      <p className="font-mono-tabular text-[11px] uppercase tracking-[0.2em] text-[#a0a9b5]">
-        Landing Hero Placeholder (Prompt 2)
-      </p>
-      <h1 className="mt-3 font-[var(--font-serif)] text-4xl font-medium tracking-tight">
-        Mesh
-      </h1>
-      <p className="mt-3 max-w-md text-sm text-[#adb6c2]">
-        Deterministic claim-to-code reproducibility verification for public research papers.
-      </p>
-      <div className="mt-6 flex flex-wrap justify-center gap-3">
-        <Button asChild>
-          <Link to="/check">Check a paper</Link>
-        </Button>
-        <Button asChild variant="outline" className="border-[#687689] bg-[#161c23] text-[#eae6df] hover:bg-[#1e2630]">
-          <Link to="/jobs/demo-mismatch-002/results">Inspect sample results</Link>
-        </Button>
-      </div>
-    </main>
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-6 text-sm text-[var(--ink-secondary)]">
+          Loading Mesh…
+        </main>
+      }
+    >
+      <LazyMeshHero />
+    </Suspense>
   );
 }
 
 export function SubmitRoute() {
-  return (
-    <div>
-      <PageHeader
-        eyebrow="Submit · /check"
-        title="Check a paper"
-        description="Placeholder for dual input: public arXiv URL/ID or uploaded PDF with explicit public confirmation and optional GitHub repository URL."
-      />
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>arXiv URL or ID</CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-[var(--ink-secondary)]">
-            Accepts public <code className="font-mono-tabular">arxiv.org/abs/…</code>,{" "}
-            <code className="font-mono-tabular">/pdf/…</code>, or bare IDs.
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Upload PDF</CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm text-[var(--ink-secondary)]">
-            Validates <code className="font-mono-tabular">%PDF</code> bytes, SHA-256, and text
-            layer before any LLM call (schema v1.1).
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  );
+  return <SubmitPage />;
 }
 
 interface JobListRow {

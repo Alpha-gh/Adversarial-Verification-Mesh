@@ -50,7 +50,6 @@ Unlike AI fact-checkers that guess scientific truth from prose, Mesh executes a 
 ## Evidence on Hand
 
 - `docs/ui/hero-spec.md` — full specification for the isolated `/` landing hero.
-- `docs/ui/reference/facet-hero.png` — visual reference screenshot for the `/` hero.
 - Backend contract schemas under `contracts/schema/` and golden fixtures under `fixtures/` (`claims.json`, `claims_pdf_upload.json`, `verdicts.json`).
 - No real-paper benchmark recall claim or live production deployment stats exist yet; never fabricate statistics, testimonials, or logos.
 

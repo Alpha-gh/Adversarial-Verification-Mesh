@@ -9,6 +9,7 @@ from mesh.contracts.enums import (
     VERDICT_REASON_CODES,
     BenchmarkCategory,
     OutputKind,
+    OutputOccurrence,
     PaperSourceKind,
     ReasonCode,
     ToleranceMode,
@@ -105,6 +106,24 @@ class OutputSpec(_ContractModel):
 
     kind: OutputKind
     pattern: str
+    occurrence: OutputOccurrence = OutputOccurrence.ONLY
+
+    @model_validator(mode="after")
+    def _validate_regex_pattern(self) -> Self:
+        if self.kind != OutputKind.REGEX:
+            return self
+        try:
+            compiled = re.compile(self.pattern)
+        except re.error as exc:
+            msg = f"Invalid regex output pattern {self.pattern!r}: {exc}"
+            raise ValueError(msg) from exc
+        if compiled.groups != 1:
+            msg = (
+                f"Regex output pattern {self.pattern!r} must have exactly 1 capture group, "
+                f"found {compiled.groups}."
+            )
+            raise ValueError(msg)
+        return self
 
 
 class EntrySpec(_ContractModel):

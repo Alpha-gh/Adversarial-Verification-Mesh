@@ -83,12 +83,26 @@
       "title": "OutputKind",
       "type": "string"
     },
+    "OutputOccurrence": {
+      "description": "Which match to select when a regex output pattern matches multiple times.",
+      "enum": [
+        "only",
+        "first",
+        "last"
+      ],
+      "title": "OutputOccurrence",
+      "type": "string"
+    },
     "OutputSpec": {
       "additionalProperties": false,
       "description": "How Stage 2 parses the target metric from command output.",
       "properties": {
         "kind": {
           "$ref": "#/$defs/OutputKind"
+        },
+        "occurrence": {
+          "$ref": "#/$defs/OutputOccurrence",
+          "default": "only"
         },
         "pattern": {
           "title": "Pattern",

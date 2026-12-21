@@ -1,0 +1,10 @@
+{
+  "id": 999999,
+  "name": "secret-mesh",
+  "full_name": "acme-research/secret-mesh",
+  "private": true,
+  "visibility": "private",
+  "html_url": "https://github.com/acme-research/secret-mesh",
+  "description": "Internal repo.",
+  "default_branch": "main"
+}

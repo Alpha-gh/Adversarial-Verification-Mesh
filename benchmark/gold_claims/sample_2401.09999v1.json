@@ -1,0 +1,50 @@
+{
+  "arxiv_id": "2401.09999v1",
+  "sample": true,
+  "notes": "SAMPLE fixture built from tests/stage1/data/sample_table.pdf (pdf_p1_t1). Excluded from scoring by default.",
+  "claims": [
+    {
+      "runnable": true,
+      "note": "PDF fallback table row MeshNet Acc (91.2).",
+      "claim": {
+        "schema_version": "1.0",
+        "claim_id": "arxiv:2401.09999v1#pdf_p1_t1.r2.c1",
+        "paper_ref": {
+          "table": "pdf_p1_t1",
+          "row_label": "MeshNet",
+          "column_label": "Acc",
+          "cell_text": "91.2",
+          "cell_unit": "unit"
+        },
+        "dataset": "sample",
+        "metric": "Acc",
+        "reported": 91.2,
+        "reported_resolution": 0.1,
+        "tolerance": {
+          "mode": "abs",
+          "value": 0.005
+        },
+        "entry": {
+          "argv": ["python", "scripts/eval.py"],
+          "cwd": ".",
+          "timeout_s": 120,
+          "seed": null,
+          "deterministic": false,
+          "output": {
+            "kind": "regex",
+            "pattern": "Acc: ([0-9.]+)"
+          }
+        },
+        "needs": {
+          "gpu": false,
+          "artifacts": []
+        },
+        "provenance": {
+          "model": "human-gold-sample",
+          "prompt_hash": "sample",
+          "confidence": 0.6
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title type="html">ArXiv Query: id_list=2401.01234v2</title>
+  <entry>
+    <id>http://arxiv.org/abs/2401.01234v2</id>
+    <updated>2024-02-10T12:00:00Z</updated>
+    <published>2024-01-03T09:30:00Z</published>
+    <title>MeshNet: Reproducible
+      Table Benchmarks</title>
+    <summary>We present a tiny fixture paper for offline unit tests.</summary>
+    <author><name>Ada Lovelace</name></author>
+    <author><name>Alan Turing</name></author>
+  </entry>
+</feed>

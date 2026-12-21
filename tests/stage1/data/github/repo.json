@@ -1,0 +1,17 @@
+{
+  "id": 123456,
+  "name": "meshnet",
+  "full_name": "acme-research/meshnet",
+  "private": false,
+  "visibility": "public",
+  "html_url": "https://github.com/acme-research/meshnet",
+  "description": "Official PyTorch implementation of MeshNet benchmarks.",
+  "default_branch": "main",
+  "stargazers_count": 420,
+  "archived": false,
+  "license": {
+    "key": "mit",
+    "name": "MIT License",
+    "spdx_id": "MIT"
+  }
+}

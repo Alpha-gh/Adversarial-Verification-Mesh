@@ -1,1 +1,76 @@
+"""Provider-neutral LLM layer with Gemini REST implementation, caching, cassettes, and caps."""
 
+from mesh.llm.cache import (
+    CassetteStore,
+    DiskLLMCache,
+    StoredLLMRecord,
+    delete_cached_responses_for_hash,
+)
+from mesh.llm.errors import (
+    BudgetExceededError,
+    CassetteMissError,
+    CostCapExceededError,
+    InvalidLLMOutputError,
+    LLMAuthError,
+    LLMConfigError,
+    LLMError,
+    LLMRateLimitError,
+    SchemaValidationError,
+    TokenCapExceededError,
+)
+from mesh.llm.gemini import GeminiLLMClient, HttpResponse
+from mesh.llm.models import (
+    DEFAULT_GEMINI_API_KEY_ENV,
+    DEFAULT_GEMINI_MODEL_ENV,
+    DEFAULT_MAX_TOKENS,
+    LLMClient,
+    LLMMode,
+    LLMRequest,
+    LLMResponse,
+    LLMSettings,
+    LLMUsage,
+    ModelPricing,
+    PromptTemplate,
+    UsageSummary,
+)
+from mesh.llm.prompts import (
+    combine_prompt_hashes,
+    compute_prompt_hash,
+    load_prompt,
+    render_prompt,
+)
+
+__all__ = [
+    "DEFAULT_GEMINI_API_KEY_ENV",
+    "DEFAULT_GEMINI_MODEL_ENV",
+    "DEFAULT_MAX_TOKENS",
+    "BudgetExceededError",
+    "CassetteMissError",
+    "CassetteStore",
+    "CostCapExceededError",
+    "DiskLLMCache",
+    "GeminiLLMClient",
+    "HttpResponse",
+    "InvalidLLMOutputError",
+    "LLMAuthError",
+    "LLMClient",
+    "LLMConfigError",
+    "LLMError",
+    "LLMMode",
+    "LLMRateLimitError",
+    "LLMRequest",
+    "LLMResponse",
+    "LLMSettings",
+    "LLMUsage",
+    "ModelPricing",
+    "PromptTemplate",
+    "SchemaValidationError",
+    "StoredLLMRecord",
+    "TokenCapExceededError",
+    "UsageSummary",
+    "combine_prompt_hashes",
+    "compute_prompt_hash",
+    "delete_cached_responses_for_hash",
+    "load_prompt",
+    "render_prompt",
+]

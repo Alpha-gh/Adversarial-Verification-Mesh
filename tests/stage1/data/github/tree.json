@@ -1,0 +1,15 @@
+{
+  "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "truncated": false,
+  "tree": [
+    {"path": "README.md", "type": "blob", "size": 210},
+    {"path": "pyproject.toml", "type": "blob", "size": 120},
+    {"path": "requirements.txt", "type": "blob", "size": 45},
+    {"path": "train.py", "type": "blob", "size": 900},
+    {"path": "scripts/eval.py", "type": "blob", "size": 650},
+    {"path": "scripts/run_benchmark.sh", "type": "blob", "size": 300},
+    {"path": "src/meshnet/__init__.py", "type": "blob", "size": 20},
+    {"path": "src/meshnet/model.py", "type": "blob", "size": 1200},
+    {"path": "docs", "type": "tree"}
+  ]
+}

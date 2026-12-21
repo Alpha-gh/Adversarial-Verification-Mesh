@@ -87,6 +87,14 @@ class OutputKind(StrEnum):
     CSV_CELL = "csv_cell"
 
 
+class OutputOccurrence(StrEnum):
+    """Which match to select when a regex output pattern matches multiple times."""
+
+    ONLY = "only"
+    FIRST = "first"
+    LAST = "last"
+
+
 class BenchmarkCategory(StrEnum):
     """Category of a benchmark evaluation case."""
 

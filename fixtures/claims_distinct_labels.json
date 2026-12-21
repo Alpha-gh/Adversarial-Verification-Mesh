@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.1",
+  "paper": {
+    "arxiv_id": "2401.06666v1",
+    "title": "Sample Robustness Evaluation With Distinct Metric Labels"
+  },
+  "repo": {
+    "url": "https://github.com/example-org/sample-robustness",
+    "commit": "abcdef0123456789abcdef0123456789abcdef01"
+  },
+  "claims": [
+    {
+      "schema_version": "1.1",
+      "claim_id": "arxiv:2401.06666v1#tab2.r1.c1",
+      "paper_ref": {
+        "table": "Table 2",
+        "row_label": "RobustNet",
+        "column_label": "Clean Acc (%)",
+        "cell_text": "87.5",
+        "cell_unit": "percent"
+      },
+      "dataset": "CIFAR-10",
+      "metric": "clean_accuracy",
+      "reported": 0.875,
+      "reported_resolution": 0.001,
+      "tolerance": {
+        "mode": "abs",
+        "value": 0.005
+      },
+      "entry": {
+        "argv": ["python", "eval_robust.py", "--ckpt", "robustnet.pt"],
+        "cwd": ".",
+        "timeout_s": 600,
+        "seed": 42,
+        "deterministic": true,
+        "output": {
+          "kind": "regex",
+          "pattern": "Clean acc:\\s*([0-9.]+)",
+          "occurrence": "only"
+        }
+      },
+      "needs": {
+        "gpu": false,
+        "artifacts": []
+      },
+      "provenance": {
+        "model": "hand-curated",
+        "prompt_hash": "5555666677778888",
+        "confidence": 1.0
+      }
+    },
+    {
+      "schema_version": "1.1",
+      "claim_id": "arxiv:2401.06666v1#tab2.r1.c2",
+      "paper_ref": {
+        "table": "Table 2",
+        "row_label": "RobustNet",
+        "column_label": "Adversarial Acc (%)",
+        "cell_text": "52.3",
+        "cell_unit": "percent"
+      },
+      "dataset": "CIFAR-10",
+      "metric": "adversarial_accuracy",
+      "reported": 0.523,
+      "reported_resolution": 0.001,
+      "tolerance": {
+        "mode": "abs",
+        "value": 0.005
+      },
+      "entry": {
+        "argv": ["python", "eval_robust.py", "--ckpt", "robustnet.pt"],
+        "cwd": ".",
+        "timeout_s": 600,
+        "seed": 42,
+        "deterministic": true,
+        "output": {
+          "kind": "regex",
+          "pattern": "Adversarial acc:\\s*([0-9.]+)",
+          "occurrence": "only"
+        }
+      },
+      "needs": {
+        "gpu": false,
+        "artifacts": []
+      },
+      "provenance": {
+        "model": "hand-curated",
+        "prompt_hash": "5555666677778888",
+        "confidence": 1.0
+      }
+    }
+  ],
+  "skipped": [],
+  "extraction_trace": {
+    "model": "hand-curated",
+    "prompt_hash": "5555666677778888",
+    "tokens": 0,
+    "cost": 0.0
+  }
+}

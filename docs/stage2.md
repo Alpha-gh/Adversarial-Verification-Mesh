@@ -307,3 +307,96 @@ All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_
 - [ ] Mutation scripts validate against `BenchmarkCase` & `contracts/schema/benchmark_case.schema.json` and produce byte-identical output on repeat runs
 - [ ] `git diff --name-only` touches only allowed Stage 2 paths (`tests/security`, `benchmark/mutations`, `fixtures/repos`, `docs/stage2.md`, and confirmed bug fixes in `src/mesh/runner` / `src/mesh/judge`)
 - [ ] Hostile fixture repos under `fixtures/repos/` were never executed or imported on the host
+
+---
+
+## 8. `[VM ONLY]` Automated VirtualBox VM Verification (`docker/vm/mesh-vm.sh`)
+
+[`docker/vm/mesh-vm.sh`](../docker/vm/mesh-vm.sh) automates environment preflight, frozen dependency synchronization, sequential Docker image builds, smoke gating, sequential execution of all 14 `@pytest.mark.docker` tests, resource cleanup checks, kernel stability checks, and Markdown reporting inside the isolated Ubuntu VirtualBox VM with minimal manual typing.
+
+### WSL Preparation vs. VM Execution
+- **WSL2 (offline development & dry-run only)**: Develop scripts, run `docker/vm/test-dry-run.sh`, and preview planned commands with `MESH_VM_DRY_RUN=1`. `mesh-vm.sh` detects WSL (`/proc/sys/kernel/osrelease`, `/proc/version`, `WSL_DISTRO_NAME`, `WSL_INTEROP`) and **refuses live `check`, `setup`, `build`, `smoke`, and `test` execution inside WSL**.
+- **VirtualBox VM (real Docker execution)**: Ubuntu Server 24.04 LTS (`2` vCPUs, ~`3.8 GiB` usable RAM, `40 GB` virtual disk, NAT networking, no shared clipboard/folders/SSH), rootless Docker Engine, cgroup v2 (`systemd` driver), `uv` at `$HOME/.uv-tools/bin/uv` (or `PATH`), and Python `3.11` (`uv python find 3.11` with `UV_PYTHON_DOWNLOADS=never`). Does not require a `.git/` directory inside `~/mesh`.
+
+### Supported Commands & Supervised Execution Order
+Run one stage at a time inside the VM and inspect the output before proceeding to the next command:
+
+```bash
+cd ~/mesh
+bash docker/vm/mesh-vm.sh check
+bash docker/vm/mesh-vm.sh setup
+bash docker/vm/mesh-vm.sh check
+bash docker/vm/mesh-vm.sh build
+bash docker/vm/mesh-vm.sh smoke
+bash docker/vm/mesh-vm.sh test
+bash docker/vm/mesh-vm.sh report
+```
+
+*(You can also run `cd ~/mesh/docker/vm && bash mesh-vm.sh <command>`, or `bash docker/vm/mesh-vm.sh help`.)*
+
+| Command | Purpose & Behavior |
+|---|---|
+| `check` | **Read-only preflight.** Creates no files or directories. Checks OS, kernel, non-root user, Boot ID, uptime, required project files, `uv` + Python `3.11` + `.venv` (`SETUP REQUIRED` if missing), rootless socket `$XDG_RUNTIME_DIR/docker.sock` (no fallback to `/var/run/docker.sock`), cgroup v2 (`cpu`, `memory`, `pids`), `docker` CLI + Python SDK `ping()`, RAM/disk thresholds, kernel stability, and leftover `mesh.job_id` / `mesh-phase-b-*` resources. |
+| `setup` | Runs `uv sync --frozen` (using existing `uv` and Python `3.11`, `UV_PYTHON_DOWNLOADS=never`), validates `.venv` and Docker SDK `ping()`, logs duration to `$HOME/mesh-reports/<run_id>/setup.log`, and reminds you to re-run `check`. Requires VM PyPI access if wheels are not already cached. |
+| `build` | Sequentially builds `mesh/sandbox-py310:latest`, `mesh/sandbox-py311:latest`, `mesh/sandbox-py312:latest` (context `docker/`) and `mesh/egress-proxy:latest` (context `docker/egress-proxy/`). Checks Boot ID, kernel health, RAM/disk, and daemon responsiveness before and after each build; stops immediately on first failure. Requires VM network access for Docker Hub, `ghcr.io`, and Ubuntu APT mirrors (`squid`, `ca-certificates`). |
+| `smoke` | Runs only `tests/stage2/test_sandbox_docker.py::test_docker_toy_noreqs_sandbox_smoke` with `MESH_REQUIRE_DOCKER=1`, `MESH_DOCKER_TEST_MEM_MB=1024`, `-m docker`, and per-run `--junitxml`. Verifies JUnit XML shows 1 actual `PASS` (not skipped/deselected/xfailed) and verifies zero leftover Docker resources. |
+| `test` | Requires a same-boot `smoke` `PASS`. Collects `-m docker` tests under `tests/stage2` and `tests/security`, verifies the exact 14-test inventory (1 smoke + 3 attach + 10 red-team), runs **one node ID at a time** with `MESH_REQUIRE_DOCKER=1` and `MESH_DOCKER_TEST_MEM_MB=1024`, checks JUnit XML, Docker cleanup, and kernel health after every node, and stops on the first failure/timeout/stall/cleanup leak. |
+| `report` | Generates `$HOME/mesh-reports/<run_id>/report.md` from recorded metadata and logs without requiring a running Docker daemon. Never overwrites earlier run directories and marks incomplete/reboot-interrupted/unexecuted items honestly (`PASS`, `WARN`, `FAIL`, `UNKNOWN`, `NOT RUN`, `NOT COVERED`, `INTERRUPTED`). |
+
+### Resource Thresholds, Timeouts & Environment Variables
+- **Memory (`MemAvailable`)**: `< 768 MiB` = `FAIL`; `768–1023 MiB` = `WARN`; `>= 1024 MiB` = `PASS`.
+- **Free disk space**: minimum `4 GiB` (`4096 MiB`) before `build`; minimum `2 GiB` (`2048 MiB`) before `smoke` and `test`.
+- **Cgroup note**: Reading `/sys/fs/cgroup` and `docker info` confirms configuration only; actual resource limit enforcement is verified only by live VM Docker tests.
+- **Environment variables**:
+  - `MESH_REQUIRE_DOCKER=1`: Fail loudly in pytest if Docker daemon is unreachable.
+  - `MESH_DOCKER_TEST_MEM_MB=1024`: Memory/swap cap (MiB) used by `tests/stage2/test_sandbox_docker.py`. *(Note: `tests/security/test_sandbox_redteam_docker.py` uses explicit per-test limits such as `256 MiB` and `64 MiB`.)*
+  - `MESH_VM_DRY_RUN=1`: Preview planned commands safely (works in WSL; starts no heartbeat, contacts no Docker/network, writes no reports).
+  - `MESH_VM_ACCEPT_UNKNOWN_KERNEL=1`: Temporary single-invocation override downgrading `UNKNOWN` kernel health to `WARN` (never overrides a confirmed `FAIL`).
+  - `MESH_VM_BUILD_TIMEOUT_SECONDS=900`: Per-image build timeout in seconds (positive integer, default `900`).
+  - `MESH_VM_TEST_TIMEOUT_SECONDS=180`: Per-test pytest timeout in seconds (positive integer, default `180`).
+  - `MESH_VM_RUN_DIR=<path>`: Optional run directory override for `report`.
+
+### Kernel Stability, Snapshots, Boot ID & Heartbeat Limitations
+- **Boot ID tracking**: Every stage checks `/proc/sys/kernel/random/boot_id` and `/proc/uptime`. A reboot between stages preserves the previous run's logs, prevents silent continuation across boots, and requires a fresh preflight and new run sequence.
+- **Unprivileged kernel log access**: `mesh-vm.sh` first tries `journalctl -k -b --no-pager`, then `dmesg` without `sudo`. If kernel logs are restricted for non-root users, kernel health is reported as `UNKNOWN` (blocking `build`, `smoke`, and `test`) and prints the exact manual command for you to run yourself:
+  ```bash
+  sudo dmesg -T > ~/kernel-now.log
+  ```
+- **Manual snapshot validation & freshness**: `$HOME/kernel-now.log` must be a readable, non-empty regular file (not a symlink) owned by you, containing recognizable kernel log lines, newer than current boot (`/proc/stat` `btime`), **at most 30 minutes old**, and **newer than the end of the previous heavy stage** (`build` -> refresh -> `smoke` -> refresh -> `test`). If a stage blocks with `UNKNOWN` because a fresh snapshot is needed, your completed progress in the current boot is preserved so you can run `sudo dmesg -T > ~/kernel-now.log` and resume cleanly. A static snapshot cannot prove no stall occurred during an in-progress build or test batch and is never classified as continuous monitoring.
+- **Unknown override vs. confirmed failure**: Only exact `MESH_VM_ACCEPT_UNKNOWN_KERNEL=1` downgrades `UNKNOWN` -> `WARN` for that invocation. Confirmed stall patterns (`watchdog: BUG: soft lockup`, `rcu_preempt detected stalls`, etc.) produce `FAIL` and can never be overridden.
+- **Heartbeat monitoring**: Heavy operations (`build`, `smoke`, `test`) run a 5-second background heartbeat loop stopped by `EXIT`/`INT`/`TERM` traps. A large heartbeat gap suggests a possible stall without proving it, and **a complete VM/hypervisor freeze stops both heartbeat monitoring and timeout enforcement**.
+
+### Failure Handling, Cleanup & Reports
+- On any failure, timeout, or cleanup leak, `mesh-vm.sh` stops immediately without auto-retrying.
+- Cleanup verification inspects `label=mesh.job_id` (containers, volumes, networks) and `mesh-phase-b-*` temporary images only; it never runs `docker system prune` or deletes the 4 permanent base/proxy images.
+- All logs, JUnit XML files, heartbeat logs, and `report.md` are stored outside the repository under `$HOME/mesh-reports/YYYYMMDD-HHMMSS/` with user-only permissions (`700`/`600`) and credential redaction.
+
+### Coverage Limitation (`NOT COVERED`) & Remaining VM-Only Work
+- **Real Phase A dependency installation through the allowlisted egress proxy: `NOT COVERED`.** All 11 toy repositories used by the 14 existing `@pytest.mark.docker` tests (`toy_noreqs` plus the 10 red-team fixtures) lack `requirements.txt`, `pyproject.toml`, and `environment.yml`, so Phase A runs with `strategy="none"`. Passing all 14 Docker-marked tests does **not** prove PyPI/proxy package installation in Phase A; verifying real Phase A dependency installation remains a separate future task.
+- **Remaining VM-only work**: run `check` -> `setup` -> `check` -> `build` -> `smoke` -> `test` -> `report` inside the VirtualBox VM, confirm VM stability under real Docker workloads, and verify Phase A proxy dependency installation separately later.
+
+### Minimal Read-Only VISO Transfer Procedure (Updated Files Only)
+Because `~/mesh` is already extracted in the VM and requires no `.git/` directory, transfer only these 3 files when updating the VM:
+- `docker/vm/mesh-vm.sh`
+- `docker/vm/test-dry-run.sh`
+- `docs/stage2.md`
+
+1. **Mount read-only VISO in VirtualBox** (attach the transfer ISO/VISO in VirtualBox Optical Drive settings; no shared clipboard, shared folders, or drag-and-drop required).
+2. **Mount and verify SHA-256 checksums inside the VM**:
+   ```bash
+   sudo mkdir -p /mnt/viso
+   sudo mount -o ro /dev/sr0 /mnt/viso
+   cd /mnt/viso && sha256sum -c mesh-vm-automation-p7.tar.gz.sha256
+   ```
+3. **Back up existing `docs/stage2.md` and extract safely into `~/mesh`**:
+   ```bash
+   cp ~/mesh/docs/stage2.md ~/docs-stage2.md.bak.$(date +%Y%m%d-%H%M%S)
+   tar -xzf /mnt/viso/mesh-vm-automation-p7.tar.gz -C ~/mesh
+   chmod +x ~/mesh/docker/vm/mesh-vm.sh ~/mesh/docker/vm/test-dry-run.sh
+   ```
+4. **Unmount and disconnect the virtual optical disk** before running any live Docker verification:
+   ```bash
+   cd ~
+   sudo umount /mnt/viso
+   ```
+   Then detach/remove the virtual optical disk from the VM in VirtualBox before starting `bash docker/vm/mesh-vm.sh check`.

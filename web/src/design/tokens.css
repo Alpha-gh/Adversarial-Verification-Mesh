@@ -1,0 +1,196 @@
+@import "@fontsource/source-serif-4/400.css";
+@import "@fontsource/source-serif-4/500.css";
+@import "@fontsource/source-serif-4/600.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "tailwindcss";
+
+:root {
+  /* Palette — Light ("Warm Lab Paper") */
+  --bg-canvas: #f7f4ee;
+  --bg-surface: #fcfbf8;
+  --bg-subtle: #efece4;
+  --border-hairline: #d6cfc0;
+  --border-strong: #877f71;
+
+  --ink-primary: #1d2024;
+  --ink-secondary: #4a5058;
+  --ink-inverse: #fcfbf8;
+
+  /* Single restrained accent — Mineral Teal */
+  --accent: #18586b;
+  --accent-hover: #124453;
+  --accent-subtle: #e5eff2;
+  --accent-ink: #ffffff;
+  --focus-ring: #18586b;
+
+  /* Four verdict colours — colour-blind safe, NO red for mismatch */
+  --verdict-match-fg: #135c49;
+  --verdict-match-bg: #e2f1ec;
+  --verdict-match-border: #76b19f;
+
+  --verdict-mismatch-fg: #804400;
+  --verdict-mismatch-bg: #faf0dd;
+  --verdict-mismatch-border: #c9964f;
+
+  --verdict-build-fg: #583675;
+  --verdict-build-bg: #f0e9f6;
+  --verdict-build-border: #a88abf;
+
+  --verdict-unverifiable-fg: #3e4a59;
+  --verdict-unverifiable-bg: #ebeff3;
+  --verdict-unverifiable-border: #98a5b5;
+
+  /* Demo & Sandbox status */
+  --sandbox-offline-fg: #135c49;
+  --sandbox-offline-bg: #e2f1ec;
+  --sandbox-allowlist-fg: #18586b;
+  --sandbox-allowlist-bg: #e5eff2;
+
+  /* Typography */
+  --font-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Radii */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 9999px;
+
+  /* Elevation — hairline-first, minimal structural shadow */
+  --shadow-none: none;
+  --shadow-xs: 0 1px 2px rgba(29, 32, 36, 0.06);
+  --shadow-sm: 0 2px 6px rgba(29, 32, 36, 0.08);
+}
+
+[data-theme="dark"] {
+  /* Palette — Dark ("Deep Ink") */
+  --bg-canvas: #0f1318;
+  --bg-surface: #161c23;
+  --bg-subtle: #1e2630;
+  --border-hairline: #2d3744;
+  --border-strong: #687689;
+
+  --ink-primary: #eae6df;
+  --ink-secondary: #adb6c2;
+  --ink-inverse: #0f1318;
+
+  /* Accent — Mineral Teal (dark-adjusted) */
+  --accent: #74c0d6;
+  --accent-hover: #94d2e4;
+  --accent-subtle: #162b33;
+  --accent-ink: #0b1418;
+  --focus-ring: #74c0d6;
+
+  /* Four verdict colours — colour-blind safe, NO red for mismatch */
+  --verdict-match-fg: #6fd3b8;
+  --verdict-match-bg: #132a24;
+  --verdict-match-border: #3a8d77;
+
+  --verdict-mismatch-fg: #f4bd6e;
+  --verdict-mismatch-bg: #2e2212;
+  --verdict-mismatch-border: #a67633;
+
+  --verdict-build-fg: #cfb0ea;
+  --verdict-build-bg: #261b30;
+  --verdict-build-border: #82629e;
+
+  --verdict-unverifiable-fg: #bcc6d3;
+  --verdict-unverifiable-bg: #1e252e;
+  --verdict-unverifiable-border: #667587;
+
+  --sandbox-offline-fg: #6fd3b8;
+  --sandbox-offline-bg: #132a24;
+  --sandbox-allowlist-fg: #74c0d6;
+  --sandbox-allowlist-bg: #162b33;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif);
+    letter-spacing: -0.015em;
+  }
+
+  code,
+  pre,
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.skip-link:focus {
+  left: var(--space-3);
+  top: var(--space-3);
+}
+
+/* Circular theme-switch wave powered by View Transitions API */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}

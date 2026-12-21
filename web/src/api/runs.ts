@@ -1,0 +1,39 @@
+export interface RunEventRecord {
+  seq: number;
+  type: "phase_started" | "claim_started" | "resource_sample" | "log_line" | "verdict_ready";
+  timestamp: string;
+  claim_id?: string;
+  payload: Record<string, unknown>;
+}
+
+export interface OverlayRecordView {
+  overlay_id: string;
+  job_id: string;
+  claim_id: string;
+  overlay_hash: string;
+  state: "PENDING_APPROVAL" | "APPROVED" | "RERUN_QUEUED" | "REJECTED";
+  extra_flags: string[];
+  dep_pins: string[];
+  env_vars: Record<string, string>;
+  raw_yaml: string;
+  submitted_by: string;
+  decided_by: string | null;
+  decision_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OverlayStatusLogEntry {
+  timestamp: string;
+  overlay_id?: string;
+  claim_id?: string;
+  event: string;
+  detail: string;
+  actor: string;
+}
+
+export interface JobOverlaysView {
+  job_id: string;
+  overlays: OverlayRecordView[];
+  status_log: OverlayStatusLogEntry[];
+}

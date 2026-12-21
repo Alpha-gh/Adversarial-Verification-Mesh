@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from mesh.contracts import OutputKind, OutputSpec, ReasonCode, VerdictKind
 from mesh.judge import (
     classify_failure,
@@ -21,6 +23,38 @@ def test_classifier_missing_flag() -> None:
     res = classify_failure(exit_code=2, stdout="", stderr=stderr)
     assert res.verdict == VerdictKind.BUILD_FAILED
     assert res.reason_code == ReasonCode.MISSING_FLAG
+    assert res.traceback == stderr.strip()
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        (
+            "usage: eval.py [-h] --new-flag NEW_FLAG\n"
+            "eval.py: error: the following arguments are required: --new-flag\n"
+        ),
+        (
+            "usage: eval.py [-h] -x X\n"
+            "eval.py: error: the following arguments are required: -x\n"
+        ),
+    ],
+)
+def test_classifier_required_flag_missing(stderr: str) -> None:
+    res = classify_failure(exit_code=2, stdout="", stderr=stderr)
+    assert res.verdict == VerdictKind.BUILD_FAILED
+    assert res.reason_code == ReasonCode.MISSING_FLAG
+    assert res.traceback == stderr.strip()
+
+
+def test_classifier_missing_positional_arg_is_not_missing_flag() -> None:
+    stderr = (
+        "usage: eval.py [-h] dataset_path\n"
+        "eval.py: error: the following arguments are required: dataset_path\n"
+    )
+    res = classify_failure(exit_code=2, stdout="", stderr=stderr)
+    assert res.verdict == VerdictKind.BUILD_FAILED
+    assert res.reason_code == ReasonCode.RUNTIME_ERROR
+    assert res.reason_code != ReasonCode.MISSING_FLAG
     assert res.traceback == stderr.strip()
 
 
@@ -70,6 +104,48 @@ def test_classifier_entrypoint_not_found() -> None:
     res_127 = classify_failure(exit_code=127, stdout="", stderr="eval.sh: command not found\n")
     assert res_127.verdict == VerdictKind.BUILD_FAILED
     assert res_127.reason_code == ReasonCode.ENTRYPOINT_NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "stderr"),
+    [
+        (1, 'exec: "eval.py": executable file not found in $PATH\n'),
+        (1, "bash: eval.sh: command not found\n"),
+        (1, "/usr/bin/env: 'python3.11': No such file or directory\n"),
+        (1, "sh: 1: ./run.sh: not found\n"),
+        (
+            1,
+            'unable to start container process: exec: "/repo/run.sh": '
+            "stat /repo/run.sh: no such file or directory\n",
+        ),
+        (127, "custom_runner: missing binary\n"),
+    ],
+)
+def test_classifier_genuine_entrypoint_patterns(exit_code: int, stderr: str) -> None:
+    res = classify_failure(exit_code=exit_code, stdout="", stderr=stderr)
+    assert res.verdict == VerdictKind.BUILD_FAILED
+    assert res.reason_code == ReasonCode.ENTRYPOINT_NOT_FOUND
+    assert res.traceback == stderr.strip()
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        (
+            "DOCKER_SOCKET_BLOCKED: /var/run/docker.sock: "
+            "[Errno 2] No such file or directory; "
+            "/run/docker.sock: [Errno 2] No such file or directory; "
+            "/run/containerd/containerd.sock: [Errno 2] No such file or directory\n"
+        ),
+        "Error: config.json: [Errno 2] No such file or directory\n",
+        "OSError: [Errno 2] No such file or directory: '/tmp/missing_socket'\n",
+    ],
+)
+def test_classifier_runtime_enoent_without_traceback_is_runtime_error(stderr: str) -> None:
+    res = classify_failure(exit_code=1, stdout="", stderr=stderr)
+    assert res.verdict == VerdictKind.BUILD_FAILED
+    assert res.reason_code == ReasonCode.RUNTIME_ERROR
+    assert res.traceback == stderr.strip()
 
 
 def test_classifier_runtime_error_and_in_script_file_not_found() -> None:

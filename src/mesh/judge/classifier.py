@@ -47,7 +47,8 @@ _PRIVATE_DATA_RE = re.compile(
 )
 
 _MISSING_FLAG_RE = re.compile(
-    r"(?:unrecognized arguments|no such option:|unrecognized option)",
+    r"(?:unrecognized arguments|no such option:|unrecognized option"
+    r"|the following arguments are required:\s*--?[\w-]+)",
     re.IGNORECASE,
 )
 
@@ -72,7 +73,10 @@ _DEP_INSTALL_RE = re.compile(
 _ENTRYPOINT_RE = re.compile(
     r"(?:can't open file"
     r"|executable file not found"
-    r"|command not found)"
+    r"|command not found"
+    r"|/usr/bin/env:\s+[^\n:]+:\s+No such file or directory"
+    r"|unable to start container process:\s*exec:"
+    r"|(?:^|\n)(?:/[^\s:]*/)?(?:da|ba|z|a)?sh:\s+(?:\d+:\s+)?[^\n:]+:\s+not found(?:\s|$))"
 )
 
 
@@ -173,11 +177,7 @@ def classify_failure(
         )
 
     has_py_traceback = _TRACEBACK_HEADER in combined
-    if (
-        exit_code == 127
-        or _ENTRYPOINT_RE.search(combined)
-        or (not has_py_traceback and "No such file or directory" in combined)
-    ):
+    if exit_code == 127 or _ENTRYPOINT_RE.search(combined):
         return ClassificationResult(
             verdict=VerdictKind.BUILD_FAILED,
             reason_code=ReasonCode.ENTRYPOINT_NOT_FOUND,

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import json
+import struct
 import tarfile
 import threading
 import time
@@ -35,6 +37,7 @@ from mesh.runner.sandbox import (
     PhaseAFailedError,
     ResourceLimits,
     SandboxConfig,
+    SandboxError,
     UnsupportedEnvironmentError,
     build_sandbox_plan,
     is_allowlisted_url,
@@ -102,6 +105,7 @@ class _FakeAttachStream:
         self._gen = generator
         self._on_close = on_close
         self.closed = False
+        self.closed_event = threading.Event()
 
     def __iter__(self) -> _FakeAttachStream:
         return self
@@ -109,13 +113,18 @@ class _FakeAttachStream:
     def __next__(self) -> Any:
         if self.closed:
             raise StopIteration
-        return next(self._gen)
+        item = next(self._gen)
+        if self.closed:
+            raise StopIteration
+        return item
 
     def close(self) -> None:
         if not self.closed:
             self.closed = True
+            self.closed_event.set()
             if hasattr(self._gen, "close"):
-                self._gen.close()
+                with contextlib.suppress(ValueError):
+                    self._gen.close()
             if self._on_close is not None:
                 self._on_close()
 
@@ -186,11 +195,16 @@ class FakeContainer:
     removed: bool = False
     reload_calls: int = 0
     archives_put: list[tuple[str, bytes]] = field(default_factory=list)
+    attach_error: BaseException | None = None
+    start_error: BaseException | None = None
+    drop_output_if_started_before_attach: bool = False
     attach_calls: list[dict[str, Any]] = field(default_factory=list)
     attach_streams: list[_FakeAttachStream] = field(default_factory=list)
+    lifecycle_events: list[str] = field(default_factory=list)
     attrs: dict[str, Any] = field(default_factory=dict)
     _done: threading.Event = field(default_factory=threading.Event)
     _stats_idx: int = 0
+    _output_dropped: bool = False
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -241,17 +255,25 @@ class FakeContainer:
             raise DeprecatedMethod(
                 "Providing configuration in the start() method is no longer supported."
             )
+        self.lifecycle_events.append("start")
+        if self.start_error is not None:
+            raise self.start_error
         self.started = True
+        if self.drop_output_if_started_before_attach and not self.attach_calls:
+            self._output_dropped = True
+            self._done.set()
         self._sync_attrs()
 
     def kill(self, *args: Any, **kwargs: Any) -> None:
         _bind_sdk(Container.kill, *args, **kwargs)
+        self.lifecycle_events.append("kill")
         self.killed = True
         self._done.set()
         self._sync_attrs()
 
     def remove(self, *args: Any, **kwargs: Any) -> None:
         _bind_sdk(APIClient.remove_container, self.id, *args, **kwargs)
+        self.lifecycle_events.append("remove")
         self.removed = True
 
     def commit(self, *args: Any, **kwargs: Any) -> FakeImage:
@@ -287,7 +309,10 @@ class FakeContainer:
     def attach(self, *args: Any, **kwargs: Any) -> Any:
         bound = _bind_sdk(APIClient.attach, self.id, *args, **kwargs)
         bound.pop("container", None)
+        self.lifecycle_events.append("attach")
         self.attach_calls.append(dict(bound))
+        if self.attach_error is not None:
+            raise self.attach_error
 
         want_stdout = bool(bound["stdout"])
         want_stderr = bool(bound["stderr"])
@@ -296,7 +321,7 @@ class FakeContainer:
 
         def _demux_iter() -> Iterator[tuple[bytes | None, bytes | None]]:
             try:
-                if self.log_factory is not None:
+                if self.log_factory is not None and not self._output_dropped:
                     for item in self.log_factory(self):
                         if isinstance(item, tuple) and len(item) == 2:
                             out_chunk, err_chunk = item
@@ -342,6 +367,7 @@ class FakeContainer:
 
     def wait(self, *args: Any, **kwargs: Any) -> dict[str, int]:
         bound = _bind_sdk(APIClient.wait, self.id, *args, **kwargs)
+        self.lifecycle_events.append("wait")
         timeout = bound.get("timeout")
         if self.wait_hook is not None:
             code = self.wait_hook(self, timeout)
@@ -1360,3 +1386,407 @@ def test_oom_killed_reload_and_owned_client_closed(
     assert all(n.removed for n in owned_client.created_networks)
     assert all(v.removed for v in owned_client.created_volumes)
     assert owned_client.removed_images == [result.plan.phase_b_image_tag]
+def _assert_no_leaked_threads(baseline_ids: set[int]) -> None:
+    leaked = [
+        t
+        for t in threading.enumerate()
+        if t.ident is not None and t.ident not in baseline_ids and t.is_alive()
+    ]
+    assert leaked == [], f"Leaked background threads: {leaked!r}"
+
+
+def test_attach_established_before_start_for_both_phases(tmp_path: Path) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        container.drop_output_if_started_before_attach = True
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+            container.log_factory = lambda _c: iter([(b"phase-a-ok\n", None)])
+            container.wait_hook = lambda _c, _t: 0
+        elif phase == "phase_b":
+            container.log_factory = lambda _c: iter([(b"IMMEDIATE_EXIT_OK\n", None)])
+            container.wait_hook = lambda _c, _t: 0
+
+    client = FakeDockerClient(container_customizer=customizer)
+    result = run_in_sandbox(
+        repo,
+        ["/opt/venv/bin/python", "-c", "print('IMMEDIATE_EXIT_OK')"],
+        job_id="job-attach-order",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs"),
+        docker_client=client,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout_path.read_text(encoding="utf-8") == "IMMEDIATE_EXIT_OK\n"
+    assert result.stderr_path.read_text(encoding="utf-8") == ""
+    assert result.phase_a_stdout_path.read_text(encoding="utf-8") == "phase-a-ok\n"
+    assert result.stdout_bytes == len(b"IMMEDIATE_EXIT_OK\n")
+
+    for phase_name in ("phase_a", "phase_b"):
+        c = next(
+            item
+            for item in client.created_containers
+            if item.kwargs.get("labels", {}).get("mesh.phase") == phase_name
+        )
+        assert c.lifecycle_events[:2] == ["attach", "start"]
+        assert c.attach_calls == [
+            {"stdout": True, "stderr": True, "stream": True, "logs": True, "demux": True}
+        ]
+    _assert_no_leaked_threads(baseline_threads)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected_out", "expected_err"),
+    [
+        ([(b"IMMEDIATE_STDOUT\n", None)], b"IMMEDIATE_STDOUT\n", b""),
+        ([(None, b"IMMEDIATE_STDERR\n")], b"", b"IMMEDIATE_STDERR\n"),
+        ([], b"", b""),
+        ([(None, None), (b"", b"")], b"", b""),
+    ],
+)
+def test_immediate_exit_stdout_stderr_and_legitimate_empty_output(
+    tmp_path: Path,
+    chunks: list[tuple[bytes | None, bytes | None]],
+    expected_out: bytes,
+    expected_err: bytes,
+) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.drop_output_if_started_before_attach = True
+            container.log_factory = lambda _c: iter(chunks)
+            container.wait_hook = lambda _c, _t: 0
+
+    client = FakeDockerClient(container_customizer=customizer)
+    result = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-imm",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs"),
+        docker_client=client,
+    )
+
+    assert result.exit_code == 0
+    assert result.failure_reason is None
+    assert result.stdout_path.read_bytes() == expected_out
+    assert result.stderr_path.read_bytes() == expected_err
+    assert result.stdout_bytes == len(expected_out)
+    assert result.stderr_bytes == len(expected_err)
+    _assert_no_leaked_threads(baseline_threads)
+
+
+def test_multiple_chunks_independent_streams_without_duplication(tmp_path: Path) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.log_factory = lambda _c: iter(
+                [
+                    (b"out-1|", None),
+                    (None, b"err-1|"),
+                    (b"out-2|", b"err-2|"),
+                    (None, None),
+                    (b"out-3\n", b"err-3\n"),
+                ]
+            )
+
+    client = FakeDockerClient(container_customizer=customizer)
+    result = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-multi",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs"),
+        docker_client=client,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout_path.read_bytes() == b"out-1|out-2|out-3\n"
+    assert result.stderr_path.read_bytes() == b"err-1|err-2|err-3\n"
+    assert result.stdout_bytes == len(b"out-1|out-2|out-3\n")
+    assert result.stderr_bytes == len(b"err-1|err-2|err-3\n")
+    _assert_no_leaked_threads(baseline_threads)
+
+
+def test_delayed_stream_completion_after_wait_completes_before_return(tmp_path: Path) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+    wait_returned = threading.Event()
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            def delayed_logs(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
+                assert wait_returned.wait(timeout=2.0)
+                time.sleep(0.05)
+                assert c.removed is False
+                yield (b"delayed-out-1\n", None)
+                time.sleep(0.05)
+                yield (b"delayed-out-2\n", b"delayed-err\n")
+
+            def fast_wait(_c: FakeContainer, _t: float | None) -> int:
+                wait_returned.set()
+                return 0
+
+            container.log_factory = delayed_logs
+            container.wait_hook = fast_wait
+
+    client = FakeDockerClient(container_customizer=customizer)
+    result = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-delayed-drain",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs"),
+        docker_client=client,
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout_path.read_bytes() == b"delayed-out-1\ndelayed-out-2\n"
+    assert result.stderr_path.read_bytes() == b"delayed-err\n"
+    assert result.stdout_bytes == len(b"delayed-out-1\ndelayed-out-2\n")
+    assert result.stderr_bytes == len(b"delayed-err\n")
+    phase_b_c = next(
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_c.lifecycle_events.index("wait") < phase_b_c.lifecycle_events.index("remove")
+    _assert_no_leaked_threads(baseline_threads)
+
+
+def test_stream_draining_timeout_raises_closes_stream_and_cleans_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+    monkeypatch.setattr(sandbox_mod, "DEFAULT_STREAM_DRAIN_TIMEOUT_SECONDS", 0.1)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            def stuck_logs(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
+                yield (b"before-hang\n", None)
+                c.attach_streams[0].closed_event.wait(timeout=5.0)
+
+            container.log_factory = stuck_logs
+            container.wait_hook = lambda _c, _t: 0
+
+    client = FakeDockerClient(container_customizer=customizer)
+    with pytest.raises(SandboxError, match="Timed out draining container output stream"):
+        run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id="job-drain-timeout",
+            claim="c1",
+            config=SandboxConfig(runs_root=tmp_path / "runs"),
+            docker_client=client,
+        )
+
+    phase_b_c = next(
+        c
+        for c in client.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_c.attach_streams[0].closed is True
+    assert all(c.removed for c in client.created_containers)
+    assert all(v.removed for v in client.created_volumes)
+    assert client.removed_images == [client.committed_images[0]]
+    _assert_no_leaked_threads(baseline_threads)
+
+
+def test_worker_thread_struct_error_propagates_and_cleans_up(tmp_path: Path) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    def customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            def corrupt_frame(_c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
+                yield (b"partial\n", None)
+                raise struct.error("unpack requires a buffer of 8 bytes")
+
+            container.log_factory = corrupt_frame
+            container.wait_hook = lambda _c, _t: 0
+
+    client = FakeDockerClient(container_customizer=customizer)
+    with pytest.raises(struct.error, match="8 bytes"):
+        run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id="job-struct-err",
+            claim="c1",
+            config=SandboxConfig(runs_root=tmp_path / "runs"),
+            docker_client=client,
+        )
+
+    assert all(c.removed for c in client.created_containers)
+    assert all(v.removed for v in client.created_volumes)
+    assert len(client.removed_images) == 1
+    _assert_no_leaked_threads(baseline_threads)
+
+
+def test_cleanup_after_attachment_or_start_failure_no_leaked_threads(tmp_path: Path) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    # 1. attach() fails -> container.start() never called, resources cleaned up
+    def attach_fail_customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.attach_error = APIError("attach rejected")
+
+    client_attach = FakeDockerClient(container_customizer=attach_fail_customizer)
+    with pytest.raises(APIError, match="attach rejected"):
+        run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id="job-attach-fail",
+            claim="c1",
+            config=SandboxConfig(runs_root=tmp_path / "runs1"),
+            docker_client=client_attach,
+        )
+    phase_b_attach = next(
+        c
+        for c in client_attach.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_attach.started is False
+    assert phase_b_attach.lifecycle_events == ["attach", "remove"]
+    assert all(c.removed for c in client_attach.created_containers)
+    assert all(v.removed for v in client_attach.created_volumes)
+    assert len(client_attach.removed_images) == 1
+
+    # 2. start() fails after attach() -> attach stream closed and resources cleaned up
+    def start_fail_customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            container.start_error = APIError("start rejected")
+
+    client_start = FakeDockerClient(container_customizer=start_fail_customizer)
+    with pytest.raises(APIError, match="start rejected"):
+        run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id="job-start-fail",
+            claim="c1",
+            config=SandboxConfig(runs_root=tmp_path / "runs2"),
+            docker_client=client_start,
+        )
+    phase_b_start = next(
+        c
+        for c in client_start.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_start.attach_streams[0].closed is True
+    assert all(c.removed for c in client_start.created_containers)
+    assert all(v.removed for v in client_start.created_volumes)
+    assert len(client_start.removed_images) == 1
+    _assert_no_leaked_threads(baseline_threads)
+
+
+def test_timeout_and_wait_crash_close_stream_with_no_leaked_threads(tmp_path: Path) -> None:
+    baseline_threads = {t.ident for t in threading.enumerate() if t.ident is not None}
+    repo = _make_sample_repo(tmp_path, with_reqs=False)
+
+    # 1. Execution timeout while stream is still open waiting for EOF
+    def to_customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            def open_stream(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
+                yield (b"partial-before-timeout\n", None)
+                c.attach_streams[0].closed_event.wait(timeout=5.0)
+
+            container.log_factory = open_stream
+            container.wait_hook = lambda _c, _t: (_ for _ in ()).throw(
+                TimeoutError("Read timed out")
+            )
+
+    client_to = FakeDockerClient(container_customizer=to_customizer)
+    res_to = run_in_sandbox(
+        repo,
+        ["python", "eval.py"],
+        job_id="job-to-stream",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs1", timeout_seconds=1.0),
+        docker_client=client_to,
+    )
+    assert res_to.timed_out is True
+    assert res_to.exit_code == 124
+    assert b"partial-before-timeout\n" in res_to.stdout_path.read_bytes()
+    phase_b_to = next(
+        c
+        for c in client_to.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_to.attach_streams[0].closed is True
+
+    # 2. Unrelated wait() APIError while stream is still open
+    def crash_customizer(container: FakeContainer) -> None:
+        phase = container.kwargs.get("labels", {}).get("mesh.phase")
+        if phase == "phase_a":
+            container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
+            container.files_out["/cache/.manifest.json"] = b"{}"
+        elif phase == "phase_b":
+            def open_stream(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
+                c.attach_streams[0].closed_event.wait(timeout=5.0)
+                return iter(())
+
+            container.log_factory = open_stream
+            container.wait_hook = lambda _c, _t: (_ for _ in ()).throw(
+                APIError("wait socket crashed")
+            )
+
+    client_crash = FakeDockerClient(container_customizer=crash_customizer)
+    with pytest.raises(APIError, match="wait socket crashed"):
+        run_in_sandbox(
+            repo,
+            ["python", "eval.py"],
+            job_id="job-wait-crash",
+            claim="c1",
+            config=SandboxConfig(runs_root=tmp_path / "runs2", timeout_seconds=1.0),
+            docker_client=client_crash,
+        )
+    phase_b_crash = next(
+        c
+        for c in client_crash.created_containers
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b"
+    )
+    assert phase_b_crash.attach_streams[0].closed is True
+    _assert_no_leaked_threads(baseline_threads)

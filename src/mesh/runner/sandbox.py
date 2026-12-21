@@ -37,6 +37,7 @@ EGRESS_PROXY_IMAGE = "mesh/egress-proxy:latest"
 
 DEFAULT_TIMEOUT_SECONDS = 600.0
 DEFAULT_PHASE_A_TIMEOUT_SECONDS = 300.0
+DEFAULT_STREAM_DRAIN_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 DEFAULT_PIDS_LIMIT = 256
 DEFAULT_MEMORY_LIMIT = 4 * 1024 * 1024 * 1024
@@ -969,6 +970,13 @@ def _safe_kill(container: Any) -> None:
         container.kill()
 
 
+def _close_stream(stream_obj: Any) -> None:
+    close_fn = getattr(stream_obj, "close", None)
+    if callable(close_fn):
+        with contextlib.suppress(Exception):
+            close_fn()
+
+
 def _stream_and_wait_container(
     container: Any,
     *,
@@ -978,9 +986,31 @@ def _stream_and_wait_container(
     max_output_bytes: int,
     event_callback: Callable[[str, dict[str, Any]], None] | None = None,
     sample_interval_seconds: float = 2.0,
+    stream_drain_timeout_seconds: float | None = None,
 ) -> _ContainerRunOutcome:
+    drain_timeout = (
+        DEFAULT_STREAM_DRAIN_TIMEOUT_SECONDS
+        if stream_drain_timeout_seconds is None
+        else stream_drain_timeout_seconds
+    )
+    if drain_timeout <= 0:
+        raise ConfigValidationError("stream_drain_timeout_seconds must be positive")
+
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     stderr_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Establish the HTTP-upgraded attach stream before starting the container so
+    # fast/immediate-exit containers cannot finish before stdout/stderr attach.
+    log_iter: Any = container.attach(
+        stdout=True,
+        stderr=True,
+        stream=True,
+        logs=True,
+        demux=True,
+    )
+    if log_iter is None or not isinstance(log_iter, Iterable):
+        _close_stream(log_iter)
+        raise SandboxError("Container attach did not return a readable stream")
 
     stdout_bytes = 0
     stderr_bytes = 0
@@ -1001,59 +1031,57 @@ def _stream_and_wait_container(
                 output_limit_stream = stream_name
                 _safe_kill(container)
 
+    def _write_chunk(
+        fh: Any,
+        chunk: bytes,
+        current_bytes: int,
+        stream_name: str,
+    ) -> tuple[int, bool]:
+        if current_bytes + len(chunk) > max_output_bytes:
+            remaining = max(0, max_output_bytes - current_bytes)
+            if remaining:
+                fh.write(chunk[:remaining])
+                current_bytes += remaining
+            fh.flush()
+            _trigger_output_kill(stream_name)
+            return current_bytes, True
+        fh.write(chunk)
+        fh.flush()
+        return current_bytes + len(chunk), False
+
     def _stream_logs() -> None:
         nonlocal stdout_bytes, stderr_bytes, stdout_truncated, stderr_truncated, stream_error
-        log_iter: Iterable[Any] | None = None
         try:
             with stdout_path.open("wb") as out_fh, stderr_path.open("wb") as err_fh:
-                log_iter = container.attach(
-                    stdout=True,
-                    stderr=True,
-                    stream=True,
-                    logs=True,
-                    demux=True,
-                )
                 for item in log_iter:
-                    if isinstance(item, tuple) and len(item) == 2:
+                    if isinstance(item, tuple):
+                        if len(item) != 2:
+                            raise ValueError(
+                                f"Expected 2-tuple from demuxed stream, got len={len(item)}"
+                            )
                         out_chunk, err_chunk = item
                     else:
                         out_chunk, err_chunk = item, None
 
                     if out_chunk:
-                        if stdout_bytes + len(out_chunk) > max_output_bytes:
-                            remaining = max(0, max_output_bytes - stdout_bytes)
-                            if remaining:
-                                out_fh.write(out_chunk[:remaining])
-                                stdout_bytes += remaining
-                            out_fh.flush()
+                        stdout_bytes, hit_limit = _write_chunk(
+                            out_fh, out_chunk, stdout_bytes, "stdout"
+                        )
+                        if hit_limit:
                             stdout_truncated = True
-                            _trigger_output_kill("stdout")
                             break
-                        out_fh.write(out_chunk)
-                        out_fh.flush()
-                        stdout_bytes += len(out_chunk)
 
                     if err_chunk:
-                        if stderr_bytes + len(err_chunk) > max_output_bytes:
-                            remaining = max(0, max_output_bytes - stderr_bytes)
-                            if remaining:
-                                err_fh.write(err_chunk[:remaining])
-                                stderr_bytes += remaining
-                            err_fh.flush()
+                        stderr_bytes, hit_limit = _write_chunk(
+                            err_fh, err_chunk, stderr_bytes, "stderr"
+                        )
+                        if hit_limit:
                             stderr_truncated = True
-                            _trigger_output_kill("stderr")
                             break
-                        err_fh.write(err_chunk)
-                        err_fh.flush()
-                        stderr_bytes += len(err_chunk)
-        # pragma: no cover - defensive stream guard
-        except (DockerException, OSError, ValueError, RuntimeError) as exc:
+        except Exception as exc:
             stream_error = exc
         finally:
-            close_fn = getattr(log_iter, "close", None)
-            if callable(close_fn):
-                with contextlib.suppress(Exception):
-                    close_fn()
+            _close_stream(log_iter)
 
     def _poll_stats() -> None:
         nonlocal peak_memory_bytes
@@ -1088,7 +1116,11 @@ def _stream_and_wait_container(
             stop_stats.wait(min(0.25, sample_interval_seconds))
 
     start = time.monotonic()
-    container.start()
+    try:
+        container.start()
+    except Exception:
+        _close_stream(log_iter)
+        raise
 
     log_thread = threading.Thread(target=_stream_logs, daemon=True)
     stats_thread = threading.Thread(target=_poll_stats, daemon=True)
@@ -1118,14 +1150,31 @@ def _stream_and_wait_container(
             exit_code = 137
         else:
             stop_stats.set()
-            log_thread.join(timeout=2.0)
+            _close_stream(log_iter)
+            log_thread.join(timeout=min(drain_timeout, 2.0))
             stats_thread.join(timeout=1.0)
             raise
     finally:
         stop_stats.set()
 
     wall_time = time.monotonic() - start
-    log_thread.join(timeout=5.0)
+    if timed_out or output_limit_exceeded:
+        log_thread.join(timeout=min(drain_timeout, 2.0))
+        if log_thread.is_alive():
+            _close_stream(log_iter)
+            log_thread.join(timeout=2.0)
+    else:
+        log_thread.join(timeout=drain_timeout)
+        if log_thread.is_alive():
+            _close_stream(log_iter)
+            log_thread.join(timeout=2.0)
+            stats_thread.join(timeout=1.0)
+            if stream_error is not None:
+                raise stream_error
+            raise SandboxError(
+                f"Timed out draining container output stream after {drain_timeout}s"
+            )
+
     stats_thread.join(timeout=1.0)
 
     with contextlib.suppress(NotFound, APIError, DockerException, OSError):

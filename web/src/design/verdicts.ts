@@ -12,6 +12,33 @@ export interface VerdictMeta {
   borderVar: string;
 }
 
+export const VERDICT_ORDER: readonly VerdictKindValue[] = [
+  "MATCH_WITHIN_TOLERANCE",
+  "MISMATCH",
+  "BUILD_FAILED",
+  "UNVERIFIABLE_NO_ARTIFACTS",
+];
+
+/**
+ * Single mapping place for non-contract verdict spellings seen in eval code
+ * or older fixtures. UI components always display the canonical contract names.
+ */
+export const EVAL_VERDICT_ALIASES: Readonly<Record<string, VerdictKindValue>> = {
+  BUILD_FAILURE: "BUILD_FAILED",
+  UNVERIFIABLE: "UNVERIFIABLE_NO_ARTIFACTS",
+};
+
+export function normalizeVerdictCode(raw: string): VerdictKindValue | null {
+  const trimmed = raw.trim();
+  if (trimmed in VERDICT_META) {
+    return trimmed as VerdictKindValue;
+  }
+  if (trimmed in EVAL_VERDICT_ALIASES) {
+    return EVAL_VERDICT_ALIASES[trimmed]!;
+  }
+  return null;
+}
+
 export const VERDICT_META: Record<VerdictKindValue, VerdictMeta> = {
   MATCH_WITHIN_TOLERANCE: {
     code: "MATCH_WITHIN_TOLERANCE",

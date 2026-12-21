@@ -1,1 +1,1 @@
-export const METHODOLOGY_ROUTE = "/methodology";
+export { MethodologyPage } from "./MethodologyPage";

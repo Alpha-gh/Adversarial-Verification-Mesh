@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw";
 import samplePdfUrl from "@fixtures/sample_arxiv_paper.pdf?url";
 import type { JobRecordView, JobTraceEntry } from "@/api/jobs";
 import type { JobOverlaysView, OverlayRecordView, OverlayStatusLogEntry } from "@/api/runs";
+import { BenchmarkFixtureParseError, loadGoldenBenchmarkCases } from "./benchmarkFixtures";
 import {
   DEMO_STORIES,
   getStoryBaseTrace,
@@ -583,5 +584,30 @@ export const handlers = [
       content: getStoryRepoFileContent(story, filePath),
       truncated: false,
     });
+  }),
+
+  http.get("/benchmark", () => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    try {
+      const cases = loadGoldenBenchmarkCases();
+      return HttpResponse.json({
+        metrics: null,
+        confusion_matrix: null,
+        cases,
+        ran_at: null,
+        is_demo: true,
+      });
+    } catch (err) {
+      const message =
+        err instanceof BenchmarkFixtureParseError
+          ? err.message
+          : "Unable to parse benchmark fixture definitions.";
+      return HttpResponse.json(
+        { code: "FIXTURE_PARSE_ERROR", detail: message },
+        { status: 500 },
+      );
+    }
   }),
 ];

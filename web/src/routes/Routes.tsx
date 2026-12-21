@@ -10,6 +10,8 @@ import { HistoryPage } from "@/features/history";
 import { ClaimsReviewPage } from "@/features/claims";
 import { LiveRunPage } from "@/features/run";
 import { ResultsPage } from "@/features/results";
+import { BenchmarkPage } from "@/features/benchmark";
+import { MethodologyPage } from "@/features/methodology";
 import { useState } from "react";
 
 const LazyMeshHero = lazy(() => import("@/features/hero/MeshHero"));
@@ -144,27 +146,11 @@ export function OverlaysRoute() {
 }
 
 export function BenchmarkRoute() {
-  return (
-    <div>
-      <PageHeader
-        eyebrow="Evaluation · /benchmark"
-        title="Seeded-error benchmark"
-        description="Placeholder for Stage 2 harness accuracy metrics (TMR, FAR, BRR, mean cost, mean runtime)."
-      />
-    </div>
-  );
+  return <BenchmarkPage />;
 }
 
 export function MethodologyRoute() {
-  return (
-    <div>
-      <PageHeader
-        eyebrow="Method · /methodology"
-        title="How Mesh verifies claims"
-        description="Plain deterministic Python judges every run inside a two-phase rootless Docker sandbox. No LLM decides a verdict."
-      />
-    </div>
-  );
+  return <MethodologyPage />;
 }
 
 export function SettingsRoute() {

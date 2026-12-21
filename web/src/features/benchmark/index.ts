@@ -1,1 +1,1 @@
-export const BENCHMARK_ROUTE = "/benchmark";
+export { BenchmarkPage } from "./BenchmarkPage";

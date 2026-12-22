@@ -406,8 +406,7 @@ class ArxivFetcher:
         meta_resp = self._live_get(meta_url)
         if meta_resp.status_code != 200:
             msg = (
-                f"Failed to fetch metadata for {parsed.arxiv_id!r} "
-                f"(HTTP {meta_resp.status_code})."
+                f"Failed to fetch metadata for {parsed.arxiv_id!r} (HTTP {meta_resp.status_code})."
             )
             raise FetchError(msg)
         metadata = parse_arxiv_metadata_xml(meta_resp.body, fallback=parsed)

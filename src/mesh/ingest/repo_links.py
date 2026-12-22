@@ -239,9 +239,7 @@ def rank_repo_candidates(
         parsed = parsed_by_key[key]
         score = 0.0
         reasons: list[str] = []
-        unique_sources = tuple(
-            sorted({h.source for h in hits}, key=lambda s: _SOURCE_PRIORITY[s])
-        )
+        unique_sources = tuple(sorted({h.source for h in hits}, key=lambda s: _SOURCE_PRIORITY[s]))
 
         # Best source weight (do not inflate score just because a README links a repo twice)
         best_source = unique_sources[0]

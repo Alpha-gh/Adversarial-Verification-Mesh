@@ -277,10 +277,7 @@ class GitHubReconClient:
         commit_obj = data.get("commit")
         sha = commit_obj.get("sha") if isinstance(commit_obj, dict) else None
         if not isinstance(sha, str) or not _COMMIT_SHA_RE.match(sha):
-            msg = (
-                f"Invalid or missing commit SHA for {parsed.slug} "
-                f"branch {default_branch!r}."
-            )
+            msg = f"Invalid or missing commit SHA for {parsed.slug} branch {default_branch!r}."
             raise FetchError(msg)
         return sha
 

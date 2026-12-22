@@ -60,6 +60,7 @@ claims_file = extractor.extract_pdf(
 - To remove all cached LLM responses for a specific uploaded PDF hash:
   ```python
   from mesh.llm import delete_cached_responses_for_hash
+
   removed = delete_cached_responses_for_hash(cache_dir, sha256_digest)
   ```
   `source_hash` is stored as cache metadata only and is **not** mixed into `prompt_hash`.

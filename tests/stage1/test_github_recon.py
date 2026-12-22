@@ -86,7 +86,7 @@ def test_full_offline_recon_without_token(monkeypatch: pytest.MonkeyPatch) -> No
     assert set(req_map.keys()) == {"pyproject.toml", "requirements.txt"}
     assert req_map["requirements.txt"] == "torch==2.3.1\nnumpy==1.26.4\n"
     assert req_map["pyproject.toml"] is not None
-    assert 'meshnet' in req_map["pyproject.toml"]
+    assert "meshnet" in req_map["pyproject.toml"]
 
     assert result.script_names == ("scripts/eval.py", "scripts/run_benchmark.sh", "train.py")
 

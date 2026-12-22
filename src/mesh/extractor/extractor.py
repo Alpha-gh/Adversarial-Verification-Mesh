@@ -242,9 +242,7 @@ class ArxivClaimExtractor:
             source_hash=source_hash,
         )
         raw_proposals = (
-            llm_response.data.get("proposals", [])
-            if isinstance(llm_response.data, dict)
-            else []
+            llm_response.data.get("proposals", []) if isinstance(llm_response.data, dict) else []
         )
 
         # Pure-code deterministic validation and authoritative field assembly.
@@ -570,8 +568,6 @@ class ArxivClaimExtractor:
             prompt_metadata=prompt_metadata,
             tables=inspected.tables,
             recon=recon,
-            claim_id_fn=lambda tbl, idx, r, c: build_pdf_claim_id(
-                inspected.sha256, tbl, idx, r, c
-            ),
+            claim_id_fn=lambda tbl, idx, r, c: build_pdf_claim_id(inspected.sha256, tbl, idx, r, c),
             source_hash=inspected.sha256,
         )

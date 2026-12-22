@@ -57,9 +57,7 @@ def _parse_url(raw_url: str) -> ParsedArxivInput:
         raise InvalidArxivInputError(msg)
 
     if parsed.hostname != "arxiv.org":
-        msg = (
-            f"Only arxiv.org URLs are allowed, got host {parsed.hostname!r}: {raw_url!r}"
-        )
+        msg = f"Only arxiv.org URLs are allowed, got host {parsed.hostname!r}: {raw_url!r}"
         raise InvalidArxivInputError(msg)
 
     if parsed.query or parsed.fragment:
@@ -78,9 +76,7 @@ def _parse_url(raw_url: str) -> ParsedArxivInput:
     if pdf_match is not None:
         return _build_parsed_input(pdf_match.group(1))
 
-    msg = (
-        f"URL path must be /abs/<id> or /pdf/<id>[.pdf] on arxiv.org, got: {raw_url!r}"
-    )
+    msg = f"URL path must be /abs/<id> or /pdf/<id>[.pdf] on arxiv.org, got: {raw_url!r}"
     raise InvalidArxivInputError(msg)
 
 

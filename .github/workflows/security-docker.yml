@@ -1,0 +1,169 @@
+name: Security & Docker Sandbox Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MESH_REQUIRE_DOCKER: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Verify Docker daemon is reachable
+        run: docker info
+
+      - name: Build sandbox and egress proxy images
+        run: |
+          docker build -f docker/Dockerfile.py310 -t mesh/sandbox-py310:latest docker
+          docker build -f docker/Dockerfile.py311 -t mesh/sandbox-py311:latest docker
+          docker build -f docker/Dockerfile.py312 -t mesh/sandbox-py312:latest docker
+          docker build -f docker/egress-proxy/Dockerfile -t mesh/egress-proxy:latest docker/egress-proxy
+
+      - name: Prepare log directory
+        run: mkdir -p runs/security-docker
+
+      - name: Run tests/security suite
+        id: security-tests
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          uv run pytest -o addopts="" -m "not network" -v --tb=short \
+            --junitxml=runs/security-docker/security-junit.xml \
+            tests/security 2>&1 | tee runs/security-docker/security.log
+
+      - name: Run all Docker-marked tests
+        id: docker-tests
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          uv run pytest -o addopts="" -m docker -v --tb=short \
+            --junitxml=runs/security-docker/docker-junit.xml \
+            2>&1 | tee runs/security-docker/docker.log
+
+      - name: Upload test logs and JUnit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-docker-logs
+          retention-days: 14
+          path: |
+            runs/security-docker/*.log
+            runs/security-docker/*.xml
+
+      - name: Summarize results and fail on skipped, failed, or missing tests
+        if: always()
+        shell: bash
+        env:
+          SECURITY_OUTCOME: ${{ steps.security-tests.outcome }}
+          DOCKER_OUTCOME: ${{ steps.docker-tests.outcome }}
+        run: |
+          uv run python - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          SUITES = [
+              ("tests/security", Path("runs/security-docker/security-junit.xml"), 67, os.environ.get("SECURITY_OUTCOME", "")),
+              ("marker: docker", Path("runs/security-docker/docker-junit.xml"), 14, os.environ.get("DOCKER_OUTCOME", "")),
+          ]
+
+          summary_lines = ["## Security & Docker Test Summary", ""]
+          summary_lines.append("| Suite | Min Expected | Collected | Passed | Failed | Errored | Skipped | Step Outcome |")
+          summary_lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+
+          failed_gate = False
+          details: list[str] = []
+
+          def _reason_text(el: ET.Element) -> str:
+              msg = (el.attrib.get("message") or "").strip()
+              if msg:
+                  return msg.splitlines()[0]
+              text = (el.text or "").strip()
+              if text:
+                  return text.splitlines()[0]
+              return "(no reason provided)"
+
+          for label, xml_path, min_expected, step_outcome in SUITES:
+              if not xml_path.is_file():
+                  failed_gate = True
+                  summary_lines.append(f"| `{label}` | {min_expected} | 0 | 0 | 0 | 0 | 0 | missing junit xml ({step_outcome}) |")
+                  details.append(f"- **[MISSING]** `{label}`: JUnit XML `{xml_path}` was not produced (step outcome: `{step_outcome}`).")
+                  continue
+
+              root = ET.parse(xml_path).getroot()
+              testcases = root.findall(".//testcase")
+              collected = len(testcases)
+              passed = failed = errored = skipped = 0
+
+              for tc in testcases:
+                  cls = tc.attrib.get("classname", "")
+                  name = tc.attrib.get("name", "")
+                  full_id = f"{cls}::{name}" if cls else name
+
+                  skip_el = tc.find("skipped")
+                  fail_el = tc.find("failure")
+                  err_el = tc.find("error")
+
+                  if skip_el is not None:
+                      skipped += 1
+                      details.append(f"- **[SKIPPED]** `{label}` · `{full_id}` — {_reason_text(skip_el)}")
+                  elif fail_el is not None:
+                      failed += 1
+                      details.append(f"- **[FAILED]** `{label}` · `{full_id}` — {_reason_text(fail_el)}")
+                  elif err_el is not None:
+                      errored += 1
+                      details.append(f"- **[ERROR]** `{label}` · `{full_id}` — {_reason_text(err_el)}")
+                  else:
+                      passed += 1
+
+              summary_lines.append(
+                  f"| `{label}` | {min_expected} | {collected} | {passed} | {failed} | {errored} | {skipped} | `{step_outcome}` |"
+              )
+
+              if collected < min_expected:
+                  failed_gate = True
+                  details.append(
+                      f"- **[UNDER-COLLECTED]** `{label}`: collected {collected}, expected at least {min_expected}."
+                  )
+              if skipped > 0 or failed > 0 or errored > 0 or step_outcome != "success":
+                  failed_gate = True
+
+          if details:
+              summary_lines.extend(["", "### Skipped, Failed, Errored, or Missing Details", ""])
+              summary_lines.extend(details)
+          else:
+              summary_lines.extend(["", "All intended tests collected and passed with zero skips."])
+
+          report = "\n".join(summary_lines) + "\n"
+          print(report)
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write(report)
+
+          if failed_gate:
+              sys.exit(1)
+          PY

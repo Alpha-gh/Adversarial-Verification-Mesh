@@ -1,0 +1,6 @@
+[project]
+name = "toy-pyproject"
+version = "0.1.0"
+description = "Toy repo using only pyproject.toml"
+requires-python = ">=3.10"
+dependencies = ["typing-extensions>=4.5"]

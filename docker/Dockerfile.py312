@@ -1,0 +1,21 @@
+# Stage 2 · Python sandbox image · Member B
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
+
+FROM python:3.12-slim
+
+COPY --from=ghcr.io/astral-sh/uv:0.5.31 /uv /uvx /usr/local/bin/
+
+RUN groupadd --gid 10001 sandbox \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin sandbox \
+    && python -m venv /opt/venv \
+    && mkdir -p /repo /cache /output \
+    && chown -R 10001:10001 /opt/venv /repo /cache /output /home/sandbox
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:/usr/local/bin:/usr/bin:/bin"
+
+WORKDIR /repo
+USER 10001:10001

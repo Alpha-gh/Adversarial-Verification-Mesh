@@ -127,7 +127,7 @@ def extract_regex(
     pattern: str,
     *,
     flags: int = 0,
-    occurrence: Occurrence = "first",
+    occurrence: Occurrence = "only",
     max_input_length: int = DEFAULT_MAX_INPUT_LENGTH,
     max_pattern_length: int = DEFAULT_MAX_PATTERN_LENGTH,
 ) -> ParseResult:
@@ -175,7 +175,7 @@ def extract_jsonpath(
     payload: str | Any,
     path: str,
     *,
-    occurrence: Occurrence = "first",
+    occurrence: Occurrence = "only",
     max_input_length: int = DEFAULT_MAX_INPUT_LENGTH,
     max_pattern_length: int = DEFAULT_MAX_PATTERN_LENGTH,
 ) -> ParseResult:
@@ -375,7 +375,7 @@ def extract_regex_with_timeout(
     *,
     timeout_seconds: float = DEFAULT_REGEX_TIMEOUT_SECONDS,
     flags: int = 0,
-    occurrence: Occurrence = "first",
+    occurrence: Occurrence = "only",
     max_input_length: int = DEFAULT_MAX_INPUT_LENGTH,
     max_pattern_length: int = DEFAULT_MAX_PATTERN_LENGTH,
 ) -> ParseResult:

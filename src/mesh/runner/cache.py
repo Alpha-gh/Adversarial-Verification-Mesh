@@ -27,6 +27,7 @@ Security model:
 from __future__ import annotations
 
 import contextlib
+import errno
 import gzip
 import hashlib
 import io
@@ -37,6 +38,7 @@ import posixpath
 import re
 import shutil
 import stat
+import sys
 import tarfile
 import tempfile
 import threading
@@ -50,10 +52,50 @@ from typing import IO, Any, Literal, cast
 
 from mesh.runner.envdetect import InstallPlan
 
-try:
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock_file_blocking(handle: IO[bytes]) -> None:
+        fd = handle.fileno()
+        while True:
+            handle.seek(0)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                if exc.errno not in {errno.EACCES, errno.EDEADLK}:
+                    raise
+                time.sleep(0.02)
+
+    def _try_lock_file_nonblocking(handle: IO[bytes]) -> bool:
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as exc:
+            if exc.errno in {errno.EACCES, errno.EDEADLK}:
+                return False
+            raise
+
+    def _unlock_file(handle: IO[bytes]) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+else:
     import fcntl
-except ImportError:  # pragma: no cover - Windows non-POSIX fallback
-    fcntl = None  # type: ignore[assignment]
+
+    def _lock_file_blocking(handle: IO[bytes]) -> None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+    def _try_lock_file_nonblocking(handle: IO[bytes]) -> bool:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+
+    def _unlock_file(handle: IO[bytes]) -> None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
 
 CACHE_SCHEMA_VERSION = "1"
 DEFAULT_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
@@ -313,18 +355,16 @@ def _get_process_lock(lock_path: Path) -> threading.Lock:
 
 @contextlib.contextmanager
 def _advisory_lock(lock_path: Path) -> Iterator[None]:
-    """Acquire a weakref-tracked intra-process threading lock plus a POSIX fcntl lock."""
+    """Acquire a weakref-tracked intra-process threading lock plus an OS file lock."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     tlock = _get_process_lock(lock_path)
     with tlock, lock_path.open("a+b") as handle:
-        if fcntl is not None:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        _lock_file_blocking(handle)
         try:
             yield
         finally:
-            if fcntl is not None:
-                with contextlib.suppress(OSError):
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                _unlock_file(handle)
 
 
 def _iter_safe_repo_files(repo_dir: Path) -> list[tuple[str, Path]]:
@@ -852,14 +892,10 @@ class DependencyCache:
             return True
         try:
             with contextlib.suppress(OSError), lock_path.open("a+b") as handle:
-                if fcntl is not None:
-                    try:
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        return True
-                    finally:
-                        with contextlib.suppress(OSError):
-                            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                if not _try_lock_file_nonblocking(handle):
+                    return True
+                with contextlib.suppress(OSError):
+                    _unlock_file(handle)
             return False
         finally:
             tlock.release()

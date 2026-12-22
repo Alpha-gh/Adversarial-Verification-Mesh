@@ -60,9 +60,7 @@ class CheckoutResult:
 
 def _validate_sha(commit_sha: str) -> str:
     if not isinstance(commit_sha, str) or not _SHA_RE.fullmatch(commit_sha):
-        raise InvalidRepoUrlError(
-            f"commit_sha must be a 40-character hex SHA, got {commit_sha!r}"
-        )
+        raise InvalidRepoUrlError(f"commit_sha must be a 40-character hex SHA, got {commit_sha!r}")
     return commit_sha.lower()
 
 
@@ -77,9 +75,7 @@ def _validate_github_https_url(url: str) -> str:
     if parsed.port is not None:
         raise InvalidRepoUrlError("Custom ports in repository URLs are not allowed")
     if parsed.hostname is None or parsed.hostname.lower() != "github.com":
-        raise InvalidRepoUrlError(
-            f"Only github.com remote repositories are allowed, got {url!r}"
-        )
+        raise InvalidRepoUrlError(f"Only github.com remote repositories are allowed, got {url!r}")
     if parsed.query or parsed.fragment:
         raise InvalidRepoUrlError("Query strings and fragments are not allowed in URLs")
 
@@ -357,9 +353,7 @@ def checkout_repo(
         )
         if fetch_proc.returncode != 0:
             stderr = fetch_proc.stderr.strip()
-            raise RepoNotFoundError(
-                f"Failed to fetch {expected_sha} from {source}: {stderr}"
-            )
+            raise RepoNotFoundError(f"Failed to fetch {expected_sha} from {source}: {stderr}")
 
         _check_tree_size(
             dest,
@@ -387,9 +381,7 @@ def checkout_repo(
             deadline=deadline,
         )
         if verify_proc.returncode != 0:
-            raise CheckoutError(
-                f"Failed to verify checked-out HEAD: {verify_proc.stderr.strip()}"
-            )
+            raise CheckoutError(f"Failed to verify checked-out HEAD: {verify_proc.stderr.strip()}")
         actual_sha = verify_proc.stdout.strip().lower()
         if actual_sha != expected_sha:
             raise ShaMismatchError(
@@ -412,9 +404,7 @@ def checkout_repo(
                 deadline=deadline,
             )
             if sub_proc.returncode != 0:
-                raise CheckoutError(
-                    f"git submodule update failed: {sub_proc.stderr.strip()}"
-                )
+                raise CheckoutError(f"git submodule update failed: {sub_proc.stderr.strip()}")
 
         total_bytes = _dir_size_bytes(dest)
         if total_bytes > max_size_bytes:

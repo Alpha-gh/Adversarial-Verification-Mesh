@@ -54,9 +54,7 @@ def _redact_endpoint_url(raw_url: str) -> str:
         netloc = f"***@{host}{port_part}"
 
     query = "<redacted>" if parsed.query else ""
-    return _redact_diagnostic_text(
-        urlunsplit((parsed.scheme, netloc, parsed.path, query, ""))
-    )
+    return _redact_diagnostic_text(urlunsplit((parsed.scheme, netloc, parsed.path, query, "")))
 
 
 def describe_docker_endpoint(env: Mapping[str, str] | None = None) -> str:
@@ -159,13 +157,9 @@ def assert_no_leftover_mesh_docker_resources(job_id: str) -> None:
             c.name
             for c in client.containers.list(all=True, filters={"label": f"mesh.job_id={job_id}"})
         ]
-        volumes = [
-            v.name
-            for v in client.volumes.list(filters={"label": f"mesh.job_id={job_id}"})
-        ]
+        volumes = [v.name for v in client.volumes.list(filters={"label": f"mesh.job_id={job_id}"})]
         networks = [
-            n.name
-            for n in client.networks.list(filters={"label": f"mesh.job_id={job_id}"})
+            n.name for n in client.networks.list(filters={"label": f"mesh.job_id={job_id}"})
         ]
         assert containers == [], f"Leftover containers for {job_id}: {containers}"
         assert volumes == [], f"Leftover volumes for {job_id}: {volumes}"

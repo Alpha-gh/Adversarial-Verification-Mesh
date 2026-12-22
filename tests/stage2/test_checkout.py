@@ -260,9 +260,7 @@ def test_lfs_smudge_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         encoding="utf-8",
     )
     pointer_text = (
-        "version https://git-lfs.github.com/spec/v1\n"
-        "oid sha256:" + ("0" * 64) + "\n"
-        "size 1234\n"
+        "version https://git-lfs.github.com/spec/v1\noid sha256:" + ("0" * 64) + "\nsize 1234\n"
     )
     (src / "weights.bin").write_text(pointer_text, encoding="utf-8")
     _git(src, "add", ".gitattributes", "weights.bin")

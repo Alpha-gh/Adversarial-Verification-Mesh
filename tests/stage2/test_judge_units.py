@@ -66,9 +66,7 @@ def test_normalise_zero_measured_to_percent_reported() -> None:
         (0.5, float("inf")),
     ],
 )
-def test_normalise_ambiguous_cases_do_not_convert(
-    measured: float, reported: float
-) -> None:
+def test_normalise_ambiguous_cases_do_not_convert(measured: float, reported: float) -> None:
     res = normalise_to_reported_scale(measured=measured, reported=reported)
     assert res.ambiguous is True
     assert res.scale_factor == 1.0
@@ -97,9 +95,7 @@ def test_hypothesis_unit_roundtrip_fraction_percent_fraction(x: float) -> None:
     assert math.isclose(back, x, rel_tol=1e-12, abs_tol=1e-15)
 
 
-@given(
-    x=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False)
-)
+@given(x=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False))
 def test_hypothesis_unit_roundtrip_percent_fraction_percent(x: float) -> None:
     frac = convert_unit(x, "percent", "fraction")
     back = convert_unit(frac, "fraction", "percent")
@@ -107,12 +103,8 @@ def test_hypothesis_unit_roundtrip_percent_fraction_percent(x: float) -> None:
 
 
 @given(
-    frac=st.floats(
-        min_value=0.0001, max_value=1.0, allow_nan=False, allow_infinity=False
-    ),
-    pct=st.floats(
-        min_value=1.0001, max_value=100.0, allow_nan=False, allow_infinity=False
-    ),
+    frac=st.floats(min_value=0.0001, max_value=1.0, allow_nan=False, allow_infinity=False),
+    pct=st.floats(min_value=1.0001, max_value=100.0, allow_nan=False, allow_infinity=False),
 )
 def test_hypothesis_cross_scale_is_never_ambiguous(frac: float, pct: float) -> None:
     res_to_frac = normalise_to_reported_scale(measured=pct, reported=frac)

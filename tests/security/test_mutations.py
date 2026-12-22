@@ -50,8 +50,7 @@ def _snapshot_tree_bytes(root: Path) -> dict[str, bytes]:
 
 def _sha256_tree(root: Path) -> dict[str, str]:
     return {
-        rel: hashlib.sha256(data).hexdigest()
-        for rel, data in _snapshot_tree_bytes(root).items()
+        rel: hashlib.sha256(data).hexdigest() for rel, data in _snapshot_tree_bytes(root).items()
     }
 
 

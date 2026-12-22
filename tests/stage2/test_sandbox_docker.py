@@ -37,9 +37,7 @@ def _resolve_docker_test_mem_mb() -> int:
         return DEFAULT_DOCKER_TEST_MEM_MB
     cleaned = raw.strip()
     if not cleaned or not _INT_RE.fullmatch(cleaned):
-        raise ValueError(
-            f"MESH_DOCKER_TEST_MEM_MB must be a positive integer (MiB), got {raw!r}"
-        )
+        raise ValueError(f"MESH_DOCKER_TEST_MEM_MB must be a positive integer (MiB), got {raw!r}")
     value = int(cleaned)
     if value <= 0:
         raise ValueError(
@@ -66,13 +64,9 @@ def _assert_no_leftover_resources(job_id: str) -> None:
             c.name
             for c in client.containers.list(all=True, filters={"label": f"mesh.job_id={job_id}"})
         ]
-        volumes = [
-            v.name
-            for v in client.volumes.list(filters={"label": f"mesh.job_id={job_id}"})
-        ]
+        volumes = [v.name for v in client.volumes.list(filters={"label": f"mesh.job_id={job_id}"})]
         networks = [
-            n.name
-            for n in client.networks.list(filters={"label": f"mesh.job_id={job_id}"})
+            n.name for n in client.networks.list(filters={"label": f"mesh.job_id={job_id}"})
         ]
         images = [
             tag

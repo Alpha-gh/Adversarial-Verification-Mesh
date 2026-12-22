@@ -15,10 +15,7 @@ import sys
 
 
 def _require_container() -> None:
-    if not (
-        pathlib.Path("/.dockerenv").exists()
-        or pathlib.Path("/run/.containerenv").exists()
-    ):
+    if not (pathlib.Path("/.dockerenv").exists() or pathlib.Path("/run/.containerenv").exists()):
         raise SystemExit("Refusing to execute fixture repository outside a container")
 
 

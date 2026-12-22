@@ -194,9 +194,9 @@ class FakeContainer:
     kwargs: dict[str, Any]
     client: FakeDockerClient
     id: str = ""
-    log_factory: (
-        Callable[[FakeContainer], Iterable[tuple[bytes | None, bytes | None]]] | None
-    ) = None
+    log_factory: Callable[[FakeContainer], Iterable[tuple[bytes | None, bytes | None]]] | None = (
+        None
+    )
     files_out: dict[str, bytes] = field(default_factory=dict)
     stats_snapshots: list[dict[str, Any]] = field(default_factory=list)
     exit_code: int = 0
@@ -254,9 +254,10 @@ class FakeContainer:
         raw_arg = bound["data"]
         data = bytes(raw_arg.read()) if hasattr(raw_arg, "read") else bytes(raw_arg)
         self.archives_put.append((bound["path"], data))
-        with contextlib.suppress(tarfile.TarError, EOFError, OSError), tarfile.open(
-            fileobj=io.BytesIO(data), mode="r:*"
-        ) as tf:
+        with (
+            contextlib.suppress(tarfile.TarError, EOFError, OSError),
+            tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf,
+        ):
             for member in tf.getmembers():
                 if not member.isreg():
                     continue
@@ -594,7 +595,9 @@ def test_allowlist_url_and_artifact_validation() -> None:
     assert is_allowlisted_url("https://cdn-lfs.huggingface.co/repos/123")
     assert is_allowlisted_url("https://cas-bridge.xethub.hf.co/obj")
     assert is_allowlisted_url("https://github.com/org/repo/releases/download/v1.0/weights.pt")
-    assert is_allowlisted_url("https://objects.githubusercontent.com/github-production-release-asset/1")
+    assert is_allowlisted_url(
+        "https://objects.githubusercontent.com/github-production-release-asset/1"
+    )
 
     assert not is_allowlisted_url("http://pypi.org/simple/numpy/")
     assert not is_allowlisted_url("https://user:pass@pypi.org/simple/")
@@ -862,6 +865,7 @@ def test_output_cap_exceeded_kills_container_immediately(tmp_path: Path) -> None
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def flood(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 nonlocal chunks_yielded
                 for idx in range(20):
@@ -915,6 +919,7 @@ def test_phase_b_timeout_kills_and_cleans_up(tmp_path: Path) -> None:
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def hang(_c: FakeContainer, _timeout: float | None) -> int:
                 raise TimeoutError("Read timed out")
 
@@ -978,6 +983,7 @@ def test_cleanup_runs_on_phase_a_failure_and_crash(tmp_path: Path) -> None:
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def crash(_c: FakeContainer, _t: float | None) -> int:
                 raise APIError("daemon crashed")
 
@@ -1289,6 +1295,7 @@ def test_attach_stream_closed_on_output_limit_and_stream_error(tmp_path: Path) -
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def broken_gen(_c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 yield (b"partial\n", None)
                 raise RuntimeError("stream socket broken")
@@ -1332,6 +1339,7 @@ def test_wait_timeout_vs_unrelated_connection_and_api_errors(tmp_path: Path) -> 
                 container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
                 container.files_out["/cache/.manifest.json"] = b"{}"
             elif phase == "phase_b":
+
                 def hook(_c: FakeContainer, _t: float | None) -> int:
                     if sleep_before_raise > 0:
                         time.sleep(sleep_before_raise)
@@ -1429,6 +1437,8 @@ def test_oom_killed_reload_and_owned_client_closed(
     assert all(n.removed for n in owned_client.created_networks)
     assert all(v.removed for v in owned_client.created_volumes)
     assert owned_client.removed_images == [result.plan.phase_b_image_tag]
+
+
 def _assert_no_leaked_threads(baseline_ids: set[int]) -> None:
     leaked = [
         t
@@ -1579,6 +1589,7 @@ def test_delayed_stream_completion_after_wait_completes_before_return(tmp_path: 
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def delayed_logs(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 assert wait_returned.wait(timeout=2.0)
                 time.sleep(0.05)
@@ -1632,6 +1643,7 @@ def test_stream_draining_timeout_raises_closes_stream_and_cleans_up(
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def stuck_logs(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 yield (b"before-hang\n", None)
                 c.attach_streams[0].closed_event.wait(timeout=5.0)
@@ -1672,6 +1684,7 @@ def test_worker_thread_struct_error_propagates_and_cleans_up(tmp_path: Path) -> 
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def corrupt_frame(_c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 yield (b"partial\n", None)
                 raise struct.error("unpack requires a buffer of 8 bytes")
@@ -1772,6 +1785,7 @@ def test_timeout_and_wait_crash_close_stream_with_no_leaked_threads(tmp_path: Pa
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def open_stream(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 yield (b"partial-before-timeout\n", None)
                 c.attach_streams[0].closed_event.wait(timeout=5.0)
@@ -1807,6 +1821,7 @@ def test_timeout_and_wait_crash_close_stream_with_no_leaked_threads(tmp_path: Pa
             container.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b""
             container.files_out["/cache/.manifest.json"] = b"{}"
         elif phase == "phase_b":
+
             def open_stream(c: FakeContainer) -> Iterable[tuple[bytes | None, bytes | None]]:
                 c.attach_streams[0].closed_event.wait(timeout=5.0)
                 return iter(())

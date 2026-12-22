@@ -133,9 +133,7 @@ class CacheKeyInputs:
             "platform_tag": self.platform_tag,
             "base_image": self.base_image,
             "base_image_digest": self.base_image_digest,
-            "artifacts": [
-                [url, relpath, sha256] for url, relpath, sha256 in self.artifacts
-            ],
+            "artifacts": [[url, relpath, sha256] for url, relpath, sha256 in self.artifacts],
             "allowlist_hosts": list(self.allowlist_hosts),
         }
 
@@ -368,16 +366,21 @@ def hash_dependency_files(repo_dir: Path) -> tuple[tuple[str, str], ...]:
         is_root_manifest = "/" not in rel and (
             leaf.lower() in _DEP_MANIFEST_NAMES or bool(_REQUIREMENTS_RE.fullmatch(leaf))
         )
-        if is_root_manifest or leaf.lower() in {
-            "pyproject.toml",
-            "setup.py",
-            "setup.cfg",
-            "uv.lock",
-            "poetry.lock",
-            "pipfile.lock",
-            "environment.yml",
-            "environment.yaml",
-        } or bool(_REQUIREMENTS_RE.fullmatch(leaf)):
+        if (
+            is_root_manifest
+            or leaf.lower()
+            in {
+                "pyproject.toml",
+                "setup.py",
+                "setup.cfg",
+                "uv.lock",
+                "poetry.lock",
+                "pipfile.lock",
+                "environment.yml",
+                "environment.yaml",
+            }
+            or bool(_REQUIREMENTS_RE.fullmatch(leaf))
+        ):
             hashes.append((rel, _sha256_file_streaming(path)))
     hashes.sort(key=lambda pair: pair[0])
     return tuple(hashes)
@@ -422,9 +425,7 @@ def compute_cache_key(
         else compute_static_tree_digest(repo_dir)
     )
     normalized_source = (
-        repo_source.strip()
-        if isinstance(repo_source, str) and repo_source.strip()
-        else "local"
+        repo_source.strip() if isinstance(repo_source, str) and repo_source.strip() else "local"
     )
     dep_hashes = hash_dependency_files(repo_dir)
     py_ver = install_plan.python_version or "unknown"
@@ -502,9 +503,7 @@ def _validate_tar_member(
             f"Device or FIFO node forbidden in {kind} archive: {member.name!r}"
         )
     if member.islnk():
-        raise CacheCorruptionError(
-            f"Hardlinks are forbidden in {kind} archive: {member.name!r}"
-        )
+        raise CacheCorruptionError(f"Hardlinks are forbidden in {kind} archive: {member.name!r}")
     if member.mode & 0o6000:
         raise CacheCorruptionError(
             f"Setuid/setgid mode bits forbidden in {kind} archive: {member.name!r}"
@@ -516,9 +515,7 @@ def _validate_tar_member(
 
     if member.issym():
         if kind == "cache":
-            raise CacheCorruptionError(
-                f"Symlinks are forbidden in cache archive: {member.name!r}"
-            )
+            raise CacheCorruptionError(f"Symlinks are forbidden in cache archive: {member.name!r}")
         if not _is_safe_venv_symlink(rel_name, member.linkname):
             raise CacheCorruptionError(
                 f"Unsafe symlink in venv archive: {rel_name!r} -> {member.linkname!r}"

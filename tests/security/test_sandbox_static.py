@@ -162,16 +162,14 @@ def test_sandbox_rejects_container_runtime_sockets(tmp_path: Path, socket_path: 
         ("bind", "mesh-repo-vol"),
         ("bind", "/etc"),
         ("volume", "/etc/passwd"),
-        ("volume", "/home/patra"),
+        ("volume", "/home/example-user"),
         ("volume", "~/.ssh"),
         ("volume", "./local"),
         ("volume", "C:\\host\\path"),
         ("volume", "/host:ro"),
     ],
 )
-def test_sandbox_rejects_host_mounts(
-    tmp_path: Path, mount_type: str, source: str
-) -> None:
+def test_sandbox_rejects_host_mounts(tmp_path: Path, mount_type: str, source: str) -> None:
     plan = build_sandbox_plan(
         FIXTURES_REPOS_DIR / "toy_honest",
         ["python", "eval.py"],

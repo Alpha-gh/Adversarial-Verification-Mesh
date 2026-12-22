@@ -81,9 +81,7 @@ def round_to_resolution(value: float, reported_resolution: float) -> float:
     val_dec = _to_decimal(value, "value")
     res_dec = _to_decimal(reported_resolution, "reported_resolution")
     if res_dec <= 0:
-        raise ValueError(
-            f"reported_resolution must be positive, got {reported_resolution!r}"
-        )
+        raise ValueError(f"reported_resolution must be positive, got {reported_resolution!r}")
     return float(_round_decimal_to_resolution(val_dec, res_dec))
 
 
@@ -102,9 +100,7 @@ def evaluate_tolerance(
     rep_dec = _to_decimal(reported, "reported")
     res_dec = _to_decimal(reported_resolution, "reported_resolution")
     if res_dec <= 0:
-        raise ValueError(
-            f"reported_resolution must be positive, got {reported_resolution!r}"
-        )
+        raise ValueError(f"reported_resolution must be positive, got {reported_resolution!r}")
 
     tol_dec = _to_decimal(cfg.value, "tolerance.value")
     if tol_dec < 0:
@@ -116,8 +112,7 @@ def evaluate_tolerance(
     if cfg.exact:
         effective_band_dec = half_res_dec
         in_band = tuple(
-            _round_decimal_to_resolution(run_dec, res_dec) == rep_dec
-            for run_dec in run_decs
+            _round_decimal_to_resolution(run_dec, res_dec) == rep_dec for run_dec in run_decs
         )
         matched = any(in_band)
         verdict: Verdict = "MATCH_WITHIN_TOLERANCE" if matched else "MISMATCH"
@@ -125,9 +120,7 @@ def evaluate_tolerance(
     else:
         configured_dec = tol_dec if cfg.mode == "abs" else abs(rep_dec) * tol_dec
         effective_band_dec = max(configured_dec, half_res_dec)
-        in_band = tuple(
-            abs(run_dec - rep_dec) <= effective_band_dec for run_dec in run_decs
-        )
+        in_band = tuple(abs(run_dec - rep_dec) <= effective_band_dec for run_dec in run_decs)
         matched = any(in_band)
         verdict = "MATCH_WITHIN_TOLERANCE" if matched else "MISMATCH"
         reason = "IN_BAND" if matched else "OUTSIDE_BAND"

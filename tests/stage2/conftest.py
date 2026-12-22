@@ -47,9 +47,7 @@ def _redact_endpoint_url(raw_url: str) -> str:
         netloc = f"***@{host}{port_part}"
 
     query = "<redacted>" if parsed.query else ""
-    return _redact_diagnostic_text(
-        urlunsplit((parsed.scheme, netloc, parsed.path, query, ""))
-    )
+    return _redact_diagnostic_text(urlunsplit((parsed.scheme, netloc, parsed.path, query, "")))
 
 
 def describe_docker_endpoint(env: Mapping[str, str] | None = None) -> str:

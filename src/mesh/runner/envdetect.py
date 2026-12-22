@@ -297,9 +297,7 @@ def _parse_setup_py(path: Path) -> tuple[tuple[str, ...], str | None, list[str]]
                 val = _literal_from_ast(kw.value, bindings)
                 if isinstance(val, (list, tuple)):
                     deps.extend(
-                        item.strip()
-                        for item in val
-                        if isinstance(item, str) and item.strip()
+                        item.strip() for item in val if isinstance(item, str) and item.strip()
                     )
                 elif isinstance(val, str) and val.strip():
                     deps.extend(

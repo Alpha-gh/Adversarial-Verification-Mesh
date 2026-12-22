@@ -21,8 +21,7 @@ from mesh.judge import (
 
 def test_classifier_missing_flag() -> None:
     stderr = (
-        "usage: eval.py [-h] [--ckpt CKPT]\n"
-        "eval.py: error: unrecognized arguments: --old-flag\n"
+        "usage: eval.py [-h] [--ckpt CKPT]\neval.py: error: unrecognized arguments: --old-flag\n"
     )
     res = classify_failure(exit_code=2, stdout="", stderr=stderr)
     assert res.verdict == VerdictKind.BUILD_FAILED
@@ -37,10 +36,7 @@ def test_classifier_missing_flag() -> None:
             "usage: eval.py [-h] --new-flag NEW_FLAG\n"
             "eval.py: error: the following arguments are required: --new-flag\n"
         ),
-        (
-            "usage: eval.py [-h] -x X\n"
-            "eval.py: error: the following arguments are required: -x\n"
-        ),
+        ("usage: eval.py [-h] -x X\neval.py: error: the following arguments are required: -x\n"),
     ],
 )
 def test_classifier_required_flag_missing(stderr: str) -> None:

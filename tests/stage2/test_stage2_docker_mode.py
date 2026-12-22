@@ -173,7 +173,6 @@ def test_endpoint_redaction_and_rootless_hint(tmp_path: Path) -> None:
     assert "deploy" not in desc_ssh
 
 
-
 def _load_sandbox_docker_mod() -> Any:
     path = Path(__file__).with_name("test_sandbox_docker.py")
     spec = importlib.util.spec_from_file_location("stage2_sandbox_docker_helpers", path)

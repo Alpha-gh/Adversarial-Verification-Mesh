@@ -1,3 +1,6 @@
+# Stage 2 · Egress proxy image · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+
 FROM ubuntu:24.04
 
 RUN apt-get update \

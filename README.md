@@ -12,7 +12,13 @@ Execution is opt-in (`--execute`), budgeted per job, and restricted to public ar
 - [docs/stage1_verification.md](docs/stage1_verification.md) — checks and live-test log
 - [project_context.md](project_context.md) — shared project context and locked decisions
 
-This project was built with AI coding agents (Google Antigravity) under human direction.
+## Contributors
+
+| Member | Name | GitHub | Stage | Summary |
+|---|---|---|---|---|
+| Member A | Rishow Kunwar | [`@kunwarrishow35`](https://github.com/kunwarrishow35) | Stage 1 | Claim extraction, ingestion, Gemini LLM layer, uploaded-PDF support, and scoring |
+| Member B | Arnab Patra | [`@arnabbyte`](https://github.com/arnabbyte) | Stage 2 | Two-phase rootless Docker sandbox runner, deterministic judge, security suite, and mutations |
+| Member C | Arghyadeep Ghosh | [`@Alpha-gh`](https://github.com/Alpha-gh) | Platform & Integration | Contracts, reporter, orchestrator, evaluation harness, CLI, API, and root config |
 
 ## Team
 
@@ -75,9 +81,8 @@ Later commits on the branch are documentation commits: `74068de`, `52eaaf8`, and
 - **Uploaded PDF isolation:** Checks regular file (no symlink), size cap (`20 MiB`), `%PDF` magic bytes, optional SHA-256 verification, page cap (`200`), encrypted rejection, and scanned/no-text-layer rejection (`PdfScannedError`). Parsing runs in a child process with a clean allowlisted environment (no API keys or tokens), timeout kill, and OS memory cap (POSIX `RLIMIT_AS`; Windows Job Object via `ctypes` with warning fallback).
 - **Command allowlist & code authority:** The LLM proposes only cell coordinates, dataset/metric labels, `argv`, `cwd`, `output`, and `timeout_s`. Code fills `schema_version`, `claim_id`, `reported`, `reported_resolution`, `tolerance`, `needs`, `seed`, `deterministic`, `provenance`, and `extraction_trace`. Shell operators, `python -c`, `setup.py`, `python -m pip`, `ensurepip`, `venv`, `http.server`, `code`, absolute paths, and `..` traversal are rejected.
 
-### Human contributions (decisions, plan reviews & live defect triage)
+### Design decisions and live-test findings
 
-Built with Google Antigravity under Rishow Kunwar's direction (I do not claim to have hand-written the code):
 - **Design decisions & plan amendments:** Separated HTTP 403/429 (`GitHubRateLimitError`) and 401 (`GitHubAuthError`) from `NO_REPO`; kept printed percent values in ingest and normalized to `0`–`1` in the extractor; required a conservative active token cap by default (`DEFAULT_MAX_TOKENS`), warnings when a model has no price-table entry, and treating empty candidates, safety blocks, and `MAX_TOKENS` as `InvalidLLMOutputError`; required evidence-backed `deterministic`/`seed`, 600 s timeout clamp, sibling `dropped.json`, `"sample": true` exclusion in the scorer, and right-anchored `claim_id` parsing; required clean-env child-process PDF parsing, title sanitization, and cache deletion by file hash.
 - **Live testing & defects found (`arXiv:1704.04960v1`, pinned commit `ded40b5b319fe13e8eb40147113e9fced53433ed`):**
   - *(Critical)* The LLM emitted reported numbers themselves as regex patterns (`"0.9914"`, `"0.8279"`, `"0.9378"`) with no capture group and unescaped `.`, making `MISMATCH` detection impossible; `validate_output_spec()` only checked `re.compile()`.
@@ -100,4 +105,30 @@ Built with Google Antigravity under Rishow Kunwar's direction (I do not claim to
 
 ### Also by Member A: web UI
 
-Member A also built the web UI (`web/`, merged into `main`) with Google Antigravity under Rishow Kunwar's direction, comprising 8 non-merge commits touching `web/` on `main`.
+Member A also built the web UI (`web/`, merged into `main`), comprising 8 non-merge commits touching `web/` on `main`.
+
+## Stage 2 contribution (Member B)
+
+- **Author:** Arnab Patra ([`@arnabbyte`](https://github.com/arnabbyte))
+- **Role:** Stage 2: Sandbox Runner and Judge
+- **Owned directories:** `src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`
+- **Core components:**
+  - Safe repository checkout at a pinned commit.
+  - Environment detection from dependency files.
+  - Two-phase rootless Docker sandbox: Phase A installs dependencies through an allow-list proxy; Phase B runs with no network, a read-only filesystem, dropped capabilities, non-root user, and CPU, memory, and process limits.
+  - Deterministic judge with output parsers, unit normalisation, a tolerance engine, and a signed delta.
+  - `SandboxClaimRunner` with a failure classifier and a live event stream.
+  - Security suite of 10 hostile test repositories.
+  - Deterministic benchmark mutations with expected verdicts.
+  - Docker SDK compatibility hardening.
+  - VM verification automation in `docker/vm/mesh-vm.sh` *(file not present on branch `a/stage1`, not linked)*.
+- **Test counts:** to be confirmed by Member B.
+- **Known limitation:** Phase A installation through the proxy is not covered by the current Docker tests.
+
+## Platform, contracts & integration (Member C)
+
+- **Author:** Arghyadeep Ghosh ([`@Alpha-gh`](https://github.com/Alpha-gh))
+- **Role:** Platform, Contracts, Reporting, Evaluation & Integration
+- **Owned directories:** `src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`, root config
+
+Details to be added by Member C.

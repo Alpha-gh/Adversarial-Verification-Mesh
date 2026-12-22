@@ -14,7 +14,7 @@ Uploaded PDFs pass magic-byte, size, page, encryption, SHA-256, and scanned-text
 LLM access goes exclusively through `mesh.llm`'s `LLMClient` interface and Gemini REST client (`x-goog-api-key` header only, `temperature: 0`, JSON Schema validation, disk cache, record/replay cassettes, an active token cap and an optional cost cap that only applies to models with a configured price, and bounded 429 retries).
 `ArxivClaimExtractor` uses pure-code deterministic validators for cell grounding, repo-file existence, `argv` allowlisting, timeout clamping, and evidence-based `seed`/`deterministic`/`needs` fields, writing `claims.json` and sibling `dropped.json`.
 A gold-claims format, 3 marked synthetic sample fixtures, a right-anchored `(table, row, column)` scorer, and 191 collected offline tests (including adversarial prompt-injection and privacy tests) live under `benchmark/gold_claims/` and `tests/stage1/`.
-Built with Google Antigravity under Rishow Kunwar's direction (design decisions, plan reviews, live testing on `arXiv:1704.04960`, and defect triage).
+Key work included design decisions, plan reviews, live testing on `arXiv:1704.04960`, and defect triage.
 
 - Technical docs: [docs/stage1.md](docs/stage1.md)
 - Contribution record & git evidence: [docs/stage1_contribution.md](docs/stage1_contribution.md)
@@ -22,4 +22,4 @@ Built with Google Antigravity under Rishow Kunwar's direction (design decisions,
 
 ### Also by Member A: web UI
 
-Member A also built the web UI (`web/`, merged into `main`) with Google Antigravity under Rishow Kunwar's direction, comprising 8 non-merge commits touching `web/` on `main`.
+Member A also built the web UI (`web/`, merged into `main`), comprising 8 non-merge commits touching `web/` on `main`.

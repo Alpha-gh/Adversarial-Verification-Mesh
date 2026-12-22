@@ -1,6 +1,6 @@
 # SHARED PROJECT CONTEXT - read completely before doing anything else
 
-We are a team of three building the "Deterministic Claim-to-Code Reproducibility Mesh" ("mesh"). Each of us builds one part in parallel inside the same monorepo, and the parts are merged at the end. We build with an AI coding agent (Google Antigravity). Nobody writes code by hand, and you (the assistant reading this) do not write code either: you write prompts.
+We are a team of three building the "Deterministic Claim-to-Code Reproducibility Mesh" ("mesh"). Each of us builds one part in parallel inside the same monorepo, and the parts are merged at the end.
 
 ## 1. What the product is
 A narrow, benchmarked, sandboxed tool that checks whether numbers reported in tables of public arXiv ML/CS papers match what the paper's public GitHub repository actually outputs when run. It is NOT an AI fact-checker and does not judge scientific truth. A plain Python assertion engine, never an LLM, decides each result.

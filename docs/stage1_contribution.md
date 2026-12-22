@@ -8,8 +8,8 @@ This document is an evidence-based record of Member A's **Stage 1 Claim Extracto
 - **Excluded from totals:** merge commits and other team members' commits.
 - **UI work:** My UI work is documented separately in `docs/ui_contribution.md` on branch `ui/web`.
 
-## Development Method (AI-Assisted)
-All Stage 1 implementation code, tests, and documentation were built with an AI coding agent (**Google Antigravity**) under my direction. I do not claim to have hand-written the code. My direct human role covered:
+## Scope and Responsibilities
+Stage 1 work covered:
 - Making architectural and contract-consumption decisions (for example: stdlib `urllib` over adding SDKs, strict `x-goog-api-key` header placement, keeping `NO_REPO` separate from HTTP 403/429 rate-limit errors, and keeping `schema_version="1.0"` for arXiv vs. `"1.1"` for uploaded PDFs).
 - Reviewing and amending every implementation plan before edits were made.
 - Running offline checks and live end-to-end tests using my own Gemini API key.

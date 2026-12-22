@@ -1,5 +1,7 @@
 # Stage 2 Documentation (Sandbox Runner, Judge, Red-Team & Mutations)
 
+**Member B · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte)** · [Stage 2 contributions and original commits](../CONTRIBUTORS.md#stage-2-contributions)
+
 Stage 2 (`mesh.runner` and `mesh.judge`) executes pinned public repositories inside a hardened two-phase rootless Docker sandbox and evaluates extracted numeric claims deterministically with zero LLM calls.
 
 ## 1. Environments & Workflows (WSL Offline vs. VM Live Docker)

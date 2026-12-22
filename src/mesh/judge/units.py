@@ -1,3 +1,6 @@
+# Stage 2 · Deterministic judge · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+
 """Pure-function percent vs. fraction unit normaliser."""
 
 from __future__ import annotations

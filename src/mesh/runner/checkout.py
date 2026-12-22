@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox runner · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+
 """Safe shallow git checkout pinned to an immutable commit SHA."""
 
 from __future__ import annotations

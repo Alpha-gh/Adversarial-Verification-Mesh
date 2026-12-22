@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox runner · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+
 """Static environment detection from checked-out repository files.
 
 Never imports or executes any code from the target repository.

@@ -280,8 +280,8 @@ class ArxivFetcher:
             return None
 
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            meta_raw = json.loads(metadata_path.read_text(encoding="utf-8"))
+            manifest = json.loads(manifest_path.read_bytes().decode("utf-8"))
+            meta_raw = json.loads(metadata_path.read_bytes().decode("utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
 
@@ -311,7 +311,7 @@ class ArxivFetcher:
                 file_path = tex_dir / Path(*safe_rel.parts)
                 if not file_path.is_file():
                     return None
-                tex_files[safe_rel.as_posix()] = file_path.read_text(encoding="utf-8")
+                tex_files[safe_rel.as_posix()] = file_path.read_bytes().decode("utf-8")
             if not tex_files:
                 return None
             return FetchedPaper(
@@ -356,9 +356,8 @@ class ArxivFetcher:
             "published": metadata.published,
             "updated": metadata.updated,
         }
-        (entry_dir / "metadata.json").write_text(
-            json.dumps(meta_payload, indent=2, sort_keys=True),
-            encoding="utf-8",
+        (entry_dir / "metadata.json").write_bytes(
+            json.dumps(meta_payload, indent=2, sort_keys=True).encode("utf-8")
         )
 
         pdf_path: Path | None = None
@@ -371,7 +370,7 @@ class ArxivFetcher:
                 safe_rel = _validate_member_name(rel_name)
                 dest = tex_dir / Path(*safe_rel.parts)
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(content, encoding="utf-8")
+                dest.write_bytes(content.encode("utf-8"))
         else:
             if pdf_bytes is None:
                 msg = "Cannot cache PDF paper without pdf_bytes."
@@ -388,9 +387,8 @@ class ArxivFetcher:
             "tex_files": sorted(tex_files.keys()),
             "fetched_at": datetime.now(UTC).isoformat(),
         }
-        (entry_dir / "manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True),
-            encoding="utf-8",
+        (entry_dir / "manifest.json").write_bytes(
+            json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8")
         )
         return pdf_path
 

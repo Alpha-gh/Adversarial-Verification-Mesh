@@ -108,11 +108,11 @@ def main(
 
     output_path: Path = args.output
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(claims_file.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    output_path.write_bytes((claims_file.model_dump_json(indent=2) + "\n").encode("utf-8"))
 
     dropped_path = output_path.parent / "dropped.json"
     dropped_payload = [item.to_dict() for item in active_extractor.last_dropped]
-    dropped_path.write_text(json.dumps(dropped_payload, indent=2) + "\n", encoding="utf-8")
+    dropped_path.write_bytes((json.dumps(dropped_payload, indent=2) + "\n").encode("utf-8"))
     return 0
 
 

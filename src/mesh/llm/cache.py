@@ -89,7 +89,7 @@ class DiskLLMCache:
         if not path.is_file():
             return None
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_bytes().decode("utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
         if not isinstance(payload, dict):
@@ -102,10 +102,7 @@ class DiskLLMCache:
     def put(self, record: StoredLLMRecord) -> Path:
         path = self._entry_path(record.model, record.prompt_hash)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(record.to_dict(), indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
+        path.write_bytes(json.dumps(record.to_dict(), indent=2, sort_keys=True).encode("utf-8"))
         return path
 
     def delete_by_source_hash(self, source_hash: str) -> int:
@@ -116,7 +113,7 @@ class DiskLLMCache:
         deleted = 0
         for path in sorted(self.cache_dir.rglob("*.json")):
             try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
+                payload = json.loads(path.read_bytes().decode("utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
             if not isinstance(payload, dict):
@@ -150,7 +147,7 @@ class CassetteStore:
         if not self.path.is_file():
             return {}
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = json.loads(self.path.read_bytes().decode("utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
         if not isinstance(raw, dict):
@@ -174,7 +171,4 @@ class CassetteStore:
         key = self._key(record.model, record.prompt_hash)
         entries[key] = record.to_dict()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
-            json.dumps(entries, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
+        self.path.write_bytes(json.dumps(entries, indent=2, sort_keys=True).encode("utf-8"))

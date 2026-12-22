@@ -459,3 +459,32 @@ def test_api_key_never_in_url_logs_repr_or_errors(
     with pytest.raises(LLMAuthError) as auth_exc:
         auth_client.generate_json(_sample_request())
     assert secret not in str(auth_exc.value)
+
+
+def test_llm_cache_and_cassette_preserve_mixed_newlines_byte_for_byte(tmp_path: Path) -> None:
+    from mesh.llm.cache import CassetteStore, DiskLLMCache, StoredLLMRecord
+    from mesh.llm.models import LLMUsage
+
+    mixed_text = "line1\r\nline2\nline3\r\nline4\n"
+    record = StoredLLMRecord(
+        model=TEST_MODEL,
+        prompt_hash="abcd1234",
+        raw_text=mixed_text,
+        usage=LLMUsage(prompt_tokens=1, completion_tokens=2, total_tokens=3, cost=0.0),
+    )
+
+    disk_cache = DiskLLMCache(tmp_path / "llm_cache")
+    entry_path = disk_cache.put(record)
+    raw_cache_bytes = entry_path.read_bytes()
+    assert b"\r\n" not in raw_cache_bytes
+    loaded_cache = disk_cache.get(TEST_MODEL, "abcd1234")
+    assert loaded_cache is not None
+    assert loaded_cache.raw_text == mixed_text
+
+    cassette_path = tmp_path / "cassette.json"
+    cassette = CassetteStore(cassette_path)
+    cassette.put(record)
+    raw_cassette_bytes = cassette_path.read_bytes()
+    assert b"\r\n" not in raw_cassette_bytes
+    loaded_cassette = cassette.get(TEST_MODEL, "abcd1234")
+    assert loaded_cassette.raw_text == mixed_text

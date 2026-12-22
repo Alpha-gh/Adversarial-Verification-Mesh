@@ -961,6 +961,95 @@ def _collect_matches_across_templates(
     return hits
 
 
+_NON_CAPTURING_GROUP_RE = re.compile(r"\(\?:((?:[^()\\]|\\.)+)\)")
+_PLAIN_LABEL_ALT_RE = re.compile(r"^(?:[A-Za-z0-9_:\-.,/ ]|\\s[+*]?|\\[.: \-])+$")
+
+
+def _split_unescaped_pipes(group_body: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    idx = 0
+    length = len(group_body)
+    while idx < length:
+        ch = group_body[idx]
+        if ch == "\\" and idx + 1 < length:
+            buf.append(ch)
+            buf.append(group_body[idx + 1])
+            idx += 2
+            continue
+        if ch == "|":
+            parts.append("".join(buf))
+            buf = []
+            idx += 1
+            continue
+        buf.append(ch)
+        idx += 1
+    parts.append("".join(buf))
+    return parts
+
+
+def _normalize_label_alt(alt: str) -> str:
+    cleaned = re.sub(r"\\s[+*]?", " ", alt)
+    cleaned = re.sub(r"\\([.: \-])", r"\1", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def _tighten_label_group(match: re.Match[str]) -> str:
+    body = match.group(1)
+    alts = _split_unescaped_pipes(body)
+    if len(alts) < 2:
+        return match.group(0)
+    if not all(
+        alt and _PLAIN_LABEL_ALT_RE.match(alt) and re.search(r"[A-Za-z]", alt) for alt in alts
+    ):
+        return match.group(0)
+
+    normalized = [_normalize_label_alt(alt) for alt in alts]
+    kept: list[str] = []
+    for idx, (raw_alt, norm_alt) in enumerate(zip(alts, normalized, strict=True)):
+        if not norm_alt:
+            kept.append(raw_alt)
+            continue
+        is_subsumed = False
+        subsumed_re = re.compile(rf"(?:^|\b){re.escape(norm_alt)}(?:\b|$)")
+        for other_idx, other_norm in enumerate(normalized):
+            if other_idx == idx or len(other_norm) <= len(norm_alt):
+                continue
+            if subsumed_re.search(other_norm):
+                is_subsumed = True
+                break
+        if not is_subsumed:
+            kept.append(raw_alt)
+
+    if len(kept) == len(alts) or not kept:
+        return match.group(0)
+    if len(kept) == 1:
+        return kept[0]
+    return f"(?:{'|'.join(kept)})"
+
+
+def tighten_redundant_label_alternations(out_spec: OutputSpec) -> OutputSpec:
+    """Drop shorter label alternatives subsumed by a longer alternative in the same group.
+
+    Source-independent: e.g. ``(?:Test Accuracy|Accuracy):?\\s*([0-9.]+)`` becomes
+    ``Test Accuracy:?\\s*([0-9.]+)`` so it cannot also match ``Validation Accuracy:``.
+    """
+    if out_spec.kind != OutputKind.REGEX:
+        return out_spec
+
+    rewritten = _NON_CAPTURING_GROUP_RE.sub(_tighten_label_group, out_spec.pattern)
+    if rewritten == out_spec.pattern:
+        return out_spec
+    try:
+        return OutputSpec(
+            kind=OutputKind.REGEX,
+            pattern=rewritten,
+            occurrence=out_spec.occurrence,
+        )
+    except ValueError:
+        return out_spec
+
+
 def validate_and_refine_output_pattern(
     out_spec: OutputSpec,
     *,
@@ -973,11 +1062,14 @@ def validate_and_refine_output_pattern(
 ) -> tuple[OutputSpec | None, ValidationResult]:
     """Tighten or reject a regex output pattern that can match multiple script values.
 
-    When script source is unavailable, logs that fact and leaves ``out_spec`` unchanged
-    without guessing.
+    Applies source-independent alternation tightening unconditionally first. When
+    script source is unavailable, logs that fact and leaves the resulting ``out_spec``
+    unchanged without guessing.
     """
     if out_spec.kind != OutputKind.REGEX:
         return out_spec, ValidationResult(True)
+
+    out_spec = tighten_redundant_label_alternations(out_spec)
 
     if not script_contents:
         target = _command_target(argv, cwd)

@@ -1,0 +1,216 @@
+"""Offline tests for source-independent tightening of redundant label alternations."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from mesh.contracts.enums import OutputKind, OutputOccurrence
+from mesh.contracts.models import OutputSpec
+from mesh.extractor import ArxivClaimExtractor
+from mesh.extractor.schema import build_claim_extraction_prompt
+from mesh.extractor.validators import tighten_redundant_label_alternations
+from mesh.ingest.models import (
+    FetchedPaper,
+    PaperMetadata,
+    ParsedGitHubRepo,
+    RepoReconResult,
+)
+from mesh.llm import GeminiLLMClient, LLMSettings
+from mesh.llm.cache import CassetteStore, StoredLLMRecord
+from mesh.llm.gemini import HttpResponse, compute_prompt_hash
+from mesh.llm.models import LLMRequest, LLMUsage
+from mesh.llm.prompts import load_prompt
+
+LOOSE_PATTERN = r"(?:Test Accuracy|Accuracy):?\s*([0-9.]+)"
+PRINT_LINE = "Validation Accuracy: 0.7812 Test Accuracy: 0.8100"
+
+
+def test_tighten_redundant_label_alternations_drops_subsumed_labels() -> None:
+    # Exact reported case: Accuracy is contained inside Test Accuracy.
+    loose = OutputSpec(kind=OutputKind.REGEX, pattern=LOOSE_PATTERN)
+    assert re.findall(loose.pattern, PRINT_LINE) == ["0.7812", "0.8100"]
+
+    tightened = tighten_redundant_label_alternations(loose)
+    assert tightened.pattern == r"Test Accuracy:?\s*([0-9.]+)"
+    assert tightened.occurrence == OutputOccurrence.ONLY
+    assert re.findall(tightened.pattern, PRINT_LINE) == ["0.8100"]
+
+    # Generic variants.
+    assert (
+        tighten_redundant_label_alternations(
+            OutputSpec(kind=OutputKind.REGEX, pattern=r"(?:Validation F1|F1):\s*([0-9.]+)")
+        ).pattern
+        == r"Validation F1:\s*([0-9.]+)"
+    )
+    assert (
+        tighten_redundant_label_alternations(
+            OutputSpec(kind=OutputKind.REGEX, pattern=r"(?:Test\s+Acc|Acc):\s*([0-9.]+)")
+        ).pattern
+        == r"Test\s+Acc:\s*([0-9.]+)"
+    )
+    assert (
+        tighten_redundant_label_alternations(
+            OutputSpec(
+                kind=OutputKind.REGEX,
+                pattern=r"(?:Test F1|Val F1|F1):\s*([0-9.]+)",
+            )
+        ).pattern
+        == r"(?:Test F1|Val F1):\s*([0-9.]+)"
+    )
+
+    # Non-overlapping alternatives stay unchanged.
+    distinct = OutputSpec(kind=OutputKind.REGEX, pattern=r"(?:Test F1|Val F1):\s*([0-9.]+)")
+    assert tighten_redundant_label_alternations(distinct) == distinct
+
+    # Non-label regex alternations stay unchanged.
+    numeric_alt = OutputSpec(kind=OutputKind.REGEX, pattern=r"Acc:\s*(?:0\.\d+|\d+)([0-9.]+)")
+    assert tighten_redundant_label_alternations(numeric_alt) == numeric_alt
+
+    # Non-regex OutputSpec passes through unchanged.
+    jp = OutputSpec(kind=OutputKind.JSONPATH, pattern="$.metrics.acc")
+    assert tighten_redundant_label_alternations(jp) == jp
+
+
+def test_full_extraction_with_recorded_response_and_no_script_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replays the exact loose LLM pattern with empty script_contents (live-run conditions)."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    tex_content = (
+        "\\begin{table}\n"
+        "\\caption{Test accuracy (\\%) averaged over 10 runs.}\n"
+        "\\label{table:citation-base}\n"
+        "\\begin{tabular}{lr}\n"
+        "Method & Cora \\\\\n"
+        "OurModel & 81.0 \\\\\n"
+        "\\end{tabular}\n"
+        "\\end{table}\n"
+    )
+    metadata = PaperMetadata(
+        arxiv_id="2401.01234v1",
+        base_id="2401.01234",
+        version=1,
+        title="Recorded Response Test",
+        authors=("Ada",),
+        summary="",
+    )
+    recon = RepoReconResult(
+        status="OK",
+        reason_code=None,
+        detail="ok",
+        repo=ParsedGitHubRepo("acme", "bench", "acme/bench", "https://github.com/acme/bench"),
+        commit_sha="a" * 40,
+        readme="```bash\npython train.py --dataset cora --tuned\n```",
+        file_tree=("train.py",),
+        script_names=("train.py",),
+        script_contents=(),  # No script source available (matches real_stages.py default).
+    )
+
+    class _FakeFetcher:
+        def fetch(self, _raw_input: str) -> FetchedPaper:
+            return FetchedPaper(
+                metadata=metadata,
+                source_kind="latex",
+                tex_files={"main.tex": tex_content},
+                pdf_path=None,
+                cache_dir=tmp_path / "arxiv_cache",
+                from_cache=True,
+            )
+
+    class _FakeRecon:
+        def recon_from_paper_text(
+            self,
+            *,
+            abstract: str = "",
+            footnotes: Sequence[str] = (),
+            body: str = "",
+            readme: str = "",
+            paper_title: str = "",
+        ) -> RepoReconResult:
+            del abstract, footnotes, body, readme, paper_title
+            return recon
+
+    # Build a real recorded cassette matching the exact prompt generated by ArxivClaimExtractor.
+    from mesh.extractor.schema import LLM_PROPOSAL_SCHEMA
+    from mesh.ingest.latex_parser import parse_latex_tables
+
+    tables = parse_latex_tables(tex_content, source_file="main.tex")
+    prompt_tpl = load_prompt("claim_extraction", "v1")
+    user_prompt = build_claim_extraction_prompt(
+        metadata=metadata,
+        tables=tables,
+        recon=recon,
+        max_claims=3,
+    )
+    req = LLMRequest(
+        system_instruction=prompt_tpl.text,
+        user_prompt=user_prompt,
+        response_schema=LLM_PROPOSAL_SCHEMA,
+        prompt_name=prompt_tpl.name,
+        prompt_version=prompt_tpl.version,
+        source_hash=None,
+    )
+    prompt_hash = compute_prompt_hash(req, temperature=0.0)
+    recorded_payload = {
+        "proposals": [
+            {
+                "table_id": tables[0].table_id,
+                "row": 1,
+                "column": 1,
+                "dataset": "Cora",
+                "metric": "Test Accuracy",
+                "argv": ["python", "train.py", "--dataset", "cora"],
+                "cwd": ".",
+                "output": {"kind": "regex", "pattern": LOOSE_PATTERN},
+                "seed": None,
+                "deterministic": False,
+                "timeout_s": 600,
+            }
+        ]
+    }
+    cassette_path = tmp_path / "recorded.json"
+    CassetteStore(cassette_path).put(
+        StoredLLMRecord(
+            model="gemini-offline-test",
+            prompt_hash=prompt_hash,
+            raw_text=json.dumps(recorded_payload),
+            usage=LLMUsage(prompt_tokens=100, completion_tokens=50, total_tokens=150, cost=0.0),
+            prompt_name=prompt_tpl.name,
+            prompt_version=prompt_tpl.version,
+        )
+    )
+
+    def forbid_http(_url: str, _headers: Mapping[str, str], _body: bytes) -> HttpResponse:
+        raise AssertionError("Replay mode must never make network calls.")
+
+    llm_client = GeminiLLMClient(
+        LLMSettings(
+            model="gemini-offline-test",
+            cassette_path=cassette_path,
+            mode="replay",
+        ),
+        http_post=forbid_http,
+    )
+
+    extractor = ArxivClaimExtractor(
+        fetcher=_FakeFetcher(),
+        recon_client=_FakeRecon(),
+        llm_client=llm_client,
+    )
+    claims_file = extractor.extract("https://arxiv.org/abs/2401.01234v1")
+
+    assert len(claims_file.claims) == 1
+    claim = claims_file.claims[0]
+    assert claim.entry.output.occurrence == OutputOccurrence.ONLY
+    assert claim.entry.output.pattern == r"Test Accuracy:?\s*([0-9.]+)"
+    assert re.findall(claim.entry.output.pattern, PRINT_LINE) == ["0.8100"]
+    assert claim.entry.argv == ["python", "train.py", "--dataset", "cora", "--tuned"]
+    assert claim.paper_ref.cell_unit == "percent"
+    assert claim.reported == pytest.approx(0.81)

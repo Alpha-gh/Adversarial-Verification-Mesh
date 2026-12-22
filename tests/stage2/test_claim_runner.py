@@ -281,9 +281,7 @@ def test_four_verdicts_from_fixture_claims_and_validation(tmp_path: Path) -> Non
     src_repo = _make_fake_repo(tmp_path)
 
     # 1. MATCH_WITHIN_TOLERANCE (tests percent->fraction normalisation: 91.2 -> 0.912)
-    def _match_sandbox(
-        repo_dir: Path, argv: Sequence[str], **kwargs: Any
-    ) -> SandboxResult:
+    def _match_sandbox(repo_dir: Path, argv: Sequence[str], **kwargs: Any) -> SandboxResult:
         return _make_fake_sandbox_result(
             repo_dir=repo_dir,
             argv=argv,
@@ -320,9 +318,7 @@ def test_four_verdicts_from_fixture_claims_and_validation(tmp_path: Path) -> Non
         update={"entry": base_claim.entry.model_copy(update={"deterministic": False})}
     )
 
-    def _mismatch_sandbox(
-        repo_dir: Path, argv: Sequence[str], **kwargs: Any
-    ) -> SandboxResult:
+    def _mismatch_sandbox(repo_dir: Path, argv: Sequence[str], **kwargs: Any) -> SandboxResult:
         vals = ["0.864", "0.865", "0.863"]
         idx = kwargs["attempt"]
         return _make_fake_sandbox_result(
@@ -360,9 +356,7 @@ def test_four_verdicts_from_fixture_claims_and_validation(tmp_path: Path) -> Non
         "ModuleNotFoundError: No module named 'timm'"
     )
 
-    def _build_fail_sandbox(
-        repo_dir: Path, argv: Sequence[str], **kwargs: Any
-    ) -> SandboxResult:
+    def _build_fail_sandbox(repo_dir: Path, argv: Sequence[str], **kwargs: Any) -> SandboxResult:
         return _make_fake_sandbox_result(
             repo_dir=repo_dir,
             argv=argv,
@@ -732,3 +726,91 @@ def test_event_sink_order_exact_payloads_jsonl_and_raising_sink(tmp_path: Path) 
     )
     r_quiet.run(claim, _default_run_config())
     assert [e["type"] for e in quiet_sink.events] == ["verdict_ready"]
+
+
+def test_claim_runner_output_occurrence_only_first_last_and_ambiguous(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    claims_file = _load_fixture_claims()
+    base_claim = claims_file.claims[0]
+    src_repo = _make_fake_repo(tmp_path / "src_occ")
+
+    def _run_with_output(
+        *,
+        occurrence: str | None,
+        stdout: str,
+        stderr: str = "",
+        reported_value: float = 0.864,
+    ) -> Verdict:
+        out_spec: Any = base_claim.entry.output
+        if occurrence is not None:
+            out_spec = SimpleNamespace(
+                kind=base_claim.entry.output.kind,
+                pattern=r"Test acc:\s*([0-9.]+)",
+                occurrence=occurrence,
+            )
+        claim = base_claim.model_copy(
+            update={
+                "reported": reported_value,
+                "reported_unit": "fraction",
+                "reported_resolution": 0.001,
+                "entry": base_claim.entry.model_copy(update={"output": out_spec})
+                if occurrence is not None
+                else base_claim.entry,
+            }
+        )
+        runner = SandboxClaimRunner(
+            repo=claims_file.repo,
+            job_id=f"job-occ-{occurrence or 'default'}",
+            runs_root=tmp_path / "runs",
+            checkout_fn=_make_checkout_stub(src_repo),
+            detect_env_fn=lambda _: _fake_install_plan(),
+            sandbox_fn=lambda repo_dir, argv, **kw: _make_fake_sandbox_result(
+                repo_dir=repo_dir, argv=argv, stdout=stdout, stderr=stderr, **kw
+            ),
+        )
+        return runner.run(claim, _default_run_config())
+
+    # Single match with ONLY / default -> MATCH_WITHIN_TOLERANCE
+    v_single = _run_with_output(occurrence="only", stdout="Test acc: 0.864\n", reported_value=0.864)
+    assert v_single.verdict == VerdictKind.MATCH_WITHIN_TOLERANCE
+
+    # Multiple matches with ONLY -> UNVERIFIABLE_NO_ARTIFACTS / METRIC_NOT_FOUND
+    # (ambiguous match detail). Even if stderr also contains a single match,
+    # stdout ambiguity must not be masked.
+    v_ambig = _run_with_output(
+        occurrence="only",
+        stdout="Test acc: 0.500\nTest acc: 0.864\n",
+        stderr="Test acc: 0.864\n",
+        reported_value=0.864,
+    )
+    assert v_ambig.verdict == VerdictKind.UNVERIFIABLE_NO_ARTIFACTS
+    assert v_ambig.reason_code == ReasonCode.METRIC_NOT_FOUND
+    assert v_ambig.traceback is not None and "ambiguous match" in v_ambig.traceback
+
+    # FIRST selects 0.710; LAST selects 0.864
+    v_first = _run_with_output(
+        occurrence="first",
+        stdout="Test acc: 0.710\nTest acc: 0.864\n",
+        reported_value=0.710,
+    )
+    assert v_first.verdict == VerdictKind.MATCH_WITHIN_TOLERANCE
+    assert v_first.measured_agg == pytest.approx(0.710)
+
+    v_last = _run_with_output(
+        occurrence="last",
+        stdout="Test acc: 0.710\nTest acc: 0.864\n",
+        reported_value=0.864,
+    )
+    assert v_last.verdict == VerdictKind.MATCH_WITHIN_TOLERANCE
+    assert v_last.measured_agg == pytest.approx(0.864)
+
+    # Missing match -> METRIC_NOT_FOUND
+    v_missing = _run_with_output(occurrence="only", stdout="loss: 0.12\n")
+    assert v_missing.verdict == VerdictKind.UNVERIFIABLE_NO_ARTIFACTS
+    assert v_missing.reason_code == ReasonCode.METRIC_NOT_FOUND
+
+    # Invalid value with ONLY -> METRIC_NOT_FOUND
+    v_invalid = _run_with_output(occurrence="bad_mode", stdout="Test acc: 0.864\n")
+    assert v_invalid.verdict == VerdictKind.UNVERIFIABLE_NO_ARTIFACTS
+    assert v_invalid.reason_code == ReasonCode.METRIC_NOT_FOUND

@@ -626,18 +626,33 @@ class SandboxClaimRunner:
                         first_failure = cls
                     continue
 
+                raw_occ: Any = getattr(claim.entry.output, "occurrence", None)
+                occ_arg = "only" if raw_occ is None else str(getattr(raw_occ, "value", raw_occ))
                 parse_res = parse_output_spec(
                     claim.entry.output,
                     stdout_text,
+                    occurrence=occ_arg,  # type: ignore[arg-type]
                     regex_timeout_seconds=self._regex_timeout_seconds,
                 )
-                if not parse_res.is_found and stderr_text.strip():
+                is_ambiguous = bool(
+                    parse_res.reason and "ambiguous match" in parse_res.reason.lower()
+                )
+                if (
+                    not parse_res.is_found
+                    and not is_ambiguous
+                    and parse_res.status == "not_found"
+                    and stderr_text.strip()
+                ):
                     stderr_parse = parse_output_spec(
                         claim.entry.output,
                         stderr_text,
+                        occurrence=occ_arg,  # type: ignore[arg-type]
                         regex_timeout_seconds=self._regex_timeout_seconds,
                     )
-                    if stderr_parse.is_found:
+                    stderr_ambiguous = bool(
+                        stderr_parse.reason and "ambiguous match" in stderr_parse.reason.lower()
+                    )
+                    if stderr_parse.is_found or stderr_ambiguous:
                         parse_res = stderr_parse
 
                 if not parse_res.is_found or parse_res.value is None:
@@ -648,6 +663,16 @@ class SandboxClaimRunner:
                         phase="B_run",
                         metric_parsed=False,
                     )
+                    if (
+                        cls.traceback is None
+                        and parse_res.reason
+                        and "ambiguous match" in parse_res.reason.lower()
+                    ):
+                        cls = ClassificationResult(
+                            verdict=cls.verdict,
+                            reason_code=cls.reason_code,
+                            traceback=parse_res.reason,
+                        )
                     if first_failure is None:
                         first_failure = cls
                     continue

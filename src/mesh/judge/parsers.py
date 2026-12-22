@@ -27,7 +27,35 @@ DEFAULT_MAX_PATTERN_LENGTH = 1_024
 DEFAULT_REGEX_TIMEOUT_SECONDS = 2.0
 
 ParseStatus = Literal["found", "not_found", "error"]
-Occurrence = Literal["first", "last"]
+Occurrence = Literal["only", "first", "last"]
+_VALID_OCCURRENCES = frozenset({"only", "first", "last"})
+
+
+def _normalise_occurrence(occurrence: Any) -> str | None:
+    """Validate and normalize occurrence values across str and StrEnum inputs."""
+    raw = occurrence.value if hasattr(occurrence, "value") else occurrence
+    if isinstance(raw, str) and raw in _VALID_OCCURRENCES:
+        return raw
+    return None
+
+
+def _select_regex_match(
+    compiled: re.Pattern[str], text: str, occ: str
+) -> tuple[re.Match[str] | None, str | None]:
+    """Select regex match under 'only', 'first', or 'last' occurrence semantics."""
+    if occ == "first":
+        return compiled.search(text), None
+    if occ == "last":
+        matches = deque(compiled.finditer(text), maxlen=1)
+        return (matches[0] if matches else None), None
+    it = compiled.finditer(text)
+    first = next(it, None)
+    if first is None:
+        return None, None
+    second = next(it, None)
+    if second is not None:
+        return None, "ambiguous match: multiple regex matches found for occurrence='only'"
+    return first, None
 
 
 @dataclass(frozen=True)
@@ -82,9 +110,7 @@ def _check_text_length(text: str, max_input_length: int) -> ParseResult | None:
     return None
 
 
-def _check_pattern_length(
-    pattern: str, max_pattern_length: int, kind: str
-) -> ParseResult | None:
+def _check_pattern_length(pattern: str, max_pattern_length: int, kind: str) -> ParseResult | None:
     """Return a typed error result if a pattern/path exceeds the length cap."""
     if not pattern:
         return ParseResult(status="error", reason=f"{kind} must not be empty")
@@ -106,11 +132,12 @@ def extract_regex(
     max_pattern_length: int = DEFAULT_MAX_PATTERN_LENGTH,
 ) -> ParseResult:
     """Extract a finite float from the first capture group of a regex match."""
+    occ = _normalise_occurrence(occurrence)
+    if occ is None:
+        return ParseResult(status="error", reason=f"invalid occurrence mode: {occurrence!r}")
     if (err := _check_text_length(text, max_input_length)) is not None:
         return err
-    if (
-        err := _check_pattern_length(pattern, max_pattern_length, "regex pattern")
-    ) is not None:
+    if (err := _check_pattern_length(pattern, max_pattern_length, "regex pattern")) is not None:
         return err
 
     try:
@@ -124,12 +151,9 @@ def extract_regex(
             reason="regex pattern must contain at least one capture group",
         )
 
-    match: re.Match[str] | None = None
-    if occurrence == "first":
-        match = compiled.search(text)
-    else:
-        matches = deque(compiled.finditer(text), maxlen=1)
-        match = matches[0] if matches else None
+    match, match_err = _select_regex_match(compiled, text, occ)
+    if match_err is not None:
+        return ParseResult(status="not_found", reason=match_err)
 
     if match is None:
         return ParseResult(status="not_found", reason="regex did not match")
@@ -156,9 +180,10 @@ def extract_jsonpath(
     max_pattern_length: int = DEFAULT_MAX_PATTERN_LENGTH,
 ) -> ParseResult:
     """Extract a finite float using a JSONPath expression from a JSON string or object."""
-    if (
-        err := _check_pattern_length(path, max_pattern_length, "JSONPath expression")
-    ) is not None:
+    occ = _normalise_occurrence(occurrence)
+    if occ is None:
+        return ParseResult(status="error", reason=f"invalid occurrence mode: {occurrence!r}")
+    if (err := _check_pattern_length(path, max_pattern_length, "JSONPath expression")) is not None:
         return err
 
     data: Any
@@ -198,8 +223,13 @@ def extract_jsonpath(
 
     if not matches:
         return ParseResult(status="not_found", reason="JSONPath matched no values")
+    if occ == "only" and len(matches) > 1:
+        return ParseResult(
+            status="not_found",
+            reason=f"ambiguous match: {len(matches)} JSONPath values matched for occurrence='only'",
+        )
 
-    selected = matches[0] if occurrence == "first" else matches[-1]
+    selected = matches[-1] if occ == "last" else matches[0]
     num, raw_str, parse_err = _parse_finite_float(selected.value)
     if num is None:
         return ParseResult(status="error", raw=raw_str, reason=parse_err)
@@ -219,9 +249,7 @@ def extract_csv_cell(
     if (err := _check_text_length(csv_text, max_input_length)) is not None:
         return err
     if len(delimiter) != 1:
-        return ParseResult(
-            status="error", reason="delimiter must be a single character"
-        )
+        return ParseResult(status="error", reason="delimiter must be a single character")
 
     try:
         rows = list(csv.reader(io.StringIO(csv_text), delimiter=delimiter))
@@ -247,9 +275,7 @@ def extract_csv_cell(
         try:
             col_idx = header.index(column)
         except ValueError:
-            return ParseResult(
-                status="not_found", reason=f"CSV column not found: {column!r}"
-            )
+            return ParseResult(status="not_found", reason=f"CSV column not found: {column!r}")
     else:
         col_idx = column
 
@@ -259,14 +285,10 @@ def extract_csv_cell(
     try:
         target_row = data_rows[row]
     except IndexError:
-        return ParseResult(
-            status="not_found", reason=f"CSV row index out of range: {row}"
-        )
+        return ParseResult(status="not_found", reason=f"CSV row index out of range: {row}")
 
     if col_idx < 0 or col_idx >= len(target_row):
-        return ParseResult(
-            status="not_found", reason=f"CSV column index out of range: {col_idx}"
-        )
+        return ParseResult(status="not_found", reason=f"CSV column index out of range: {col_idx}")
 
     cell = target_row[col_idx]
     num, raw_str, parse_err = _parse_finite_float(cell)
@@ -288,9 +310,21 @@ occurrence = req["occurrence"]
 compiled = re.compile(pattern, flags)
 if occurrence == "first":
     match = compiled.search(text)
-else:
+elif occurrence == "last":
     matches = deque(compiled.finditer(text), maxlen=1)
     match = matches[0] if matches else None
+elif occurrence == "only":
+    it = compiled.finditer(text)
+    match = next(it, None)
+    if match is not None and next(it, None) is not None:
+        print(json.dumps({
+            "status": "not_found",
+            "reason": "ambiguous match: multiple regex matches found for occurrence='only'",
+        }))
+        raise SystemExit(0)
+else:
+    print(json.dumps({"status": "error", "reason": f"invalid occurrence mode: {occurrence!r}"}))
+    raise SystemExit(0)
 
 if match is None:
     print(json.dumps({"status": "not_found", "reason": "regex did not match"}))
@@ -352,11 +386,12 @@ def extract_regex_with_timeout(
     """
     if timeout_seconds <= 0:
         raise ValueError(f"timeout_seconds must be positive, got {timeout_seconds!r}")
+    occ = _normalise_occurrence(occurrence)
+    if occ is None:
+        return ParseResult(status="error", reason=f"invalid occurrence mode: {occurrence!r}")
     if (err := _check_text_length(text, max_input_length)) is not None:
         return err
-    if (
-        err := _check_pattern_length(pattern, max_pattern_length, "regex pattern")
-    ) is not None:
+    if (err := _check_pattern_length(pattern, max_pattern_length, "regex pattern")) is not None:
         return err
 
     try:
@@ -375,7 +410,7 @@ def extract_regex_with_timeout(
             "text": text,
             "pattern": pattern,
             "flags": int(flags),
-            "occurrence": occurrence,
+            "occurrence": occ,
         }
     )
     try:
@@ -477,7 +512,7 @@ def parse_output_spec(
     output_spec: OutputSpec,
     text: str,
     *,
-    occurrence: Occurrence = "first",
+    occurrence: Occurrence | None = None,
     regex_timeout_seconds: float = DEFAULT_REGEX_TIMEOUT_SECONDS,
 ) -> ParseResult:
     """Dispatch extraction according to ``OutputSpec.kind``.
@@ -488,15 +523,21 @@ def parse_output_spec(
       formats documented in :func:`_parse_csv_pattern` (unconfirmed by Member A)
       and executes via :func:`extract_csv_cell`.
     """
+    raw_occ = occurrence if occurrence is not None else getattr(output_spec, "occurrence", None)
+    resolved_occ_str = "only" if raw_occ is None else _normalise_occurrence(raw_occ)
+    if resolved_occ_str is None:
+        return ParseResult(status="error", reason=f"invalid occurrence mode: {raw_occ!r}")
+    resolved_occ: Occurrence = resolved_occ_str  # type: ignore[assignment]
+
     if output_spec.kind == OutputKind.REGEX:
         return extract_regex_with_timeout(
             text,
             output_spec.pattern,
             timeout_seconds=regex_timeout_seconds,
-            occurrence=occurrence,
+            occurrence=resolved_occ,
         )
     if output_spec.kind == OutputKind.JSONPATH:
-        return extract_jsonpath(text, output_spec.pattern, occurrence=occurrence)
+        return extract_jsonpath(text, output_spec.pattern, occurrence=resolved_occ)
     if output_spec.kind == OutputKind.CSV_CELL:
         try:
             row, column, delimiter, has_header = _parse_csv_pattern(output_spec.pattern)

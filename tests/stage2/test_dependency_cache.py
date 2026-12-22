@@ -426,14 +426,17 @@ def test_cache_bounded_storage_lru_eviction(tmp_path: Path) -> None:
         base_image="mesh/sandbox-py310:latest",
         base_image_digest="sha256:" + "a" * 64,
     )
-    assert tiny_cache.store(
-        k0,
-        in0,
-        raw_venv_tar=raw_venv,
-        raw_cache_tar=None,
-        pip_freeze=("pkg0==1.0.0",),
-        artifact_manifest={},
-    ) is False
+    assert (
+        tiny_cache.store(
+            k0,
+            in0,
+            raw_venv_tar=raw_venv,
+            raw_cache_tar=None,
+            pip_freeze=("pkg0==1.0.0",),
+            artifact_manifest={},
+        )
+        is False
+    )
 
 
 def test_cache_concurrent_store_and_lookup_is_safe(tmp_path: Path) -> None:
@@ -567,8 +570,17 @@ def test_run_in_sandbox_cache_miss_then_hit_corruption_fallback_and_cleanup(
     for m in phase_b_c.kwargs["mounts"]:
         assert m["Type"] == "volume"
         assert str(cache_dir) not in m["Source"]
-    expected_ev = ("phase_started", {"phase": "A_install", "network": "cache", "cache_hit": True})
+    expected_ev = ("phase_started", {"phase": "A_install", "network": "none"})
     assert expected_ev in events
+    assert ("phase_started", {"phase": "A_install", "network": "allowlist"}) not in events
+    expected_log_ev = (
+        "log_line",
+        {
+            "stream": "stdout",
+            "line": f"[phase_a] cache hit {res2.cache_key}; skipped proxy install/prefetch",
+        },
+    )
+    assert expected_log_ev in events
     assert all(c.removed for c in client2.created_containers)
     assert all(v.removed for v in client2.created_volumes)
     assert client2.removed_images == client2.committed_images == [res2.plan.phase_b_image_tag]
@@ -593,6 +605,7 @@ def test_run_in_sandbox_cache_miss_then_hit_corruption_fallback_and_cleanup(
     def restore_fail_customizer(container: FakeContainer) -> None:
         customizer(container)
         if container.kwargs.get("labels", {}).get("mesh.phase") == "cache_restore":
+
             def _boom(*_args: Any, **_kwargs: Any) -> bool:
                 raise APIError("put_archive failed")
 
@@ -927,3 +940,91 @@ def test_cache_clear_cleans_orphaned_staging_without_entries_and_keeps_active_wr
     assert cache.clear() == 0
     assert not active.exists()
     assert not active_lock.exists()
+
+
+def _assert_contract_event_payload_compatible(event_type: str, payload: dict[str, Any]) -> None:
+    """Validate emitted event payloads against upstream EVENT_PAYLOAD_MODELS or exact schema."""
+    import importlib
+
+    try:
+        events_mod = importlib.import_module("mesh.contracts.events")
+    except ModuleNotFoundError:
+        events_mod = None
+
+    if events_mod is not None:
+        model = events_mod.EVENT_PAYLOAD_MODELS[event_type]
+        model.model_validate(payload)
+
+    if event_type == "phase_started":
+        assert set(payload.keys()) == {"phase", "network"}
+        assert payload["phase"] in {"A_install", "B_run"}
+        assert payload["network"] in {"allowlist", "none"}
+    elif event_type == "log_line":
+        assert set(payload.keys()) == {"stream", "line"}
+        assert payload["stream"] in {"stdout", "stderr"}
+        assert isinstance(payload["line"], str)
+    elif event_type == "claim_started":
+        assert set(payload.keys()) == {"argv"}
+        assert isinstance(payload["argv"], list)
+
+
+def test_cache_hit_events_comply_with_upstream_contracts(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    cache_dir = tmp_path / "cache"
+
+    def customizer(c: FakeContainer) -> None:
+        if c.kwargs.get("labels", {}).get("mesh.phase") == "phase_a":
+            c.files_out["/opt/venv"] = _sample_venv_tar()
+            c.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b"packaging==24.2\n"
+            c.files_out["/cache"] = _sample_cache_tar()
+            c.files_out["/cache/.manifest.json"] = b"{}"
+        elif c.kwargs.get("labels", {}).get("mesh.phase") == "cache_restore":
+            c.files_out["/opt/venv/.mesh_pip_freeze.txt"] = b"packaging==24.2\n"
+            c.files_out["/cache/.manifest.json"] = b"{}"
+        elif c.kwargs.get("labels", {}).get("mesh.phase") == "phase_b":
+            c.logs_chunks = [(b"Test acc: 0.912\n", None)]
+
+    # Cold run populates cache
+    client1 = FakeDockerClient(container_customizer=customizer)
+    events1: list[tuple[str, dict[str, Any]]] = []
+    res1 = run_in_sandbox(
+        repo,
+        ["/opt/venv/bin/python", "eval.py"],
+        job_id="job-ev-cold",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs", cache_dir=cache_dir),
+        docker_client=client1,
+        event_callback=lambda et, pl: events1.append((et, dict(pl))),
+        repo_revision="2" * 40,
+        repo_source="https://github.com/org/cached_repo.git",
+    )
+    assert res1.cache_hit is False
+    for et, pl in events1:
+        _assert_contract_event_payload_compatible(et, pl)
+
+    # Warm run uses cache: no allowlist activity, strict PhaseStartedPayload + LogLinePayload
+    client2 = FakeDockerClient(container_customizer=customizer)
+    events2: list[tuple[str, dict[str, Any]]] = []
+    res2 = run_in_sandbox(
+        repo,
+        ["/opt/venv/bin/python", "eval.py"],
+        job_id="job-ev-warm",
+        claim="c1",
+        config=SandboxConfig(runs_root=tmp_path / "runs", cache_dir=cache_dir),
+        docker_client=client2,
+        event_callback=lambda et, pl: events2.append((et, dict(pl))),
+        repo_revision="2" * 40,
+        repo_source="https://github.com/org/cached_repo.git",
+    )
+    assert res2.cache_hit is True
+    assert res2.cache_key is not None
+    assert ("phase_started", {"phase": "A_install", "network": "none"}) in events2
+    assert ("phase_started", {"phase": "A_install", "network": "allowlist"}) not in events2
+    assert any(
+        et == "log_line"
+        and pl["stream"] == "stdout"
+        and f"cache hit {res2.cache_key}" in pl["line"]
+        for et, pl in events2
+    )
+    for et, pl in events2:
+        _assert_contract_event_payload_compatible(et, pl)

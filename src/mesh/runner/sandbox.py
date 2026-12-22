@@ -326,6 +326,7 @@ class SandboxResult:
     cache_hit: bool = False
     cache_key: str | None = None
 
+
 def _validate_segment(value: str, label: str) -> str:
     if not isinstance(value, str) or not value or value in {".", ".."}:
         raise ConfigValidationError(f"{label} must be a valid path segment, got {value!r}")
@@ -355,9 +356,7 @@ def is_allowlisted_url(
     host = (parsed.hostname or "").lower()
     if not host:
         return False
-    domains = (
-        EGRESS_ALLOWLIST_DOMAINS if allowlist_domains is None else tuple(allowlist_domains)
-    )
+    domains = EGRESS_ALLOWLIST_DOMAINS if allowlist_domains is None else tuple(allowlist_domains)
     exact_hosts = {d.lower() for d in domains if d and not d.startswith(".")}
     suffixes = tuple(d.lower() for d in domains if d.startswith("."))
     if host == "github.com":
@@ -391,9 +390,7 @@ def validate_artifact_spec(
 
     if spec.subdir:
         parts = [
-            _validate_segment(part, "artifact subdir")
-            for part in spec.subdir.split("/")
-            if part
+            _validate_segment(part, "artifact subdir") for part in spec.subdir.split("/") if part
         ]
         if not parts:
             raise ConfigValidationError(f"Invalid artifact subdir: {spec.subdir!r}")
@@ -425,11 +422,7 @@ def _validate_mounts_common(mounts: Sequence[MountSpec]) -> None:
                 f"Only named Docker volumes are allowed, got {mount.mount_type!r} "
                 f"for {mount.source!r}"
             )
-        if (
-            mount.source.startswith(("/", "~", "."))
-            or "\\" in mount.source
-            or ":" in mount.source
-        ):
+        if mount.source.startswith(("/", "~", ".")) or "\\" in mount.source or ":" in mount.source:
             raise ConfigValidationError(
                 f"Host path mounts are forbidden in sandbox containers: {mount.source!r}"
             )
@@ -497,6 +490,7 @@ def validate_container_config(
         if not config.environment.get(required_env):
             raise ConfigValidationError(f"Phase B missing required env var {required_env!r}")
 
+
 def _build_phase_a_script(
     install_plan: InstallPlan,
     artifacts: Sequence[ArtifactSpec],
@@ -504,9 +498,7 @@ def _build_phase_a_script(
     artifact_entries = []
     for spec in artifacts:
         url, relpath = validate_artifact_spec(spec)
-        artifact_entries.append(
-            {"url": url, "relpath": relpath, "sha256": spec.sha256}
-        )
+        artifact_entries.append({"url": url, "relpath": relpath, "sha256": spec.sha256})
     payload = json.dumps(
         {
             "strategy": install_plan.strategy,
@@ -1009,10 +1001,7 @@ def _is_wait_timeout_exception(
         return False
 
     messages = [str(err).lower() for err in chain]
-    if any(
-        any(marker in msg for marker in _UNRELATED_CONNECTION_MARKERS)
-        for msg in messages
-    ):
+    if any(any(marker in msg for marker in _UNRELATED_CONNECTION_MARKERS) for msg in messages):
         return False
 
     if any("timed out" in msg or "timeout" in msg for msg in messages):
@@ -1148,9 +1137,7 @@ def _stream_and_wait_container(
                 observed = _extract_peak_memory(snapshot)
                 if observed is not None:
                     peak_memory_bytes = (
-                        observed
-                        if peak_memory_bytes is None
-                        else max(peak_memory_bytes, observed)
+                        observed if peak_memory_bytes is None else max(peak_memory_bytes, observed)
                     )
                 now = time.monotonic()
                 if event_callback is not None and (now - last_sample_at) >= sample_interval_seconds:
@@ -1227,9 +1214,7 @@ def _stream_and_wait_container(
             stats_thread.join(timeout=1.0)
             if stream_error is not None:
                 raise stream_error
-            raise SandboxError(
-                f"Timed out draining container output stream after {drain_timeout}s"
-            )
+            raise SandboxError(f"Timed out draining container output stream after {drain_timeout}s")
 
     stats_thread.join(timeout=1.0)
 
@@ -1402,9 +1387,7 @@ def _resolve_base_image_info(client: Any, image_name: str) -> tuple[str, str]:
         repo_digests = attrs.get("RepoDigests") or []
         if isinstance(repo_digests, list) and repo_digests:
             first_digest = str(repo_digests[0])
-            image_digest = (
-                first_digest.split("@", 1)[1] if "@" in first_digest else first_digest
-            )
+            image_digest = first_digest.split("@", 1)[1] if "@" in first_digest else first_digest
         elif getattr(img_obj, "id", None):
             image_digest = str(img_obj.id)
         img_os = attrs.get("Os")
@@ -1633,9 +1616,13 @@ def run_in_sandbox(
                     f"[phase_a] cache hit {cache_key}; skipped proxy install/prefetch\n",
                     encoding="utf-8",
                 )
+                _emit_event("phase_started", {"phase": "A_install", "network": "none"})
                 _emit_event(
-                    "phase_started",
-                    {"phase": "A_install", "network": "cache", "cache_hit": True},
+                    "log_line",
+                    {
+                        "stream": "stdout",
+                        "line": f"[phase_a] cache hit {cache_key}; skipped proxy install/prefetch",
+                    },
                 )
                 cache_hit = True
             except (CacheCorruptionError, CacheError):

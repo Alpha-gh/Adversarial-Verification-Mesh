@@ -255,7 +255,7 @@ All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_
 | `type` | Emitted By | Exact `payload` Keys & Values |
 | --- | --- | --- |
 | `claim_started` | `run_in_sandbox` | `{"argv": list[str]}` |
-| `phase_started` | `run_in_sandbox` | `{"phase": "A_install", "network": "allowlist"}` or `{"phase": "B_run", "network": "none"}` |
+| `phase_started` | `run_in_sandbox` | `{"phase": "A_install", "network": "allowlist"}`, `{"phase": "A_install", "network": "cache", "cache_hit": True}`, or `{"phase": "B_run", "network": "none"}` |
 | `resource_sample` | `run_in_sandbox` | `{"cpu_pct": float, "mem_mb": float, "elapsed_s": float, "timeout_s": float}` |
 | `verdict_ready` | `SandboxClaimRunner` | `{"verdict": str, "reason_code": str}` |
 
@@ -291,11 +291,11 @@ All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_
 
 ## 6. Known Limits
 
-- **Phase A repeats per run**: `SandboxClaimRunner.run` loops `for attempt in range(n_runs)` and invokes `run_in_sandbox` on each attempt, repeating Phase A install and Phase B image commit per attempt.
-- **Per-run cache volumes**: `run_in_sandbox` creates an ephemeral `mesh-cache-<run_id>` Docker volume per run and deletes it in `finally`; `RunConfig.cache_dir` is stored on `SandboxConfig` but is not mounted across runs.
-- **CSV pattern formats unconfirmed**: `OutputKind.CSV_CELL` in `src/mesh/judge/parsers.py` (`_parse_csv_pattern`) uses assumed formats (JSON object, `<row>:<column>`, or `<column>`) not yet confirmed with Stage 1 (Member A).
+- **No-deps Phase A is uncached**: Repositories with `strategy == "none"` and zero declared artifacts skip host cache creation (`cache_hit=False`) so lightweight/no-dep runs do not allocate host archive storage; repositories with dependencies or prefetched artifacts reuse the immutable cache in `SandboxConfig.cache_dir` across attempts and jobs.
+- **CSV pattern formats unconfirmed**: `OutputKind.CSV_CELL` in `src/mesh/judge/parsers.py` (`_parse_csv_pattern`) uses assumed formats (JSON object, `<row>:<column>`, or `<column>`) and reads from stdout/stderr; both require confirmation with Stage 1 (Member A).
 - **CPU-only sandbox**: Claims with `needs.gpu=True` short-circuit immediately to `UNVERIFIABLE_NO_ARTIFACTS / GPU_REQUIRED`.
 - **Repository Dockerfiles ignored**: `detect_env` ignores any `Dockerfile*` inside checked-out repositories and maps solely to Stage 2 base images (`3.10`, `3.11`, `3.12`).
+- **Member C runner-binding gap in `mesh.eval.harness` / `mesh.orchestrator`**: Neither `mesh.eval.harness.run_evaluation` nor `mesh.orchestrator` calls `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` before `runner.run(claim, run_config)` yet; end-to-end automated CLI evaluation with `--use-registry-runner` depends on Member C wiring that call (or invoking `SandboxClaimRunner` directly per case).
 
 ---
 
@@ -402,3 +402,97 @@ Because `~/mesh` is already extracted in the VM and requires no `.git/` director
    sudo umount /mnt/viso
    ```
    Then detach/remove the virtual optical disk from the VM in VirtualBox before starting `bash docker/vm/mesh-vm.sh check`.
+
+---
+
+## 9. Reusable Dependency & Artifact Caching (`src/mesh/runner/cache.py`)
+
+When `SandboxConfig.cache_dir` is set, `SandboxConfig.cache_enabled=True` (default), and `install_plan.strategy != "none"` or `artifacts` is non-empty, `run_in_sandbox` reuses immutable host-side archives across attempts and jobs while keeping every container isolated.
+
+### Design & Security Model
+1. **No host bind mounts, no shared writable volumes**: `validate_container_config` still rejects all bind mounts and host paths. Each run still allocates fresh per-run named Docker volumes (`mesh-repo-<run_id>`, `mesh-cache-<run_id>`, `mesh-output-<run_id>`) and deletes them in `finally`.
+2. **No host code execution**: Cache key computation inspects only static manifest files (`requirements*.txt`, `pyproject.toml`, `setup.py`, `setup.cfg`, `environment.yml`/`.yaml`, `uv.lock`, `poetry.lock`, `Pipfile*`, `conda-lock.yml`), static tree digests, `InstallPlan` metadata, and declared artifacts. Repository code is never imported or executed on the host.
+3. **Never extracted on host (bounded streaming)**: Phase A streams `/opt/venv` and `/cache` tar archives via Docker `get_archive` through bounded `SpooledTemporaryFile` buffers (`4 MiB` in-memory cap before spilling to unlinked OS temp files) and 64 KiB streaming validation/gzip compression (`0o444` files `venv.tar.gz`, `cache.tar.gz`, and `meta.json`). Cache hits stream-verify SHA-256 checksums into bounded spools, restore into a **stopped**, network-disabled (`network_mode="none"`, `cap_drop=["ALL"]`, `no-new-privileges:true`, `10001:10001`) `mesh-cache-restore-<run_id>` container via `put_archive`, commit an ephemeral `mesh-phase-b-<run_id>:latest` image, and immediately delete the restore container before running Phase B.
+4. **Key binding (anti-poisoning & cross-project isolation)**: Keys are SHA-256 hashes of canonical JSON over `cache_schema_version`, `repo_source`, `repo_revision` (pinned commit SHA from `SandboxClaimRunner`, or deterministic static tree digest when run standalone), sorted dependency file hashes, `InstallPlan` fields, `python_version`, `platform_tag` (image OS/arch), `base_image`, `base_image_digest`, declared `artifacts`, and `allowlist_hosts`.
+5. **Integrity, invalidation & bounded LRU storage**:
+   - Every lookup re-verifies compressed/uncompressed archive SHA-256s, canonical input equality, safe tar member headers (rejecting `..`, leading `/`, devices/FIFOs, hardlinks, setuid/setgid, `/cache` symlinks, and escaping `/opt/venv` symlinks), and per-artifact manifest digests.
+   - Corrupted or incomplete entries are quarantined/removed and fall back cleanly to live Phase A (with `cache_volume` reset cleanly; transient Docker errors fall back without deleting valid cache entries).
+   - `staging/.tmp-*` directories hold per-staging advisory locks and are invisible until atomic `os.replace` under weakref-tracked intra-process locks + POSIX `fcntl.flock` locks.
+   - `cache_max_bytes` (default 2 GiB, must be `> 0`) and `cache_max_entries` (default 32, must be `> 0`) are validated in `build_sandbox_plan()` and enforce LRU eviction via `DependencyCache.prune()`.
+6. **Uncached execution preserved**: Passing `cache_dir=None` or `cache_enabled=False` runs the exact uncached two-phase path without creating host cache directories. *(Note for Member C: `RunConfig.cache_dir` defaults to `.mesh-cache`, which is not yet listed in root `.gitignore`.)*
+
+### Security Assumptions
+- Host OS/filesystem under `cache_dir` is trusted by the Stage 2 runner operator (files are stored `0o444`, and any tampering is detected via SHA-256 before container restore).
+- `SandboxClaimRunner` passes trusted `repo.url` and checked-out `commit_sha`; standalone callers omitting `repo_revision` fall back to static tree hashing so distinct repos cannot collide.
+- Egress proxy allowlisting guarantees Phase A dependency resolution cannot pull from arbitrary unvetted hosts while populating cache entries.
+
+---
+
+## 10. `[VM / NETWORK OPT-IN]` Live Phase A Allowlisted-Proxy Integration Test
+
+To verify live PyPI installation through `mesh/egress-proxy` (`tests/stage2/test_phase_a_proxy_docker.py`) against the deterministic pure-Python fixture `fixtures/repos/toy_phase_a_proxy/` (`typing-extensions==4.12.2`):
+
+```bash
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/docker.sock"
+MESH_ALLOW_LIVE_PROXY_TESTS=1 MESH_REQUIRE_DOCKER=1 \
+  uv run pytest -m network tests/stage2/test_phase_a_proxy_docker.py -v
+```
+
+This opt-in `@pytest.mark.network` test is deselected by default `uv run pytest -q` (`not docker and not network`) and kept separate from the 14 offline-network `-m docker` VM suite in `docker/vm/mesh-vm.sh`. When executed in an isolated VM with internet access, it verifies:
+1. Live uncached `typing-extensions==4.12.2` installation in Phase A through Squid `mesh-proxy-*`.
+2. Availability of `typing_extensions` inside `/opt/venv` during offline Phase B (`PHASE_B_NETWORK_BLOCKED=1`).
+3. Full `SandboxClaimRunner` verdict (`MATCH_WITHIN_TOLERANCE / IN_BAND`, `packages["typing-extensions"] == "4.12.2"`).
+4. Immutable cache hit on subsequent run (`cache_hit=True`, `phase_a_wall_time_seconds == 0.0`) with zero leftover Docker containers, volumes, networks, or committed images.
+
+---
+
+## 11. `CSV_CELL` Parser Audit & Assumptions Requiring Member A Confirmation
+
+`src/mesh/judge/parsers.py` implements `extract_csv_cell`, `_parse_csv_pattern`, and `parse_output_spec` (`OutputKind.CSV_CELL`):
+- `_parse_csv_pattern` accepts:
+  1. JSON object string (`{"row": <int>, "column": <int|str>, "delimiter": "<char>", "has_header": <bool>}`), rejecting boolean values (`true`/`false`) for `row`/`column` and non-boolean `has_header` strings.
+  2. `<row>:<column>` (comma-delimited, `has_header=True`).
+  3. `<column>` (row `0`, comma-delimited, `has_header=True`).
+- **Status**: `src/mesh/extractor/`, `src/mesh/ingest/`, and `tests/stage1/` are currently empty stubs, and all `fixtures/` claims use `OutputKind.REGEX`.
+- **Assumptions requiring Member A confirmation**:
+  1. **Pattern schema**: Confirm whether Stage 1 emits `<row>:<column>`, JSON strings, or another convention when generating `OutputSpec(kind="csv_cell", pattern=...)`.
+  2. **Stream vs file source**: `OutputSpec` in frozen contracts v0.1 has only `kind` and `pattern` (no file path), so `SandboxClaimRunner` parses CSV text from container `stdout` (fallback `stderr`). If Stage 1 expects reading an output CSV file from `/repo` or `/output`, either `entry.argv` must print the CSV or an RFC contract extension (Members A + B + C) is required.
+  3. **Colons in header names**: Column names containing `:` must use the JSON object pattern form to avoid ambiguity with `<row>:<column>`.
+
+---
+
+## 12. Benchmark Mutations & Five-Repository Pilot Verification Plan
+
+### All 8 Mutation Scenarios (`benchmark/mutations/config.yaml`)
+Verified deterministically offline against `BenchmarkCase` + `contracts/schema/benchmark_case.schema.json`:
+1. `mut_01_untouched_control` (`valid_control`, `mutation: null`) -> `MATCH_WITHIN_TOLERANCE / IN_BAND`
+2. `mut_02_table_within_tolerance` (`delta_reported: +0.002`) -> `MATCH_WITHIN_TOLERANCE / IN_BAND`
+3. `mut_03_table_beyond_tolerance` (`delta_reported: +0.050`) -> `MISMATCH / OUTSIDE_BAND`
+4. `mut_04_dep_pin_removed` (`removed_package: typing-extensions`, missing import injected) -> `BUILD_FAILED / IMPORT_ERROR`
+5. `mut_05_flag_renamed` (`--seed` -> `--random-seed` in `eval.py`) -> `BUILD_FAILED / MISSING_FLAG`
+6. `mut_06_seed_or_split_changed` (noise `0.205` -> `0.450`, seed `+ 999`) -> `MISMATCH / OUTSIDE_BAND`
+7. `mut_07_private_dataset_stub` (`private://...` artifact + marker) -> `UNVERIFIABLE_NO_ARTIFACTS / PRIVATE_DATA`
+8. `mut_08_exceed_time_cap` (`timeout_s: 5`, sleep `120s`) -> `UNVERIFIABLE_NO_ARTIFACTS / TIMEOUT`
+
+### Testing Mutations Against Real Pilot Repositories (Isolated VM Only)
+Because `benchmark/mutations/run_all.py` targets `toy_honest` and `fixtures/claims.json` by default, apply equivalent controlled mutations against a local bare/cloned copy of a real pilot repository via a custom config YAML:
+1. Clone the pinned public pilot repo cleanly inside the VM (`git clone <url> /tmp/pilot-src/<name> && git -C /tmp/pilot-src/<name> checkout <pinned_sha>`). Note: commit mutated repo trees on a temporary local branch inside `/tmp/pilot-mutated-repos/<case_id>` so `checkout_repo(..., allow_local=True)` can verify a 40-char commit SHA.
+2. Create `/tmp/pilot-mutations.yaml` modeled on `benchmark/mutations/config.yaml`, pointing `base_repo` and `base_claim` to your pilot repo copy and verified pilot `Claim` JSON (note: for custom scripts whose noise/seed structure differs from `toy_honest`, adjust `mutate_seed_split` / `mutate_table_number` / `mutate_flag_rename` / `mutate_dependency_pin` overrides to match the pilot entrypoint).
+3. Generate mutated cases:
+   ```bash
+   uv run python benchmark/mutations/run_all.py \
+     --config /tmp/pilot-mutations.yaml \
+     --cases-dir /tmp/pilot-mutated-cases \
+     --repos-dir /tmp/pilot-mutated-repos
+   ```
+4. Commit each generated `/tmp/pilot-mutated-repos/<case_id>` tree as a local git repo and execute `SandboxClaimRunner` (configured with `configure_job(repo=RepoRef(...), job_id=..., runs_root=...)` until Member C wires `configure_job` into `mesh.eval.harness`), then inspect `verdict`, `reason_code`, `delta`, `traceback`, and Docker cleanup.
+
+### Five-Repository Pilot Verification Plan (Pending Real-Repo Execution in VM)
+Select 5 small/medium CPU-feasible public arXiv ML/CS repositories (no GPU-only workloads) covering distinct Stage 2 paths:
+1. **Repo 1 (`requirements.txt`, regex output, fixed seed, `deterministic=true`)**: Verify uncached vs cached Phase A proxy install, `MATCH_WITHIN_TOLERANCE`, `n_runs=1`, and `pip_freeze` recording.
+2. **Repo 2 (`pyproject.toml`, `n_runs>=3`, `deterministic=false`)**: Verify PEP 621/Poetry `pyproject.toml` detection, Attempt 0 cache population + Attempts 1–2 cache hits, multi-run aggregation (`measured_runs`, `delta`).
+3. **Repo 3 (`setup.py` + `jsonpath` or `csv_cell` metric output)**: Verify AST-only static inspection (no host execution), Phase A package build in container, and structured output parsing.
+4. **Repo 4 (external Hugging Face / GitHub release asset artifact + SHA-256 check)**: Verify Phase A allowlisted artifact prefetch, `/cache/.manifest.json` integrity, `/cache` read-only mount in Phase B (`HF_HUB_OFFLINE=1`), and cache reuse.
+5. **Repo 5 (controlled failure / timeout / mutated pair)**: Apply the 8 seeded mutations on 1 pilot repo (`control`, `table_within`, `table_beyond`, `dep_pin_removed`, `flag_renamed`, `seed_split`, `private_dataset`, `timeout`) to verify end-to-end confusion matrix, traceback preservation, and zero Docker resource leaks.
+
+**Pilot exit criteria**: All 5 pilot runs + 8 mutated pilot checks complete cleanly in the isolated VM, zero `mesh.job_id` or `mesh-phase-b-*` Docker leftovers remain, Phase A proxy works for all declared dependencies, and host `cache_dir` shows measurable cache hits on repeat attempts without cross-project contamination.

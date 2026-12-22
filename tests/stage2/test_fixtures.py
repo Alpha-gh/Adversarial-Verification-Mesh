@@ -77,3 +77,20 @@ def test_toy_noreqs_checkout_and_envdetect(tmp_path: Path) -> None:
     assert plan.detected_files == ()
     assert plan.python_version == "3.10"
     assert plan.unsupported_python is False
+
+
+def test_toy_phase_a_proxy_checkout_and_envdetect(tmp_path: Path) -> None:
+    src, sha = _make_git_repo_from_fixture("toy_phase_a_proxy", tmp_path / "src")
+    dst = tmp_path / "dst" / "toy_phase_a_proxy"
+    res = checkout_repo(src, sha, dst)
+    assert res.commit_sha == sha
+    eval_src = (dst / "eval.py").read_text(encoding="utf-8")
+    assert "/.dockerenv" in eval_src
+    assert "/run/.containerenv" in eval_src
+
+    plan = detect_env(dst)
+    assert plan.strategy == "requirements"
+    assert plan.primary_file == "requirements.txt"
+    assert plan.dependencies == ("typing-extensions==4.12.2",)
+    assert plan.python_version == "3.10"
+    assert plan.unsupported_python is False

@@ -3,6 +3,18 @@
 
 """Stage 2 sandbox runner host-side utilities."""
 
+from .cache import (
+    CACHE_SCHEMA_VERSION,
+    DEFAULT_CACHE_MAX_BYTES,
+    DEFAULT_CACHE_MAX_ENTRIES,
+    CacheCorruptionError,
+    CacheEntry,
+    CacheError,
+    CacheKeyInputs,
+    CachePruneStats,
+    DependencyCache,
+    compute_cache_key,
+)
 from .checkout import (
     DEFAULT_MAX_SIZE_BYTES,
     DEFAULT_TIMEOUT_SECONDS,
@@ -64,6 +76,9 @@ from .sandbox import (
 
 __all__ = [
     "BASE_IMAGE_MAP",
+    "CACHE_SCHEMA_VERSION",
+    "DEFAULT_CACHE_MAX_BYTES",
+    "DEFAULT_CACHE_MAX_ENTRIES",
     "DEFAULT_CUBLAS_WORKSPACE_CONFIG",
     "DEFAULT_MAX_OUTPUT_BYTES",
     "DEFAULT_MAX_SIZE_BYTES",
@@ -81,11 +96,17 @@ __all__ = [
     "SANDBOX_USER",
     "SUPPORTED_PYTHON_VERSIONS",
     "ArtifactSpec",
+    "CacheCorruptionError",
+    "CacheEntry",
+    "CacheError",
+    "CacheKeyInputs",
+    "CachePruneStats",
     "CheckoutError",
     "CheckoutResult",
     "CheckoutTimeoutError",
     "ConfigValidationError",
     "ContainerConfig",
+    "DependencyCache",
     "DisallowedArtifactUrlError",
     "InstallPlan",
     "InstallStrategy",
@@ -106,6 +127,7 @@ __all__ = [
     "UnsupportedEnvironmentError",
     "build_sandbox_plan",
     "checkout_repo",
+    "compute_cache_key",
     "detect_env",
     "is_allowlisted_url",
     "run_in_sandbox",

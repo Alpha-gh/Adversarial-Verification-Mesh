@@ -441,11 +441,22 @@ def _parse_csv_pattern(pattern: str) -> tuple[int, int | str, str, bool]:
         obj = json.loads(stripped)
         if not isinstance(obj, dict):
             raise ValueError("csv_cell JSON pattern must be an object")
-        row = int(obj.get("row", 0))
+        raw_row = obj.get("row", 0)
+        if isinstance(raw_row, bool) or not isinstance(raw_row, int):
+            raise ValueError("csv_cell JSON 'row' must be an integer")
+        row = raw_row
         raw_col = obj.get("column", 0)
-        column: int | str = raw_col if isinstance(raw_col, int) else str(raw_col)
-        delimiter = str(obj.get("delimiter", ","))
-        has_header = bool(obj.get("has_header", True))
+        if isinstance(raw_col, bool) or not isinstance(raw_col, (int, str)):
+            raise ValueError("csv_cell JSON 'column' must be an int or string")
+        column: int | str = raw_col
+        raw_delim = obj.get("delimiter", ",")
+        if not isinstance(raw_delim, str):
+            raise ValueError("csv_cell JSON 'delimiter' must be a string")
+        delimiter = raw_delim
+        raw_header = obj.get("has_header", True)
+        if not isinstance(raw_header, bool):
+            raise ValueError("csv_cell JSON 'has_header' must be a boolean")
+        has_header = raw_header
         return row, column, delimiter, has_header
 
     if ":" in stripped:

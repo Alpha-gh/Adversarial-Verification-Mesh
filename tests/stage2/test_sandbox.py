@@ -49,13 +49,21 @@ from mesh.runner.sandbox import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _tar_bytes_for_file(arcname: str, data: bytes) -> bytes:
+def _tar_bytes_for_mapping(entries: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tf:
-        info = tarfile.TarInfo(name=arcname)
-        info.size = len(data)
-        tf.addfile(info, io.BytesIO(data))
+        for arcname, data in sorted(entries.items()):
+            info = tarfile.TarInfo(name=arcname)
+            info.size = len(data)
+            info.mode = 0o644
+            info.uid = 10001
+            info.gid = 10001
+            tf.addfile(info, io.BytesIO(data))
     return buf.getvalue()
+
+
+def _tar_bytes_for_file(arcname: str, data: bytes) -> bytes:
+    return _tar_bytes_for_mapping({arcname: data})
 
 
 def _bind_sdk(sdk_callable: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -238,16 +246,43 @@ class FakeContainer:
 
     def put_archive(self, *args: Any, **kwargs: Any) -> bool:
         bound = _bind_sdk(Container.put_archive, *args, **kwargs)
-        self.archives_put.append((bound["path"], bound["data"]))
+        dest_root = str(bound["path"]).rstrip("/") or "/"
+        raw_arg = bound["data"]
+        data = bytes(raw_arg.read()) if hasattr(raw_arg, "read") else bytes(raw_arg)
+        self.archives_put.append((bound["path"], data))
+        with contextlib.suppress(tarfile.TarError, EOFError, OSError), tarfile.open(
+            fileobj=io.BytesIO(data), mode="r:*"
+        ) as tf:
+            for member in tf.getmembers():
+                if not member.isreg():
+                    continue
+                extracted = tf.extractfile(member)
+                payload = extracted.read() if extracted is not None else b""
+                rel = member.name.removeprefix("./")
+                if not rel:
+                    continue
+                full_path = f"/{rel}" if dest_root == "/" else f"{dest_root}/{rel}"
+                self.files_out[full_path] = payload
         return True
 
     def get_archive(self, *args: Any, **kwargs: Any) -> tuple[list[bytes], dict[str, Any]]:
         bound = _bind_sdk(Container.get_archive, *args, **kwargs)
         path = bound["path"]
-        if path not in self.files_out:
-            raise NotFound(f"not found: {path}")
-        tar_data = _tar_bytes_for_file(Path(path).name, self.files_out[path])
-        return [tar_data], {"name": Path(path).name, "size": len(self.files_out[path])}
+        if path in self.files_out:
+            tar_data = _tar_bytes_for_file(Path(path).name, self.files_out[path])
+            return [tar_data], {"name": Path(path).name, "size": len(self.files_out[path])}
+        norm = path.rstrip("/")
+        prefix = f"{norm}/"
+        leaf = Path(norm).name or "root"
+        dir_entries: dict[str, bytes] = {}
+        for k, v in self.files_out.items():
+            if k.startswith(prefix):
+                rel = k[len(prefix) :]
+                dir_entries[f"{leaf}/{rel}"] = v
+        if dir_entries:
+            tar_data = _tar_bytes_for_mapping(dir_entries)
+            return [tar_data], {"name": leaf, "size": len(tar_data)}
+        raise NotFound(f"not found: {path}")
 
     def start(self, *args: Any, **kwargs: Any) -> None:
         _bind_sdk(APIClient.start, self.id, *args, **kwargs)

@@ -11,13 +11,14 @@ import json
 import os
 import re
 import tarfile
+import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import IO, Any, Literal
 from urllib.parse import unquote, urlsplit
 
 import docker
@@ -25,6 +26,15 @@ import requests
 from docker.errors import APIError, DockerException, ImageNotFound, NotFound
 from docker.types import Mount
 
+from .cache import (
+    DEFAULT_CACHE_MAX_BYTES,
+    DEFAULT_CACHE_MAX_ENTRIES,
+    CacheCorruptionError,
+    CacheError,
+    DependencyCache,
+    compute_cache_key,
+    default_platform_tag,
+)
 from .envdetect import SUPPORTED_PYTHON_VERSIONS, InstallPlan, detect_env
 
 SANDBOX_UID = 10001
@@ -253,6 +263,9 @@ class SandboxConfig:
     extra_env: dict[str, str] = field(default_factory=dict)
     cache_dir: Path | None = None
     allowlist_hosts: tuple[str, ...] = EGRESS_ALLOWLIST_DOMAINS
+    cache_enabled: bool = True
+    cache_max_bytes: int = DEFAULT_CACHE_MAX_BYTES
+    cache_max_entries: int = DEFAULT_CACHE_MAX_ENTRIES
 
 
 @dataclass(frozen=True)
@@ -309,6 +322,8 @@ class SandboxResult:
     plan: SandboxPlan
     image_digest: str | None = None
     oom_killed: bool = False
+    cache_hit: bool = False
+    cache_key: str | None = None
 
 def _validate_segment(value: str, label: str) -> str:
     if not isinstance(value, str) or not value or value in {".", ".."}:
@@ -623,6 +638,10 @@ def build_sandbox_plan(
         raise ConfigValidationError("Timeouts must be positive")
     if cfg.max_output_bytes <= 0:
         raise ConfigValidationError("max_output_bytes must be positive")
+    if cfg.cache_max_bytes <= 0:
+        raise ConfigValidationError("cache_max_bytes must be positive")
+    if cfg.cache_max_entries <= 0:
+        raise ConfigValidationError("cache_max_entries must be positive")
 
     resolved_repo = Path(repo_dir).expanduser().resolve()
     if not resolved_repo.is_dir():
@@ -820,6 +839,39 @@ def _build_repo_tar(repo_dir: Path) -> bytes:
                 with file_path.open("rb") as fh:
                     tf.addfile(info, fh)
     return buf.getvalue()
+
+
+_ARCHIVE_SPOOL_BYTES = 4 * 1024 * 1024
+_MAX_TAR_STREAM_BYTES = 2 * 1024 * 1024 * 1024
+
+
+@contextlib.contextmanager
+def _stream_archive_to_spool(
+    container: Any,
+    container_path: str,
+) -> Iterator[IO[bytes] | None]:
+    try:
+        chunks, _ = container.get_archive(container_path)
+    except NotFound:
+        yield None
+        return
+    with tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES, mode="w+b") as spool:
+        total = 0
+        for chunk in chunks:
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > _MAX_TAR_STREAM_BYTES:
+                raise CacheCorruptionError(
+                    f"Container archive {container_path!r} exceeds size limit "
+                    f"{_MAX_TAR_STREAM_BYTES}"
+                )
+            spool.write(chunk)
+        if total == 0:
+            yield None
+            return
+        spool.seek(0)
+        yield spool
 
 
 def _extract_archive_bytes(container: Any, container_path: str) -> bytes | None:
@@ -1325,6 +1377,92 @@ def _cleanup_docker_resources(
     created_volumes.clear()
 
 
+def _recreate_cache_volume(
+    client: Any,
+    *,
+    cache_volume: str,
+    labels: dict[str, str],
+    created_volumes: list[Any],
+) -> None:
+    for vol in list(created_volumes):
+        if getattr(vol, "name", None) == cache_volume:
+            with contextlib.suppress(NotFound, APIError, DockerException):
+                vol.remove(force=True)
+            created_volumes.remove(vol)
+    created_volumes.append(client.volumes.create(name=cache_volume, labels=labels))
+
+
+def _resolve_base_image_info(client: Any, image_name: str) -> tuple[str, str]:
+    image_digest = image_name
+    platform_tag = default_platform_tag()
+    with contextlib.suppress(Exception):
+        img_obj = client.images.get(image_name)
+        attrs = getattr(img_obj, "attrs", None) or {}
+        repo_digests = attrs.get("RepoDigests") or []
+        if isinstance(repo_digests, list) and repo_digests:
+            first_digest = str(repo_digests[0])
+            image_digest = (
+                first_digest.split("@", 1)[1] if "@" in first_digest else first_digest
+            )
+        elif getattr(img_obj, "id", None):
+            image_digest = str(img_obj.id)
+        img_os = attrs.get("Os")
+        img_arch = attrs.get("Architecture")
+        if isinstance(img_os, str) or isinstance(img_arch, str):
+            platform_tag = default_platform_tag(
+                image_os=img_os if isinstance(img_os, str) else None,
+                image_arch=img_arch if isinstance(img_arch, str) else None,
+            )
+    return image_digest, platform_tag
+
+
+def _restore_cached_phase_b_image(
+    client: Any,
+    *,
+    plan: SandboxPlan,
+    cache_entry: Any,
+    labels: dict[str, str],
+    created_containers: list[Any],
+) -> str:
+    restore_config = ContainerConfig(
+        name=f"mesh-cache-restore-{plan.run_id}",
+        image=plan.phase_a_config.image,
+        command=("/bin/true",),
+        working_dir="/repo",
+        user=SANDBOX_USER,
+        network_mode="none",
+        read_only=False,
+        tmpfs={},
+        cap_drop=("ALL",),
+        security_opt=("no-new-privileges:true",),
+        mounts=(
+            MountSpec(
+                target="/cache",
+                source=plan.cache_volume,
+                mount_type="volume",
+                read_only=False,
+            ),
+        ),
+        environment={},
+        resources=ResourceLimits(),
+        labels={**labels, "mesh.phase": "cache_restore"},
+    )
+    _validate_mounts_common(restore_config.mounts)
+    restore_container = client.containers.create(**restore_config.to_docker_kwargs())
+    created_containers.append(restore_container)
+    try:
+        with cache_entry.open_venv_tar() as venv_stream:
+            restore_container.put_archive("/opt/venv", venv_stream)
+        with cache_entry.open_cache_tar() as cache_stream:
+            if cache_stream is not None:
+                restore_container.put_archive("/cache", cache_stream)
+        repo_tag, tag_part = plan.phase_b_image_tag.rsplit(":", 1)
+        restore_container.commit(repository=repo_tag, tag=tag_part)
+        return plan.phase_b_image_tag
+    finally:
+        _remove_container_now(restore_container, created_containers)
+
+
 def run_in_sandbox(
     repo_dir: str | Path,
     argv: Sequence[str],
@@ -1338,8 +1476,11 @@ def run_in_sandbox(
     docker_client: Any | None = None,
     event_callback: Callable[[str, dict[str, Any]], None] | None = None,
     sample_interval_seconds: float = 2.0,
+    repo_revision: str | None = None,
+    repo_source: str | None = None,
 ) -> SandboxResult:
     """Execute a claim inside the hardened two-phase Docker sandbox."""
+    cfg = config or SandboxConfig()
     resolved_repo = Path(repo_dir).expanduser().resolve()
     plan = build_sandbox_plan(
         resolved_repo,
@@ -1348,7 +1489,7 @@ def run_in_sandbox(
         claim=claim,
         attempt=attempt,
         artifacts=artifacts,
-        config=config,
+        config=cfg,
         install_plan=install_plan,
     )
 
@@ -1422,98 +1563,220 @@ def run_in_sandbox(
 
         _emit_event("claim_started", {"argv": list(argv)})
 
-        # Phase A: dependency install + artifact prefetch on internal network via allowlist proxy
-        _write_status(status_path, _status_payload("phase_a", "running"))
-        _emit_event("phase_started", {"phase": "A_install", "network": "allowlist"})
-        egress_net, proxy_container = _start_egress_proxy(
-            client,
-            network_spec=plan.egress_network,
-            labels=vol_labels,
-            created_networks=created_networks,
-            created_containers=created_containers,
+        image_digest, platform_tag = _resolve_base_image_info(client, plan.phase_a_config.image)
+        cache_eligible = (
+            cfg.cache_enabled
+            and cfg.cache_dir is not None
+            and (plan.install_plan.strategy != "none" or bool(plan.artifacts))
         )
+        cache_mgr: DependencyCache | None = None
+        cache_key: str | None = None
+        cache_inputs: Any = None
+        cache_entry: Any = None
+        if cache_eligible and cfg.cache_dir is not None:
+            with contextlib.suppress(CacheError, OSError):
+                cache_mgr = DependencyCache(
+                    cfg.cache_dir,
+                    max_bytes=cfg.cache_max_bytes,
+                    max_entries=cfg.cache_max_entries,
+                )
+                validated_artifact_tuples = tuple(
+                    (
+                        *validate_artifact_spec(spec, allowlist_domains=cfg.allowlist_hosts),
+                        spec.sha256,
+                    )
+                    for spec in plan.artifacts
+                )
+                cache_key, cache_inputs = compute_cache_key(
+                    repo_dir=resolved_repo,
+                    install_plan=plan.install_plan,
+                    base_image=plan.phase_a_config.image,
+                    base_image_digest=image_digest,
+                    artifacts=validated_artifact_tuples,
+                    allowlist_hosts=cfg.allowlist_hosts,
+                    repo_revision=repo_revision,
+                    repo_source=repo_source,
+                    platform_tag=platform_tag,
+                )
+                cache_entry = cache_mgr.lookup(cache_key, expected_inputs=cache_inputs)
 
-        phase_a_container = client.containers.create(**plan.phase_a_config.to_docker_kwargs())
-        created_containers.append(phase_a_container)
+        cache_hit = False
+        phase_a_wall_time = 0.0
+        pip_freeze: tuple[str, ...] = ()
+        artifact_hashes: dict[str, str] = {}
 
-        phase_a_outcome = _stream_and_wait_container(
-            phase_a_container,
-            stdout_path=phase_a_stdout_path,
-            stderr_path=phase_a_stderr_path,
-            timeout_seconds=plan.phase_a_timeout_seconds,
-            max_output_bytes=plan.max_output_bytes,
-        )
+        if cache_entry is not None and cache_key is not None:
+            _write_status(
+                status_path,
+                _status_payload("phase_a", "cache_hit", cache_key=cache_key),
+            )
+            try:
+                committed_image_tag = _restore_cached_phase_b_image(
+                    client,
+                    plan=plan,
+                    cache_entry=cache_entry,
+                    labels=vol_labels,
+                    created_containers=created_containers,
+                )
+                pip_freeze = cache_entry.pip_freeze
+                artifact_hashes = dict(cache_entry.artifact_hashes)
+                pip_freeze_path.write_text(
+                    "\n".join(pip_freeze) + ("\n" if pip_freeze else ""),
+                    encoding="utf-8",
+                )
+                artifact_hashes_path.write_text(
+                    json.dumps(cache_entry.artifact_manifest, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                phase_a_stdout_path.write_text(
+                    f"[phase_a] cache hit {cache_key}; skipped proxy install/prefetch\n",
+                    encoding="utf-8",
+                )
+                _emit_event(
+                    "phase_started",
+                    {"phase": "A_install", "network": "cache", "cache_hit": True},
+                )
+                cache_hit = True
+            except (CacheCorruptionError, CacheError):
+                if committed_image_tag is not None:
+                    with contextlib.suppress(ImageNotFound, NotFound, APIError, DockerException):
+                        client.images.remove(image=committed_image_tag, force=True)
+                    committed_image_tag = None
+                _recreate_cache_volume(
+                    client,
+                    cache_volume=plan.cache_volume,
+                    labels=vol_labels,
+                    created_volumes=created_volumes,
+                )
+                if cache_mgr is not None:
+                    with contextlib.suppress(CacheError, OSError):
+                        cache_mgr.invalidate(cache_key)
+                cache_entry = None
+            except (APIError, DockerException, OSError):
+                if committed_image_tag is not None:
+                    with contextlib.suppress(ImageNotFound, NotFound, APIError, DockerException):
+                        client.images.remove(image=committed_image_tag, force=True)
+                    committed_image_tag = None
+                _recreate_cache_volume(
+                    client,
+                    cache_volume=plan.cache_volume,
+                    labels=vol_labels,
+                    created_volumes=created_volumes,
+                )
+                cache_entry = None
 
-        if phase_a_outcome.timed_out:
-            final_outcome = "timed_out"
-            final_reason = "phase_a_timeout"
-            final_exit_code = phase_a_outcome.exit_code
-            final_timed_out = True
-            raise PhaseAFailedError(
-                f"Phase A timed out after {plan.phase_a_timeout_seconds}s",
-                exit_code=phase_a_outcome.exit_code,
-                timed_out=True,
-                wall_time_seconds=phase_a_outcome.wall_time_seconds,
-                peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+        if not cache_hit:
+            # Phase A: dependency install + artifact prefetch via allowlist proxy
+            _write_status(status_path, _status_payload("phase_a", "running"))
+            _emit_event("phase_started", {"phase": "A_install", "network": "allowlist"})
+            egress_net, proxy_container = _start_egress_proxy(
+                client,
+                network_spec=plan.egress_network,
+                labels=vol_labels,
+                created_networks=created_networks,
+                created_containers=created_containers,
+            )
+
+            phase_a_container = client.containers.create(**plan.phase_a_config.to_docker_kwargs())
+            created_containers.append(phase_a_container)
+
+            phase_a_outcome = _stream_and_wait_container(
+                phase_a_container,
                 stdout_path=phase_a_stdout_path,
                 stderr_path=phase_a_stderr_path,
-                install_plan=plan.install_plan,
+                timeout_seconds=plan.phase_a_timeout_seconds,
+                max_output_bytes=plan.max_output_bytes,
             )
-        if phase_a_outcome.output_limit_exceeded:
-            final_outcome = "failed"
-            final_reason = "phase_a_output_limit_exceeded"
-            final_exit_code = phase_a_outcome.exit_code
-            final_output_limit_exceeded = True
-            raise PhaseAFailedError(
-                "Phase A exceeded output size limit",
-                exit_code=phase_a_outcome.exit_code,
-                output_limit_exceeded=True,
-                wall_time_seconds=phase_a_outcome.wall_time_seconds,
-                peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
-                stdout_path=phase_a_stdout_path,
-                stderr_path=phase_a_stderr_path,
-                install_plan=plan.install_plan,
+            phase_a_wall_time = phase_a_outcome.wall_time_seconds
+
+            if phase_a_outcome.timed_out:
+                final_outcome = "timed_out"
+                final_reason = "phase_a_timeout"
+                final_exit_code = phase_a_outcome.exit_code
+                final_timed_out = True
+                raise PhaseAFailedError(
+                    f"Phase A timed out after {plan.phase_a_timeout_seconds}s",
+                    exit_code=phase_a_outcome.exit_code,
+                    timed_out=True,
+                    wall_time_seconds=phase_a_outcome.wall_time_seconds,
+                    peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+                    stdout_path=phase_a_stdout_path,
+                    stderr_path=phase_a_stderr_path,
+                    install_plan=plan.install_plan,
+                )
+            if phase_a_outcome.output_limit_exceeded:
+                final_outcome = "failed"
+                final_reason = "phase_a_output_limit_exceeded"
+                final_exit_code = phase_a_outcome.exit_code
+                final_output_limit_exceeded = True
+                raise PhaseAFailedError(
+                    "Phase A exceeded output size limit",
+                    exit_code=phase_a_outcome.exit_code,
+                    output_limit_exceeded=True,
+                    wall_time_seconds=phase_a_outcome.wall_time_seconds,
+                    peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+                    stdout_path=phase_a_stdout_path,
+                    stderr_path=phase_a_stderr_path,
+                    install_plan=plan.install_plan,
+                )
+            if phase_a_outcome.exit_code != 0:
+                final_outcome = "failed"
+                final_reason = "phase_a_error"
+                final_exit_code = phase_a_outcome.exit_code
+                raise PhaseAFailedError(
+                    f"Phase A exited with code {phase_a_outcome.exit_code}",
+                    exit_code=phase_a_outcome.exit_code,
+                    wall_time_seconds=phase_a_outcome.wall_time_seconds,
+                    peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
+                    stdout_path=phase_a_stdout_path,
+                    stderr_path=phase_a_stderr_path,
+                    install_plan=plan.install_plan,
+                )
+
+            freeze_raw = _extract_archive_bytes(phase_a_container, "/opt/venv/.mesh_pip_freeze.txt")
+            freeze_text = (
+                freeze_raw.decode("utf-8", errors="replace") if freeze_raw is not None else ""
             )
-        if phase_a_outcome.exit_code != 0:
-            final_outcome = "failed"
-            final_reason = "phase_a_error"
-            final_exit_code = phase_a_outcome.exit_code
-            raise PhaseAFailedError(
-                f"Phase A exited with code {phase_a_outcome.exit_code}",
-                exit_code=phase_a_outcome.exit_code,
-                wall_time_seconds=phase_a_outcome.wall_time_seconds,
-                peak_memory_bytes=phase_a_outcome.peak_memory_bytes,
-                stdout_path=phase_a_stdout_path,
-                stderr_path=phase_a_stderr_path,
-                install_plan=plan.install_plan,
+            pip_freeze_path.write_text(freeze_text, encoding="utf-8")
+            pip_freeze = tuple(line for line in freeze_text.splitlines() if line.strip())
+
+            manifest_raw = _extract_archive_bytes(phase_a_container, "/cache/.manifest.json")
+            manifest_obj: dict[str, Any] = {}
+            if manifest_raw:
+                manifest_obj = json.loads(manifest_raw.decode("utf-8"))
+            artifact_hashes = {
+                rel: str(entry["sha256"])
+                for rel, entry in manifest_obj.items()
+                if isinstance(entry, dict) and "sha256" in entry
+            }
+            artifact_hashes_path.write_text(
+                json.dumps(manifest_obj, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
             )
 
-        freeze_raw = _extract_archive_bytes(phase_a_container, "/opt/venv/.mesh_pip_freeze.txt")
-        freeze_text = freeze_raw.decode("utf-8", errors="replace") if freeze_raw is not None else ""
-        pip_freeze_path.write_text(freeze_text, encoding="utf-8")
-        pip_freeze = tuple(line for line in freeze_text.splitlines() if line.strip())
+            if cache_mgr is not None and cache_key is not None and cache_inputs is not None:
+                with (
+                    contextlib.suppress(CacheError, OSError),
+                    _stream_archive_to_spool(phase_a_container, "/opt/venv") as raw_venv_stream,
+                    _stream_archive_to_spool(phase_a_container, "/cache") as raw_cache_stream,
+                ):
+                    if raw_venv_stream is not None:
+                        cache_mgr.store(
+                            cache_key,
+                            cache_inputs,
+                            raw_venv_tar=raw_venv_stream,
+                            raw_cache_tar=raw_cache_stream,
+                            pip_freeze=pip_freeze,
+                            artifact_manifest=manifest_obj,
+                        )
 
-        manifest_raw = _extract_archive_bytes(phase_a_container, "/cache/.manifest.json")
-        manifest_obj: dict[str, Any] = {}
-        if manifest_raw:
-            manifest_obj = json.loads(manifest_raw.decode("utf-8"))
-        artifact_hashes: dict[str, str] = {
-            rel: str(entry["sha256"])
-            for rel, entry in manifest_obj.items()
-            if isinstance(entry, dict) and "sha256" in entry
-        }
-        artifact_hashes_path.write_text(
-            json.dumps(manifest_obj, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+            repo_tag, tag_part = plan.phase_b_image_tag.rsplit(":", 1)
+            phase_a_container.commit(repository=repo_tag, tag=tag_part)
+            committed_image_tag = plan.phase_b_image_tag
 
-        repo_tag, tag_part = plan.phase_b_image_tag.rsplit(":", 1)
-        phase_a_container.commit(repository=repo_tag, tag=tag_part)
-        committed_image_tag = plan.phase_b_image_tag
-
-        _remove_container_now(phase_a_container, created_containers)
-        _remove_container_now(proxy_container, created_containers)
-        _remove_network_now(egress_net, created_networks)
+            _remove_container_now(phase_a_container, created_containers)
+            _remove_container_now(proxy_container, created_containers)
+            _remove_network_now(egress_net, created_networks)
 
         # Phase B: offline, hardened claim execution
         _write_status(status_path, _status_payload("phase_b", "running"))
@@ -1551,19 +1814,6 @@ def run_in_sandbox(
         final_wall_time = phase_b_outcome.wall_time_seconds
         final_peak_memory = phase_b_outcome.peak_memory_bytes
 
-        image_digest: str | None = plan.phase_a_config.image
-        with contextlib.suppress(Exception):
-            img_obj = client.images.get(plan.phase_a_config.image)
-            attrs = getattr(img_obj, "attrs", None) or {}
-            repo_digests = attrs.get("RepoDigests") or []
-            if isinstance(repo_digests, list) and repo_digests:
-                first_digest = str(repo_digests[0])
-                image_digest = (
-                    first_digest.split("@", 1)[1] if "@" in first_digest else first_digest
-                )
-            elif getattr(img_obj, "id", None):
-                image_digest = str(img_obj.id)
-
         oom_killed = False
         with contextlib.suppress(Exception):
             phase_b_container.reload()
@@ -1580,7 +1830,7 @@ def run_in_sandbox(
             output_limit_exceeded=phase_b_outcome.output_limit_exceeded,
             failure_reason=failure_reason,
             wall_time_seconds=phase_b_outcome.wall_time_seconds,
-            phase_a_wall_time_seconds=phase_a_outcome.wall_time_seconds,
+            phase_a_wall_time_seconds=phase_a_wall_time,
             peak_memory_bytes=phase_b_outcome.peak_memory_bytes,
             stdout_path=stdout_path,
             stderr_path=stderr_path,
@@ -1599,6 +1849,8 @@ def run_in_sandbox(
             plan=plan,
             image_digest=image_digest,
             oom_killed=oom_killed,
+            cache_hit=cache_hit,
+            cache_key=cache_key,
         )
     finally:
         with contextlib.suppress(OSError):

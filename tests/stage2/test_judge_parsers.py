@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from mesh.contracts import OutputKind, OutputSpec
 from mesh.judge.parsers import (
     DEFAULT_MAX_INPUT_LENGTH,
     DEFAULT_MAX_PATTERN_LENGTH,
     extract_csv_cell,
     extract_jsonpath,
     extract_regex,
+    parse_output_spec,
 )
 
 
@@ -127,3 +129,55 @@ def test_extract_csv_cell_missing_and_errors() -> None:
     assert extract_csv_cell(csv_text, delimiter="::").status == "error"
     assert extract_csv_cell("a,b\n1,nope\n", row=0, column="b").status == "error"
     assert extract_csv_cell("a" * (DEFAULT_MAX_INPUT_LENGTH + 1)).status == "error"
+
+
+def test_parse_output_spec_csv_cell_patterns_and_type_guards() -> None:
+    csv_text = "epoch,train_acc,test_acc\n1,0.80,0.75\n2,0.92,0.864\n"
+
+    res_row_col = parse_output_spec(
+        OutputSpec(kind=OutputKind.CSV_CELL, pattern="-1:test_acc"),
+        csv_text,
+    )
+    assert res_row_col.is_found and res_row_col.value == pytest.approx(0.864)
+
+    res_col_only = parse_output_spec(
+        OutputSpec(kind=OutputKind.CSV_CELL, pattern="train_acc"),
+        csv_text,
+    )
+    assert res_col_only.is_found and res_col_only.value == pytest.approx(0.80)
+
+    tsv_text = "0.5\t0.912\n"
+    res_json = parse_output_spec(
+        OutputSpec(
+            kind=OutputKind.CSV_CELL,
+            pattern='{"row": 0, "column": 1, "delimiter": "\\t", "has_header": false}',
+        ),
+        tsv_text,
+    )
+    assert res_json.is_found and res_json.value == pytest.approx(0.912)
+
+    # Boolean / string-bool type confusion is rejected cleanly
+    assert (
+        parse_output_spec(
+            OutputSpec(kind=OutputKind.CSV_CELL, pattern='{"row": true, "column": "test_acc"}'),
+            csv_text,
+        ).status
+        == "error"
+    )
+    assert (
+        parse_output_spec(
+            OutputSpec(kind=OutputKind.CSV_CELL, pattern='{"row": 0, "column": false}'),
+            csv_text,
+        ).status
+        == "error"
+    )
+    assert (
+        parse_output_spec(
+            OutputSpec(
+                kind=OutputKind.CSV_CELL,
+                pattern='{"row": 0, "column": 0, "has_header": "false"}',
+            ),
+            csv_text,
+        ).status
+        == "error"
+    )

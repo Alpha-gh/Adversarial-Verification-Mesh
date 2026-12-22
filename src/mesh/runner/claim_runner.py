@@ -259,6 +259,9 @@ class SandboxClaimRunner:
             extra_env=dict(base.extra_env),
             cache_dir=Path(run_config.cache_dir),
             allowlist_hosts=tuple(run_config.allowlist_hosts),
+            cache_enabled=base.cache_enabled,
+            cache_max_bytes=base.cache_max_bytes,
+            cache_max_entries=base.cache_max_entries,
         )
 
     def _unconfigured_env(self, commit: str = "none") -> EnvSnapshot:
@@ -493,6 +496,10 @@ class SandboxClaimRunner:
                     sandbox_kwargs["event_callback"] = _sandbox_event_callback
                 if _accepts_kwarg(self._sandbox_fn, "sample_interval_seconds"):
                     sandbox_kwargs["sample_interval_seconds"] = self._sample_interval_seconds
+                if _accepts_kwarg(self._sandbox_fn, "repo_revision"):
+                    sandbox_kwargs["repo_revision"] = checkout_res.commit_sha
+                if _accepts_kwarg(self._sandbox_fn, "repo_source"):
+                    sandbox_kwargs["repo_source"] = repo.url
 
                 try:
                     result = self._sandbox_fn(

@@ -295,17 +295,13 @@ class GeminiLLMClient:
     def _check_budget(self) -> None:
         max_tokens = self._settings.max_tokens
         if max_tokens is not None and self._total_tokens >= max_tokens:
-            msg = (
-                f"Per-job token cap exceeded before call "
-                f"({self._total_tokens} >= {max_tokens})."
-            )
+            msg = f"Per-job token cap exceeded before call ({self._total_tokens} >= {max_tokens})."
             raise TokenCapExceededError(msg)
 
         max_cost = self._settings.max_cost
         if max_cost is not None and self._total_cost >= max_cost:
             msg = (
-                f"Per-job cost cap exceeded before call "
-                f"({self._total_cost:.6f} >= {max_cost:.6f})."
+                f"Per-job cost cap exceeded before call ({self._total_cost:.6f} >= {max_cost:.6f})."
             )
             raise CostCapExceededError(msg)
 

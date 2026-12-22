@@ -28,9 +28,7 @@ MAX_TITLE_LENGTH = 200
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _WHITESPACE_RE = re.compile(r"\s+")
-_SKIP_TITLE_LINE_RE = re.compile(
-    r"^(?:arxiv:|https?://|doi:|page\s+\d+|\d+$)", re.IGNORECASE
-)
+_SKIP_TITLE_LINE_RE = re.compile(r"^(?:arxiv:|https?://|doi:|page\s+\d+|\d+$)", re.IGNORECASE)
 _CLEAN_ENV_ALLOWLIST = (
     "PATH",
     "SYSTEMROOT",
@@ -223,10 +221,7 @@ def _validate_and_hash_file(
             msg = "Supplied source_sha256 is not a valid 64-character hex digest."
             raise PdfHashMismatchError(msg)
         if digest != cleaned_expected:
-            msg = (
-                f"PDF SHA-256 mismatch: expected {cleaned_expected}, "
-                f"computed {digest}."
-            )
+            msg = f"PDF SHA-256 mismatch: expected {cleaned_expected}, computed {digest}."
             raise PdfHashMismatchError(msg)
 
     return path.resolve(), digest, total_read

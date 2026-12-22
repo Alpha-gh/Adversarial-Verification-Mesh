@@ -39,9 +39,7 @@ def _extract_caption_for_page(page: Any, table_index: int) -> str | None:
     except (AttributeError, ValueError, RuntimeError):
         return None
     matches = [
-        line.strip()
-        for line in text.splitlines()
-        if _CAPTION_LINE_RE.match(line) is not None
+        line.strip() for line in text.splitlines() if _CAPTION_LINE_RE.match(line) is not None
     ]
     if not matches:
         return None
@@ -65,9 +63,7 @@ def _detect_cell_bold(page: Any, bbox: tuple[float, float, float, float] | None)
             matching_fonts.append(str(ch.get("fontname", "")))
     if not matching_fonts:
         return False
-    bold_count = sum(
-        1 for font in matching_fonts if "bold" in font.lower() or font.endswith("-B")
-    )
+    bold_count = sum(1 for font in matching_fonts if "bold" in font.lower() or font.endswith("-B"))
     return bold_count > len(matching_fonts) / 2
 
 

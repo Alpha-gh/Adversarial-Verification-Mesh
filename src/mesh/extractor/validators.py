@@ -252,11 +252,7 @@ def validate_grounding(
         else ""
     )
     row_label = row_cells[0].text if row_cells else ""
-    is_percent = (
-        cell.is_percent
-        or "%" in col_label
-        or "%" in cell.provenance.raw_text
-    )
+    is_percent = cell.is_percent or "%" in col_label or "%" in cell.provenance.raw_text
 
     if is_percent:
         cell_unit = "percent"
@@ -707,9 +703,7 @@ def dedupe_and_select_top(
             )
 
     unique_claims = list(by_id.values())
-    unique_claims.sort(
-        key=lambda c: (estimate_run_cost(c), -c.provenance.confidence, c.claim_id)
-    )
+    unique_claims.sort(key=lambda c: (estimate_run_cost(c), -c.provenance.confidence, c.claim_id))
 
     kept = unique_claims[: max(0, max_claims)]
     overflow = unique_claims[max(0, max_claims) :]

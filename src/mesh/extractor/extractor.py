@@ -36,7 +36,9 @@ from mesh.extractor.validators import (
     dedupe_and_select_top,
     detect_needs,
     detect_private_data_hint,
+    reconcile_argv_with_readme,
     resolve_seed_and_determinism,
+    validate_and_refine_output_pattern,
     validate_argv_allowlist,
     validate_grounding,
     validate_output_spec,
@@ -305,6 +307,14 @@ class ArxivClaimExtractor:
                 )
                 continue
 
+            argv_final = reconcile_argv_with_readme(
+                argv_raw,
+                dataset=dataset,
+                readme=recon.readme,
+                cwd=cwd_raw,
+                file_tree=recon.file_tree,
+            )
+
             out_spec, out_res = validate_output_spec(output_raw)
             if not out_res.ok or out_spec is None:
                 logger.info("Dropping proposal with invalid output spec: %s", out_res.reason)
@@ -319,7 +329,31 @@ class ArxivClaimExtractor:
                 )
                 continue
 
-            if detect_private_data_hint(recon.readme, argv_raw):
+            out_spec, refine_res = validate_and_refine_output_pattern(
+                out_spec,
+                metric=metric,
+                col_label=grounded.paper_ref.column_label,
+                table_caption=grounded.table.caption,
+                script_contents=recon.script_contents,
+                argv=argv_final,
+                cwd=cwd_raw,
+            )
+            if not refine_res.ok or out_spec is None:
+                logger.info(
+                    "Dropping proposal with ambiguous output pattern: %s", refine_res.reason
+                )
+                dropped_records.append(
+                    DroppedClaimRecord(
+                        reason=f"output pattern ambiguous: {refine_res.reason}",
+                        hint=cell_hint,
+                        table_id=table_id,
+                        row=grounded.row,
+                        column=grounded.column,
+                    )
+                )
+                continue
+
+            if detect_private_data_hint(recon.readme, argv_final):
                 skipped_items.append(
                     SkippedItem(
                         hint=f"{cell_hint}: repository indicates private/restricted dataset.",
@@ -339,7 +373,7 @@ class ArxivClaimExtractor:
 
             needs = detect_needs(
                 readme=recon.readme,
-                argv=argv_raw,
+                argv=argv_final,
                 release_assets=recon.release_assets,
             )
             if needs.gpu and self._settings.skip_gpu_claims:
@@ -360,7 +394,7 @@ class ArxivClaimExtractor:
                 )
                 continue
 
-            seed, deterministic = resolve_seed_and_determinism(argv_raw, recon.readme)
+            seed, deterministic = resolve_seed_and_determinism(argv_final, recon.readme)
             timeout_s = clamp_timeout(
                 timeout_raw,
                 min_timeout_s=self._settings.min_timeout_s,
@@ -399,7 +433,7 @@ class ArxivClaimExtractor:
                     value=self._settings.default_tolerance_value,
                 ),
                 entry=EntrySpec(
-                    argv=list(argv_raw),
+                    argv=list(argv_final),
                     cwd=cwd_raw,
                     timeout_s=timeout_s,
                     seed=seed,

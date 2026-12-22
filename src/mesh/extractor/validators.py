@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import logging
 import posixpath
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -13,7 +15,7 @@ from typing import Any
 
 from mesh.contracts.enums import OutputKind, ReasonCode
 from mesh.contracts.models import Claim, NeedsSpec, OutputSpec, PaperRef
-from mesh.ingest.models import ParsedTable, ReleaseAsset, TableCell
+from mesh.ingest.models import ParsedTable, ReleaseAsset, ScriptFile, TableCell
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +187,60 @@ def _safe_cwd(cwd: str) -> str | None:
     return norm
 
 
+_HEADER_PERCENT_RE = re.compile(r"(?:%|\bpercent(?:age)?\b)", re.IGNORECASE)
+_CAPTION_PERCENT_RE = re.compile(
+    r"(?:\(\s*\\?%\s*\)|\bin\s+(?:%|percent(?:age)?)\b|"
+    r"\b(?:accuracy|acc|error|err|f1|auroc|auc|precision|recall|score|rate|iou|map)\s*\(\s*\\?%\s*\))",
+    re.IGNORECASE,
+)
+_NON_PERCENT_UNIT_RE = re.compile(
+    r"(?:\(\s*(?:s|sec|ms|min|h|m|b|k|mb|gb|kb)\s*\)|"
+    r"\b(?:time|latency|runtime|nodes?|edges?|params?|parameters?|memory|flops?|epochs?)\b)",
+    re.IGNORECASE,
+)
+_SPLIT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("test", re.compile(r"\btest(?:ing)?\b", re.IGNORECASE)),
+    ("val", re.compile(r"\bval(?:idation)?\b", re.IGNORECASE)),
+    ("dev", re.compile(r"\bdev(?:elopment)?\b", re.IGNORECASE)),
+    ("train", re.compile(r"\btrain(?:ing)?\b", re.IGNORECASE)),
+)
+_METRIC_SYNONYMS: tuple[tuple[str, ...], ...] = (
+    ("accuracy", "acc"),
+    ("f1", "f-1"),
+    ("auroc", "auc"),
+    ("precision", "prec"),
+    ("recall",),
+    ("loss",),
+    ("error", "err"),
+    ("iou", "miou"),
+    ("map",),
+)
+_PRINT_LINE_RE = re.compile(r"\b(?:print|(?:logger|logging)\.(?:info|warning|debug|error))\s*\(")
+
+
+def _is_implied_percent(
+    cell: TableCell,
+    col_label: str,
+    matched_table: ParsedTable,
+    col_idx: int,
+) -> bool:
+    if cell.is_percent or "%" in col_label or "%" in cell.provenance.raw_text:
+        return True
+    if _HEADER_PERCENT_RE.search(col_label):
+        return True
+    for header_row in matched_table.column_headers[:-1]:
+        if col_idx < len(header_row) and _HEADER_PERCENT_RE.search(header_row[col_idx]):
+            return True
+    caption = matched_table.caption or ""
+    return bool(
+        caption
+        and _CAPTION_PERCENT_RE.search(caption)
+        and cell.value is not None
+        and 0.0 <= abs(cell.value) <= 100.0
+        and not _NON_PERCENT_UNIT_RE.search(col_label)
+    )
+
+
 def validate_grounding(
     proposal: Mapping[str, Any],
     tables: Sequence[ParsedTable],
@@ -252,7 +308,7 @@ def validate_grounding(
         else ""
     )
     row_label = row_cells[0].text if row_cells else ""
-    is_percent = cell.is_percent or "%" in col_label or "%" in cell.provenance.raw_text
+    is_percent = _is_implied_percent(cell, col_label, matched_table, col_idx)
 
     if is_percent:
         cell_unit = "percent"
@@ -467,6 +523,573 @@ def validate_argv_allowlist(
             )
 
     return ValidationResult(True)
+
+
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*([A-Za-z0-9_+\-]*)\s*$")
+_SHELL_FENCE_LANGS = frozenset({"", "sh", "bash", "shell", "console", "zsh", "text", "plaintext"})
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _join_line_continuations(lines: Sequence[str]) -> list[str]:
+    joined: list[str] = []
+    buf = ""
+    for raw in lines:
+        stripped = raw.rstrip()
+        if stripped.endswith("\\"):
+            buf += stripped[:-1].rstrip() + " "
+        else:
+            joined.append(buf + stripped)
+            buf = ""
+    if buf.strip():
+        joined.append(buf.strip())
+    return joined
+
+
+def _tokenize_command_line(line: str) -> list[str] | None:
+    cleaned = line.strip()
+    if not cleaned or cleaned.startswith("#"):
+        return None
+    if cleaned.startswith("$ ") or cleaned.startswith("> "):
+        cleaned = cleaned[2:].strip()
+    if not cleaned or cleaned.startswith("#"):
+        return None
+    try:
+        tokens = shlex.split(cleaned, comments=True, posix=True)
+    except ValueError:
+        return None
+    return tokens if tokens else None
+
+
+def extract_readme_commands(readme: str) -> list[list[str]]:
+    """Extract unique command-line argv lists from README code blocks and prompted lines."""
+    if not readme:
+        return []
+
+    raw_cmd_lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_eligible = False
+    fence_buf: list[str] = []
+
+    for line in readme.splitlines():
+        match = _FENCE_RE.match(line)
+        if match:
+            marker, lang = match.group(1), match.group(2).lower()
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                fence_eligible = lang in _SHELL_FENCE_LANGS
+                fence_buf = []
+            elif marker[0] == fence_char and len(marker) >= fence_len and not lang:
+                if fence_eligible:
+                    raw_cmd_lines.extend(_join_line_continuations(fence_buf))
+                in_fence = False
+                fence_buf = []
+            continue
+
+        if in_fence:
+            if fence_eligible:
+                fence_buf.append(line)
+        elif line.lstrip().startswith("$ "):
+            raw_cmd_lines.append(line.lstrip())
+
+    if in_fence and fence_eligible and fence_buf:
+        raw_cmd_lines.extend(_join_line_continuations(fence_buf))
+
+    seen: set[tuple[str, ...]] = set()
+    commands: list[list[str]] = []
+    for raw_line in raw_cmd_lines:
+        tokens = _tokenize_command_line(raw_line)
+        if tokens is None:
+            continue
+        key = tuple(tokens)
+        if key not in seen:
+            seen.add(key)
+            commands.append(tokens)
+    return commands
+
+
+def _command_target(argv: Sequence[str], cwd: str) -> tuple[str, str, int] | None:
+    if not argv:
+        return None
+    norm_cwd = _safe_cwd(cwd) or "."
+    exe_base = PurePosixPath(argv[0].strip()).name.lower()
+    if exe_base in _PYTHON_BINARIES:
+        if len(argv) >= 3 and argv[1].strip() == "-m":
+            return ("module", argv[2].strip(), 3)
+        if len(argv) >= 2 and not argv[1].strip().startswith("-"):
+            rel = _normalize_rel_path(norm_cwd, argv[1].strip())
+            if rel is None:
+                return None
+            return ("script", rel, 2)
+        return None
+    rel = _normalize_rel_path(norm_cwd, argv[0].strip())
+    if rel is None:
+        return None
+    return ("script", rel, 1)
+
+
+def _normalize_dataset_token(value: str) -> str:
+    return _NON_ALNUM_RE.sub("", value.strip().lower())
+
+
+def _extract_flags_and_positionals(
+    args: Sequence[str],
+) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+    flags: dict[str, tuple[str, ...]] = {}
+    positionals: list[str] = []
+    idx = 0
+    while idx < len(args):
+        tok = args[idx].strip()
+        if tok.startswith("-") and tok != "-":
+            if "=" in tok:
+                key, val = tok.split("=", 1)
+                flags[key] = (val.strip(),)
+                idx += 1
+            elif idx + 1 < len(args) and not args[idx + 1].strip().startswith("-"):
+                flags[tok] = (args[idx + 1].strip(),)
+                idx += 2
+            else:
+                flags[tok] = ()
+                idx += 1
+        else:
+            positionals.append(tok)
+            idx += 1
+    return flags, positionals
+
+
+def _args_match_dataset(args: Sequence[str], dataset: str) -> bool:
+    ds_norm = _normalize_dataset_token(dataset)
+    if len(ds_norm) < 2:
+        return False
+    flags, positionals = _extract_flags_and_positionals(args)
+    values = [*positionals]
+    for fvals in flags.values():
+        values.extend(fvals)
+    return any(_normalize_dataset_token(v) == ds_norm for v in values)
+
+
+def reconcile_argv_with_readme(
+    argv: Sequence[str],
+    *,
+    dataset: str,
+    readme: str,
+    cwd: str,
+    file_tree: Sequence[str],
+) -> list[str]:
+    """Preserve documented README CLI flags for the matching script and dataset.
+
+    Only considers commands that pass ``validate_argv_allowlist`` and share the
+    same script/module target and every non-conflicting flag already in ``argv``.
+    Leaves ``argv`` unchanged if no unique superset match exists.
+    """
+    base_list = list(argv)
+    if not readme or not dataset.strip():
+        return base_list
+
+    target = _command_target(base_list, cwd)
+    if target is None:
+        return base_list
+    target_kind, target_name, base_arg_start = target
+    base_flags, base_pos = _extract_flags_and_positionals(base_list[base_arg_start:])
+
+    candidates: list[list[str]] = []
+    for cmd in extract_readme_commands(readme):
+        if not validate_argv_allowlist(cmd, cwd, file_tree).ok:
+            continue
+        cand_target = _command_target(cmd, cwd)
+        if cand_target is None:
+            continue
+        c_kind, c_name, cand_arg_start = cand_target
+        if (c_kind, c_name) != (target_kind, target_name):
+            continue
+        cand_args = cmd[cand_arg_start:]
+        if not _args_match_dataset(cand_args, dataset):
+            continue
+        cand_flags, cand_pos = _extract_flags_and_positionals(cand_args)
+
+        # Every flag already specified by the proposal must agree in value.
+        if any(
+            k not in cand_flags
+            or tuple(_normalize_dataset_token(v) for v in v_tuple)
+            != tuple(_normalize_dataset_token(v) for v in cand_flags[k])
+            for k, v_tuple in base_flags.items()
+        ):
+            continue
+        base_pos_norm = {_normalize_dataset_token(p) for p in base_pos}
+        cand_pos_norm = {_normalize_dataset_token(p) for p in cand_pos}
+        if not base_pos_norm <= cand_pos_norm:
+            continue
+
+        # Only consider candidates that actually add documented flags/arguments.
+        if len(cand_flags) > len(base_flags) or len(cand_pos) > len(base_pos):
+            candidates.append(cmd)
+
+    if len(candidates) == 1:
+        chosen = candidates[0]
+        if validate_argv_allowlist(chosen, cwd, file_tree).ok:
+            return chosen
+    elif len(candidates) > 1:
+        logger.info(
+            "Multiple compatible README commands found for %s (%s); keeping proposed argv.",
+            target_name,
+            dataset,
+        )
+    return base_list
+
+
+def extract_script_print_lines(content: str, *, max_lines: int = 30) -> list[str]:
+    """Extract concise print/logger call lines from untrusted Python script text."""
+    if not content or max_lines <= 0:
+        return []
+    lines = content.splitlines()
+    found: list[str] = []
+    seen: set[str] = set()
+    idx = 0
+    while idx < len(lines) and len(found) < max_lines:
+        raw = lines[idx]
+        if _PRINT_LINE_RE.search(raw):
+            snippet = raw.strip()
+            depth = snippet.count("(") - snippet.count(")")
+            look = idx + 1
+            while depth > 0 and look < len(lines) and look - idx < 4:
+                nxt = lines[look].strip()
+                snippet = f"{snippet} {nxt}"
+                depth += nxt.count("(") - nxt.count(")")
+                look += 1
+            if len(snippet) > 200:
+                snippet = snippet[:197] + "..."
+            if snippet not in seen:
+                seen.add(snippet)
+                found.append(snippet)
+            idx = look
+            continue
+        idx += 1
+    return found
+
+
+_FORMAT_PLACEHOLDER_RE = re.compile(r"\{[^{}]*\}")
+_PERCENT_PLACEHOLDER_RE = re.compile(
+    r"(?<!%)%(?:\([^)]+\))?[#0\- +]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?[diouxXeEfFgGcrs]"
+)
+_LEADING_SEP_RE = re.compile(r"^[\s|,;:/\-]+")
+
+
+@dataclass(frozen=True)
+class _PrintTemplate:
+    rendered_line: str
+    pairs: tuple[tuple[str, str], ...]
+
+
+def _clean_segment_label(raw: str) -> str:
+    return _LEADING_SEP_RE.sub("", raw).strip()
+
+
+def _template_from_split_parts(parts: Sequence[str], *, start_counter: int) -> _PrintTemplate:
+    rendered_chunks: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    counter = start_counter
+    for idx, literal in enumerate(parts):
+        rendered_chunks.append(literal)
+        if idx + 1 < len(parts):
+            placeholder_val = f"0.{5001 + counter}"
+            counter += 1
+            rendered_chunks.append(placeholder_val)
+            label = _clean_segment_label(literal)
+            if label and re.search(r"[A-Za-z]", label):
+                pairs.append((label, placeholder_val))
+    return _PrintTemplate(rendered_line="".join(rendered_chunks), pairs=tuple(pairs))
+
+
+def _extract_print_templates(content: str) -> list[_PrintTemplate]:
+    """Parse print/logger calls via AST (never executes code) into rendered synthetic lines."""
+    if not content:
+        return []
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return []
+
+    templates: list[_PrintTemplate] = []
+    seen_lines: set[str] = set()
+    counter = 0
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        is_print = isinstance(node.func, ast.Name) and node.func.id == "print"
+        is_log = (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"info", "warning", "debug", "error"}
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in {"logger", "logging"}
+        )
+        if not (is_print or is_log):
+            continue
+
+        tpl: _PrintTemplate | None = None
+        first = node.args[0]
+
+        if (
+            isinstance(first, ast.Call)
+            and isinstance(first.func, ast.Attribute)
+            and first.func.attr == "format"
+            and isinstance(first.func.value, ast.Constant)
+            and isinstance(first.func.value.value, str)
+        ):
+            parts = _FORMAT_PLACEHOLDER_RE.split(first.func.value.value)
+            if len(parts) > 1:
+                tpl = _template_from_split_parts(parts, start_counter=counter)
+                counter += len(parts) - 1
+        elif isinstance(first, ast.JoinedStr):
+            rendered_chunks: list[str] = []
+            pairs: list[tuple[str, str]] = []
+            last_literal = ""
+            for elem in first.values:
+                if isinstance(elem, ast.Constant) and isinstance(elem.value, str):
+                    rendered_chunks.append(elem.value)
+                    last_literal += elem.value
+                elif isinstance(elem, ast.FormattedValue):
+                    placeholder_val = f"0.{5001 + counter}"
+                    counter += 1
+                    rendered_chunks.append(placeholder_val)
+                    label = _clean_segment_label(last_literal)
+                    if label and re.search(r"[A-Za-z]", label):
+                        pairs.append((label, placeholder_val))
+                    last_literal = ""
+            if pairs:
+                tpl = _PrintTemplate(rendered_line="".join(rendered_chunks), pairs=tuple(pairs))
+        elif (
+            isinstance(first, ast.BinOp)
+            and isinstance(first.op, ast.Mod)
+            and isinstance(first.left, ast.Constant)
+            and isinstance(first.left.value, str)
+        ):
+            parts = _PERCENT_PLACEHOLDER_RE.split(first.left.value)
+            if len(parts) > 1:
+                tpl = _template_from_split_parts(parts, start_counter=counter)
+                counter += len(parts) - 1
+        elif len(node.args) > 1:
+            rendered_chunks = []
+            pairs = []
+            pending_label = ""
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    rendered_chunks.append(arg.value)
+                    pending_label = f"{pending_label} {arg.value}".strip()
+                else:
+                    placeholder_val = f"0.{5001 + counter}"
+                    counter += 1
+                    if rendered_chunks:
+                        rendered_chunks.append(" ")
+                    rendered_chunks.append(placeholder_val)
+                    label = _clean_segment_label(pending_label)
+                    if label and re.search(r"[A-Za-z]", label):
+                        pairs.append((label, placeholder_val))
+                    pending_label = ""
+            if pairs:
+                tpl = _PrintTemplate(rendered_line="".join(rendered_chunks), pairs=tuple(pairs))
+
+        if tpl is not None and tpl.pairs and tpl.rendered_line not in seen_lines:
+            seen_lines.add(tpl.rendered_line)
+            templates.append(tpl)
+
+    return templates
+
+
+def _extract_label_prefixes_from_script(content: str) -> list[str]:
+    labels: list[str] = []
+    seen: set[str] = set()
+    for tpl in _extract_print_templates(content):
+        for label, _ in tpl.pairs:
+            if label not in seen:
+                seen.add(label)
+                labels.append(label)
+    return labels
+
+
+def _infer_split_keyword(*texts: str) -> str | None:
+    combined = " ".join(texts)
+    matched = [name for name, pat in _SPLIT_PATTERNS if pat.search(combined)]
+    return matched[0] if len(matched) == 1 else None
+
+
+def _metric_terms(metric: str) -> tuple[str, ...]:
+    lowered = metric.lower()
+    terms: list[str] = []
+    for group in _METRIC_SYNONYMS:
+        if any(re.search(rf"\b{re.escape(tok)}\b", lowered) for tok in group):
+            terms.extend(group)
+    if not terms:
+        terms.extend(tok for tok in re.findall(r"[a-z0-9]+", lowered) if len(tok) >= 3)
+    return tuple(dict.fromkeys(terms))
+
+
+def _build_regex_for_label(label: str) -> str:
+    parts = label.strip().split()
+    escaped = r"\s+".join(re.escape(part) for part in parts)
+    return rf"{escaped}\s*([0-9.]+)"
+
+
+def _select_target_scripts(
+    script_contents: Sequence[ScriptFile],
+    argv: Sequence[str],
+    cwd: str,
+) -> tuple[list[ScriptFile], str]:
+    target = _command_target(argv, cwd)
+    target_name = target[1] if target is not None else "unknown"
+    selected: list[ScriptFile] = []
+    if target is not None and target[0] == "script":
+        selected = [s for s in script_contents if s.path == target[1]]
+    if not selected:
+        selected = list(script_contents)
+    return selected, target_name
+
+
+def _collect_matches_across_templates(
+    pattern: re.Pattern[str],
+    templates: Sequence[_PrintTemplate],
+) -> list[tuple[str, str]]:
+    """Return all (rendered_line, matched_value) hits across templates."""
+    hits: list[tuple[str, str]] = []
+    for tpl in templates:
+        for found in pattern.findall(tpl.rendered_line):
+            value = found if isinstance(found, str) else str(found[0])
+            hits.append((tpl.rendered_line, value))
+    return hits
+
+
+def validate_and_refine_output_pattern(
+    out_spec: OutputSpec,
+    *,
+    metric: str,
+    col_label: str,
+    table_caption: str | None,
+    script_contents: Sequence[ScriptFile],
+    argv: Sequence[str],
+    cwd: str,
+) -> tuple[OutputSpec | None, ValidationResult]:
+    """Tighten or reject a regex output pattern that can match multiple script values.
+
+    When script source is unavailable, logs that fact and leaves ``out_spec`` unchanged
+    without guessing.
+    """
+    if out_spec.kind != OutputKind.REGEX:
+        return out_spec, ValidationResult(True)
+
+    if not script_contents:
+        target = _command_target(argv, cwd)
+        target_name = target[1] if target is not None else "unknown"
+        logger.info(
+            "Script source unavailable for %s; cannot verify output pattern uniqueness.",
+            target_name,
+        )
+        return out_spec, ValidationResult(True)
+
+    selected_scripts, target_name = _select_target_scripts(script_contents, argv, cwd)
+    templates: list[_PrintTemplate] = []
+    seen_rendered: set[str] = set()
+    for script in selected_scripts:
+        for tpl in _extract_print_templates(script.content):
+            if tpl.rendered_line not in seen_rendered:
+                seen_rendered.add(tpl.rendered_line)
+                templates.append(tpl)
+
+    if not templates:
+        return out_spec, ValidationResult(True)
+
+    try:
+        current_re = re.compile(out_spec.pattern)
+    except re.error as exc:
+        return None, ValidationResult(
+            False, f"Invalid regex in output spec: {exc}", ReasonCode.METRIC_NOT_FOUND
+        )
+
+    hits = _collect_matches_across_templates(current_re, templates)
+    all_pairs = [pair for tpl in templates for pair in tpl.pairs]
+    matched_values = {val for _, val in hits}
+    matched_labels = [lbl for lbl, val in all_pairs if val in matched_values]
+
+    implied_split = _infer_split_keyword(metric, col_label, table_caption or "")
+    split_pat = next((pat for name, pat in _SPLIT_PATTERNS if name == implied_split), None)
+
+    is_ambiguous = len(hits) > 1
+    wrong_split = (
+        split_pat is not None
+        and len(matched_labels) == 1
+        and not split_pat.search(matched_labels[0])
+    )
+    if not (is_ambiguous or wrong_split):
+        return out_spec, ValidationResult(True)
+
+    terms = _metric_terms(metric)
+    candidates: list[tuple[str, str]] = []
+    seen_cand_labels: set[str] = set()
+    for lbl, val in all_pairs:
+        if split_pat is not None and not split_pat.search(lbl):
+            continue
+        if terms and not any(
+            re.search(rf"\b{re.escape(term)}\b", lbl, re.IGNORECASE) for term in terms
+        ):
+            continue
+        if lbl not in seen_cand_labels:
+            seen_cand_labels.add(lbl)
+            candidates.append((lbl, val))
+
+    if len(candidates) == 1:
+        chosen_label, chosen_val = candidates[0]
+        refined_pattern = _build_regex_for_label(chosen_label)
+        try:
+            refined_re = re.compile(refined_pattern)
+        except re.error:
+            refined_re = None
+        if refined_re is not None:
+            refined_hits = _collect_matches_across_templates(refined_re, templates)
+            if len(refined_hits) == 1 and refined_hits[0][1] == chosen_val:
+                return (
+                    OutputSpec(
+                        kind=OutputKind.REGEX,
+                        pattern=refined_pattern,
+                        occurrence=out_spec.occurrence,
+                    ),
+                    ValidationResult(True),
+                )
+
+    if is_ambiguous:
+        return None, ValidationResult(
+            False,
+            f"Output pattern {out_spec.pattern!r} is ambiguous against script {target_name!r} "
+            f"print statements (matched {len(hits)} values) and could not be uniquely tightened.",
+            ReasonCode.METRIC_NOT_FOUND,
+        )
+    return out_spec, ValidationResult(True)
+
+
+def refine_output_pattern_from_scripts(
+    out_spec: OutputSpec,
+    *,
+    metric: str,
+    col_label: str,
+    table_caption: str | None,
+    script_contents: Sequence[ScriptFile],
+    argv: Sequence[str],
+    cwd: str,
+) -> OutputSpec:
+    """Backward-compatible wrapper returning a tightened OutputSpec or the original."""
+    refined, res = validate_and_refine_output_pattern(
+        out_spec,
+        metric=metric,
+        col_label=col_label,
+        table_caption=table_caption,
+        script_contents=script_contents,
+        argv=argv,
+        cwd=cwd,
+    )
+    if res.ok and refined is not None:
+        return refined
+    return out_spec
 
 
 def validate_output_spec(

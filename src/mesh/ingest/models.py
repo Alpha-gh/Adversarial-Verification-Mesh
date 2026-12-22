@@ -167,6 +167,14 @@ class RequirementFile:
 
 
 @dataclass(frozen=True)
+class ScriptFile:
+    """Bounded plain-text snippet of a repository script (UNTRUSTED DATA only)."""
+
+    path: str
+    content: str
+
+
+@dataclass(frozen=True)
 class RepoReconResult:
     """Result of GitHub reconnaissance for a paper (or explicit repo URL).
 
@@ -189,5 +197,6 @@ class RepoReconResult:
     requirement_files: tuple[RequirementFile, ...] = ()
     script_names: tuple[str, ...] = ()
     release_assets: tuple[ReleaseAsset, ...] = ()
+    script_contents: tuple[ScriptFile, ...] = ()
     candidates: tuple[RepoCandidate, ...] = ()
     warnings: tuple[str, ...] = ()

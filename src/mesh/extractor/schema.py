@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
+from mesh.extractor.validators import (
+    extract_readme_commands,
+    extract_script_print_lines,
+    validate_argv_allowlist,
+)
 from mesh.ingest.models import PaperMetadata, ParsedTable, RepoReconResult
 
 LLM_PROPOSAL_SCHEMA: dict[str, Any] = {
@@ -204,7 +210,36 @@ def build_claim_extraction_prompt(
             else:
                 lines.append(f"--- {rf.path} (content omitted) ---")
 
+    if recon.script_contents:
+        script_blocks: list[str] = []
+        for sf in recon.script_contents[:5]:
+            print_lines = extract_script_print_lines(sf.content, max_lines=30)
+            if print_lines:
+                script_blocks.append(f"--- {sf.path} ---")
+                script_blocks.extend(print_lines)
+        if script_blocks:
+            lines.append("")
+            lines.append("=== SCRIPT OUTPUT LINES (UNTRUSTED DATA) ===")
+            lines.append(
+                "Make output.pattern match the exact printed label for the claimed split "
+                "and metric (avoid bare metric labels that also match validation output)."
+            )
+            lines.extend(script_blocks)
+
     if recon.readme:
+        allowlisted_cmds = [
+            shlex.join(cmd)
+            for cmd in extract_readme_commands(recon.readme)
+            if validate_argv_allowlist(cmd, ".", recon.file_tree).ok
+        ][:30]
+        if allowlisted_cmds:
+            lines.append("")
+            lines.append("=== README COMMANDS (UNTRUSTED DATA) ===")
+            lines.append(
+                "When proposing commands, copy all documented CLI flags verbatim "
+                "for the matching dataset."
+            )
+            lines.extend(allowlisted_cmds)
         lines.append("")
         lines.append("=== README (UNTRUSTED DATA) ===")
         lines.append(_truncate(recon.readme, cfg.max_readme_chars))

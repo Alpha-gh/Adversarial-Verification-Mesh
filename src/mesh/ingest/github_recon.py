@@ -26,6 +26,7 @@ from mesh.ingest.models import (
     RepoCandidate,
     RepoReconResult,
     RequirementFile,
+    ScriptFile,
 )
 from mesh.ingest.repo_links import find_official_repo, rank_repo_candidates
 
@@ -38,6 +39,9 @@ MAX_README_BYTES = 512 * 1024
 MAX_TREE_ENTRIES = 10_000
 MAX_REQUIREMENT_FILES = 5
 MAX_REQUIREMENT_FILE_BYTES = 128 * 1024
+MAX_SCRIPT_FILES = 5
+MAX_SCRIPT_BYTES = 64 * 1024
+_README_PY_PATH_RE = re.compile(r"\b([A-Za-z0-9_.\-/]+\.py)\b")
 
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _REQUIREMENT_NAME_RE = re.compile(
@@ -210,6 +214,9 @@ class GitHubReconClient:
         fetch_requirement_contents: bool = True,
         max_requirement_files: int = MAX_REQUIREMENT_FILES,
         max_requirement_bytes: int = MAX_REQUIREMENT_FILE_BYTES,
+        fetch_script_contents: bool = False,
+        max_script_files: int = MAX_SCRIPT_FILES,
+        max_script_bytes: int = MAX_SCRIPT_BYTES,
     ) -> None:
         self._token_env_var = token_env_var
         self._token = os.environ.get(token_env_var, "").strip()
@@ -217,6 +224,9 @@ class GitHubReconClient:
         self._fetch_requirement_contents = fetch_requirement_contents
         self._max_requirement_files = max(0, max_requirement_files)
         self._max_requirement_bytes = max(1, max_requirement_bytes)
+        self._include_script_contents = fetch_script_contents
+        self._max_script_files = max(0, max_script_files)
+        self._max_script_bytes = max(1, max_script_bytes)
 
     def _build_headers(self) -> dict[str, str]:
         headers = {
@@ -327,7 +337,10 @@ class GitHubReconClient:
         parsed: ParsedGitHubRepo,
         rel_path: str,
         commit_sha: str,
+        *,
+        max_bytes: int | None = None,
     ) -> str | None:
+        byte_limit = self._max_requirement_bytes if max_bytes is None else max_bytes
         quoted_path = "/".join(
             urllib.parse.quote(part, safe="") for part in PurePosixPath(rel_path).parts
         )
@@ -340,10 +353,38 @@ class GitHubReconClient:
             return None
         payload = _decode_json_object(resp.body, url=url)
         size = payload.get("size")
-        if isinstance(size, int) and size > self._max_requirement_bytes:
+        if isinstance(size, int) and size > byte_limit:
             return None
-        text = _decode_github_base64(payload, max_bytes=self._max_requirement_bytes)
+        text = _decode_github_base64(payload, max_bytes=byte_limit)
         return text or None
+
+    def _fetch_script_contents(
+        self,
+        parsed: ParsedGitHubRepo,
+        commit_sha: str,
+        script_paths: Sequence[str],
+        readme: str,
+    ) -> tuple[ScriptFile, ...]:
+        if not self._include_script_contents or self._max_script_files <= 0:
+            return ()
+        script_set = set(script_paths)
+        prioritized: list[str] = []
+        for match in _README_PY_PATH_RE.finditer(readme):
+            cand = match.group(1).lstrip("./")
+            if cand in script_set and cand not in prioritized:
+                prioritized.append(cand)
+        for rel_path in script_paths:
+            if rel_path.endswith(".py") and rel_path not in prioritized:
+                prioritized.append(rel_path)
+
+        fetched: list[ScriptFile] = []
+        for rel_path in prioritized[: self._max_script_files]:
+            content = self._fetch_requirement_file_content(
+                parsed, rel_path, commit_sha, max_bytes=self._max_script_bytes
+            )
+            if content:
+                fetched.append(ScriptFile(path=rel_path, content=content))
+        return tuple(fetched)
 
     def _fetch_release_assets(self, parsed: ParsedGitHubRepo) -> tuple[ReleaseAsset, ...]:
         url = f"{GITHUB_API_BASE_URL}/repos/{parsed.owner}/{parsed.repo}/releases?per_page=10"
@@ -448,6 +489,7 @@ class GitHubReconClient:
             requirement_files = [RequirementFile(path=p, content=None) for p in req_paths]
 
         release_assets = self._fetch_release_assets(parsed)
+        script_contents = self._fetch_script_contents(parsed, commit_sha, script_paths, readme)
 
         license_obj = meta.get("license")
         license_spdx = (
@@ -484,6 +526,7 @@ class GitHubReconClient:
             requirement_files=tuple(requirement_files),
             script_names=tuple(script_paths),
             release_assets=release_assets,
+            script_contents=script_contents,
             candidates=candidates,
             warnings=tuple(warnings),
         )

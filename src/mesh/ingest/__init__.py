@@ -46,6 +46,7 @@ from mesh.ingest.models import (
     RepoLinkHit,
     RepoReconResult,
     RequirementFile,
+    ScriptFile,
     SourceKind,
     TableCell,
 )
@@ -114,6 +115,7 @@ __all__ = [
     "RepoLinkHit",
     "RepoReconResult",
     "RequirementFile",
+    "ScriptFile",
     "SourceKind",
     "TableCell",
     "build_clean_subprocess_env",

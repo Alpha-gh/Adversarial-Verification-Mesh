@@ -310,6 +310,7 @@ def test_four_verdicts_from_fixture_claims_and_validation(tmp_path: Path) -> Non
     assert v_match.env.packages == {"torch": "2.3.1", "numpy": "1.26.4"}
     assert v_match.env.commit == repo.commit
     assert len(v_match.runs) == 1
+    assert "\\" not in v_match.runs[0].log_uri
     assert "/runs/job-match/runs/" in v_match.runs[0].log_uri
     assert Path(v_match.runs[0].log_uri).is_file()
 

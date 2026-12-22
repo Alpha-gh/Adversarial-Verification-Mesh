@@ -45,6 +45,7 @@ from mesh.runner.checkout import (
     CheckoutTimeoutError,
     RepoNotFoundError,
     checkout_repo,
+    force_rmtree,
 )
 from mesh.runner.envdetect import InstallPlan, detect_env
 from mesh.runner.sandbox import (
@@ -528,7 +529,7 @@ class SandboxClaimRunner:
                             exit_code=exc.exit_code,
                             wall_s=max(0.0, float(exc.wall_time_seconds)),
                             peak_mem_mb=max(0.0, peak_mem),
-                            log_uri=str(log_path),
+                            log_uri=log_path.as_posix(),
                         )
                     )
                     cls = classify_failure(
@@ -551,7 +552,7 @@ class SandboxClaimRunner:
                             exit_code=1,
                             wall_s=0.0,
                             peak_mem_mb=0.0,
-                            log_uri=str(err_log),
+                            log_uri=err_log.as_posix(),
                         )
                     )
                     cls = classify_failure(
@@ -607,7 +608,7 @@ class SandboxClaimRunner:
                         exit_code=result.exit_code,
                         wall_s=max(0.0, float(result.wall_time_seconds)),
                         peak_mem_mb=max(0.0, peak_mem_mb),
-                        log_uri=str(chosen_log),
+                        log_uri=chosen_log.as_posix(),
                     )
                 )
 
@@ -763,4 +764,4 @@ class SandboxClaimRunner:
                 )
             )
         finally:
-            shutil.rmtree(checkout_dir, ignore_errors=True)
+            force_rmtree(checkout_dir)

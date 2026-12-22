@@ -20,6 +20,7 @@ from mesh.runner.checkout import (
     RepoTooLargeError,
     ShaMismatchError,
     checkout_repo,
+    force_rmtree,
 )
 
 
@@ -314,3 +315,50 @@ def test_submodules_disabled_by_default_and_opt_in(tmp_path: Path) -> None:
     assert res_opt_in.submodules_enabled is True
     subfile = dst_opt_in / "vendor" / "sub" / "subfile.txt"
     assert subfile.read_text(encoding="utf-8") == "from submodule\n"
+
+
+def test_force_rmtree_and_checkout_cleanup_handle_readonly_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify cleanup clears read-only bits on .git files (needed on Windows)."""
+    import shutil
+
+    ro_root = tmp_path / "ro_tree"
+    pack_dir = ro_root / ".git" / "objects" / "pack"
+    pack_dir.mkdir(parents=True)
+    pack_file = pack_dir / "pack-test.idx"
+    pack_file.write_bytes(b"idx")
+    pack_file.chmod(stat.S_IREAD)
+
+    real_rmtree = shutil.rmtree
+    chmod_seen: list[str] = []
+    real_chmod = os.chmod
+
+    def tracking_chmod(p: str | bytes | int, mode: int, *args: object, **kwargs: object) -> None:
+        chmod_seen.append(str(p))
+        real_chmod(p, mode, *args, **kwargs)  # type: ignore[arg-type]
+
+    def simulated_win_rmtree(path: Path, **kwargs: object) -> None:
+        # Simulate Windows raising PermissionError on read-only file unlink until chmod runs.
+        handler = kwargs.get("onexc") or kwargs.get("onerror")
+        if (
+            handler is not None
+            and pack_file.exists()
+            and (pack_file.stat().st_mode & stat.S_IWRITE) == 0
+        ):
+            err = PermissionError("read-only")
+            if "onexc" in kwargs:
+                kwargs["onexc"](lambda p: Path(p).unlink(), str(pack_file), err)  # type: ignore[operator]
+            else:
+                kwargs["onerror"](
+                    lambda p: Path(p).unlink(), str(pack_file), (PermissionError, err, None)
+                )  # type: ignore[operator]
+        return real_rmtree(path)
+
+    monkeypatch.setattr(os, "chmod", tracking_chmod)
+    monkeypatch.setattr(shutil, "rmtree", simulated_win_rmtree)
+
+    force_rmtree(ro_root)
+    assert not ro_root.exists()
+    assert str(pack_file) in chmod_seen

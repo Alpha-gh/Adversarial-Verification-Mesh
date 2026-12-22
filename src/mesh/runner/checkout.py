@@ -6,13 +6,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
@@ -281,16 +286,61 @@ def _validate_submodule_urls(
             _resolve_source(sub_url, allow_local=allow_local and is_local)
 
 
+def _make_writable_and_retry(func: Callable[[str], Any], err_path: str) -> None:
+    """Clear read-only permissions (e.g. Windows .git packfiles) and retry removal."""
+    try:
+        if not os.path.islink(err_path):
+            os.chmod(err_path, stat.S_IRWXU)
+        func(err_path)
+    except OSError:
+        pass
+
+
+def _rmtree_kwargs() -> dict[str, Any]:
+    """Return Python-version-compatible rmtree error-handler kwargs."""
+    if sys.version_info >= (3, 12):
+
+        def _on_exc(func: Callable[[str], Any], err_path: str, _exc: BaseException) -> None:
+            _make_writable_and_retry(func, err_path)
+
+        return {"onexc": _on_exc}
+
+    def _on_error(func: Callable[[str], Any], err_path: str, _exc_info: Any) -> None:
+        _make_writable_and_retry(func, err_path)
+
+    return {"onerror": _on_error}
+
+
+def force_rmtree(path: Path) -> None:
+    """Best-effort recursive removal clearing read-only attributes without following symlinks."""
+    if not path.exists() and not path.is_symlink():
+        return
+    try:
+        if path.is_symlink() or not path.is_dir():
+            if not path.is_symlink():
+                with contextlib.suppress(OSError):
+                    os.chmod(path, stat.S_IRWXU)
+            path.unlink(missing_ok=True)
+            return
+        shutil.rmtree(path, **_rmtree_kwargs())
+    except OSError:
+        pass
+
+
 def _cleanup_dest(dest: Path, *, created_dest: bool) -> None:
     if created_dest:
-        shutil.rmtree(dest, ignore_errors=True)
+        force_rmtree(dest)
         return
     if dest.exists():
         for child in dest.iterdir():
             if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child, ignore_errors=True)
+                force_rmtree(child)
             else:
-                child.unlink(missing_ok=True)
+                if not child.is_symlink():
+                    with contextlib.suppress(OSError):
+                        os.chmod(child, stat.S_IRWXU)
+                with contextlib.suppress(OSError):
+                    child.unlink(missing_ok=True)
 
 
 def checkout_repo(

@@ -40,6 +40,10 @@ Settings load with precedence: defaults < optional TOML file (`--config` or `MES
 
 Swap stub stages for real Member A/B implementations by setting:
 - `MESH_EXTRACTOR` / `[stages].extractor` (default `mesh.orchestrator.stubs:FakeClaimExtractor`)
+  - Real Stage 1 extractor factory: `MESH_EXTRACTOR=mesh.orchestrator.real_stages:build_extractor` (or alias `MESH_EXTRACTOR=real`). Do **not** point `MESH_EXTRACTOR` directly at `mesh.extractor.extractor:ArxivClaimExtractor`, because it requires constructor arguments (`fetcher`, `recon_client`, `llm_client`).
+  - Required env vars for live/record mode: `GEMINI_API_KEY` and `GEMINI_MODEL`. Missing either fails fast with a clear `ConfigError` (no traceback).
+  - Optional offline replay env vars: `MESH_LLM_MODE=replay` and `MESH_LLM_CASSETTE=<path-to-cassette.json>` (no `GEMINI_API_KEY` required in replay mode).
+  - Routing note: when `--pdf` is passed together with `--arxiv-id` (or the PDF has an `arXiv:` stamp on page 1), the job is stored as `source_kind="arxiv"` and `extract_job()` currently calls `extract(job.arxiv_url)` (ignoring the stored PDF and any `--repo-url`). Only non-arXiv PDFs (`--confirm-public`, no `--arxiv-id`) call `extract_pdf()`.
 - `MESH_RUNNER` / `[stages].runner` (default `mesh.orchestrator.stubs:FakeClaimRunner`)
 - `MESH_REPORTER` / `[stages].reporter` (default `mesh.reporter:MeshReporter`)
 

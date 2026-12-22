@@ -22,9 +22,15 @@ DEFAULT_ALLOWLIST_HOSTS = [
 ]
 
 DEFAULT_EXTRACTOR_SPEC = "mesh.orchestrator.stubs:FakeClaimExtractor"
+REAL_EXTRACTOR_SPEC = "mesh.orchestrator.real_stages:build_extractor"
 DEFAULT_RUNNER_SPEC = "mesh.orchestrator.stubs:FakeClaimRunner"
 REAL_RUNNER_SPEC = "mesh.runner:SandboxClaimRunner"
 DEFAULT_REPORTER_SPEC = "mesh.reporter:MeshReporter"
+
+EXTRACTOR_ALIASES: dict[str, str] = {
+    "stub": DEFAULT_EXTRACTOR_SPEC,
+    "real": REAL_EXTRACTOR_SPEC,
+}
 
 RUNNER_ALIASES: dict[str, str] = {
     "stub": DEFAULT_RUNNER_SPEC,
@@ -153,6 +159,12 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+def resolve_extractor_spec(spec_or_alias: str) -> str:
+    """Resolve extractor shorthand aliases ('stub', 'real') to import specs."""
+    cleaned = spec_or_alias.strip()
+    return EXTRACTOR_ALIASES.get(cleaned.lower(), cleaned)
+
+
 def resolve_runner_spec(spec_or_alias: str) -> str:
     """Resolve runner shorthand aliases ('stub', 'sandbox', 'real') to import specs."""
     cleaned = spec_or_alias.strip()
@@ -200,7 +212,7 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
         merged["db_path"] = env["MESH_DB_PATH"]
 
     if "MESH_EXTRACTOR" in env:
-        _set_nested("stages", "extractor", env["MESH_EXTRACTOR"])
+        _set_nested("stages", "extractor", resolve_extractor_spec(env["MESH_EXTRACTOR"]))
     if "MESH_RUNNER" in env:
         _set_nested("stages", "runner", resolve_runner_spec(env["MESH_RUNNER"]))
     if "MESH_REPORTER" in env:
@@ -273,9 +285,17 @@ def load_settings(
         raw = _load_toml(toml_path)
 
     merged = _apply_env_overrides(raw, source_env)
+    if isinstance(merged.get("run_config"), dict):
+        merged["run_config"] = _deep_merge(
+            _default_run_config().model_dump(),
+            merged["run_config"],
+        )
     stages_sec = merged.get("stages")
-    if isinstance(stages_sec, dict) and isinstance(stages_sec.get("runner"), str):
-        stages_sec["runner"] = resolve_runner_spec(stages_sec["runner"])
+    if isinstance(stages_sec, dict):
+        if isinstance(stages_sec.get("extractor"), str):
+            stages_sec["extractor"] = resolve_extractor_spec(stages_sec["extractor"])
+        if isinstance(stages_sec.get("runner"), str):
+            stages_sec["runner"] = resolve_runner_spec(stages_sec["runner"])
     try:
         return MeshSettings.model_validate(merged)
     except Exception as exc:
@@ -330,10 +350,17 @@ def load_stage(
         raise ConfigError(msg)
 
     if callable(target):
-        if event_sink is not None and _callable_accepts_event_sink(target):
-            instance = target(event_sink=event_sink)
-        else:
-            instance = target()
+        try:
+            if event_sink is not None and _callable_accepts_event_sink(target):
+                instance = target(event_sink=event_sink)
+            else:
+                instance = target()
+        except TypeError as exc:
+            hint = ""
+            if spec == "mesh.extractor.extractor:ArxivClaimExtractor":
+                hint = f" Use {REAL_EXTRACTOR_SPEC!r} instead."
+            msg = f"Failed to construct stage {spec!r}: {exc}.{hint}"
+            raise ConfigError(msg) from exc
     else:
         instance = target
 

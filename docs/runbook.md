@@ -85,6 +85,16 @@ Added to `pyproject.toml` for Member B's Stage 2 sandbox runner and assertion ju
   - `[tool.mypy.overrides]` sets `ignore_missing_imports = true` for `jsonpath_ng` and `jsonpath_ng.*` because it ships no type stubs; strict mode on `mesh.contracts` is unchanged.
   - `[tool.ruff.lint.isort]` sets `known-third-party = ["docker"]` so the repository's `docker/` folder is not mistaken for the third-party `docker` package.
 
+## Security & Docker Tests (GitHub-Hosted Ubuntu Runner)
+The sandbox containment and Docker tests are **deselected by default** via `addopts = "-m 'not docker and not network'"` in `pyproject.toml`, and `tests/security` must not run on a developer laptop. Run them on a disposable GitHub-hosted Ubuntu VM via the manual workflow `.github/workflows/security-docker.yml`:
+1. Open **Actions → Security & Docker Sandbox Tests → Run workflow** (uses `workflow_dispatch` only, `permissions: contents: read`, `persist-credentials: false`, `timeout-minutes: 30`, no secrets or API keys).
+2. The job sets `MESH_REQUIRE_DOCKER=1`, verifies `docker info`, builds `mesh/sandbox-py310:latest`, `mesh/sandbox-py311:latest`, `mesh/sandbox-py312:latest`, and `mesh/egress-proxy:latest`, then runs:
+   - `tests/security` (`-o addopts="" -m "not network"`): must collect **at least 67** tests.
+   - All `@pytest.mark.docker` tests repo-wide (`-o addopts="" -m docker`): must collect **at least 14** tests.
+3. Logs and JUnit XMLs are uploaded as the `security-docker-logs` artifact (14-day retention).
+4. The summary step writes collected/passed/failed/errored/skipped counts plus the name and reason of every skipped, failed, or errored test to stdout and `$GITHUB_STEP_SUMMARY`, and **fails the job** if either suite is under-collected or has any skipped, failed, or errored test.
+5. **Difference from rootless design:** GitHub-hosted `ubuntu-latest` runs **rootful** Docker Engine (`/var/run/docker.sock`) rather than rootless Docker (`$XDG_RUNTIME_DIR/docker.sock`). Sandbox containers still execute as unprivileged `USER 10001:10001` with `network_mode=none` / internal proxy network, read-only rootfs, dropped capabilities, `pids_limit`, `mem_limit`, and no host or socket mounts. Running on a disposable, credential-free VM mitigates the broader rootful daemon risk.
+
 ## Database Schema Migrations
 The SQLite job store (`runs/mesh.db` by default) tracks its schema version using SQLite `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/mesh/orchestrator/migrations.py`):
 - **Legacy / older DBs**: before applying any pending migration, `mesh` creates a timestamped backup copy (`<stem>.backup-<YYYYMMDDTHHMMSSZ>.db`) via `sqlite3.Connection.backup()`, then applies ordered, idempotent migrations inside a transaction. Existing rows and artifact folders remain untouched.

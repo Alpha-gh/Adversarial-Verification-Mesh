@@ -564,13 +564,17 @@ def test_egress_proxy_config_enforces_allowlist() -> None:
         if line.strip() and not line.strip().startswith("#")
     }
     expected_hosts = {
-        "pypi.org",
-        "files.pythonhosted.org",
-        "huggingface.co",
+        ".pypi.org",
+        ".pythonhosted.org",
+        ".huggingface.co",
+        ".hf.co",
         "github.com",
         "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+        "codeload.github.com",
     }
-    assert expected_hosts <= allowlist_lines
+    assert expected_hosts == allowlist_lines
     assert "*" not in allowlist_lines
 
     squid_text = squid_path.read_text(encoding="utf-8")

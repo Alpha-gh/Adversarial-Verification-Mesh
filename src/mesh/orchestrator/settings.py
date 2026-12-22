@@ -103,6 +103,8 @@ class ApiSettings(BaseModel):
     retention_days: int = Field(default=30, ge=1)
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
     llm_cost_cap_usd: float = Field(default=1.0, ge=0.0)
+    max_repo_file_bytes: int = Field(default=128 * 1024, gt=0)
+    benchmark_report_path: Path | None = None
 
 
 class MeshSettings(BaseModel):
@@ -247,6 +249,10 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
         _set_nested("api", "cors_origins", origins)
     if "MESH_LLM_COST_CAP_USD" in env:
         _set_nested("api", "llm_cost_cap_usd", float(env["MESH_LLM_COST_CAP_USD"]))
+    if "MESH_API_MAX_REPO_FILE_BYTES" in env:
+        _set_nested("api", "max_repo_file_bytes", int(env["MESH_API_MAX_REPO_FILE_BYTES"]))
+    if env.get("MESH_BENCHMARK_REPORT_PATH"):
+        _set_nested("api", "benchmark_report_path", env["MESH_BENCHMARK_REPORT_PATH"])
 
     return merged
 

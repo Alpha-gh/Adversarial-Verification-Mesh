@@ -39,6 +39,142 @@
         "title": "ApproveJobRequest",
         "type": "object"
       },
+      "BenchmarkMetricsResponse": {
+        "properties": {
+          "build_recovery_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "n/a",
+                "type": "string"
+              }
+            ],
+            "title": "Build Recovery Rate"
+          },
+          "false_alarm_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "n/a",
+                "type": "string"
+              }
+            ],
+            "title": "False Alarm Rate"
+          },
+          "mean_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "n/a",
+                "type": "string"
+              }
+            ],
+            "title": "Mean Cost Usd"
+          },
+          "mean_runtime_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "n/a",
+                "type": "string"
+              }
+            ],
+            "title": "Mean Runtime S"
+          },
+          "true_mismatch_recall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "n/a",
+                "type": "string"
+              }
+            ],
+            "title": "True Mismatch Recall"
+          }
+        },
+        "required": [
+          "true_mismatch_recall",
+          "false_alarm_rate",
+          "build_recovery_rate",
+          "mean_cost_usd",
+          "mean_runtime_s"
+        ],
+        "title": "BenchmarkMetricsResponse",
+        "type": "object"
+      },
+      "BenchmarkResponse": {
+        "properties": {
+          "cases": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "confusion_matrix": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confusion Matrix"
+          },
+          "is_demo": {
+            "title": "Is Demo",
+            "type": "boolean"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BenchmarkMetricsResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ran_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ran At"
+          }
+        },
+        "required": [
+          "metrics",
+          "confusion_matrix",
+          "cases",
+          "ran_at",
+          "is_demo"
+        ],
+        "title": "BenchmarkResponse",
+        "type": "object"
+      },
       "Body_upload_job_api_jobs_upload_post": {
         "properties": {
           "arxiv_id": {
@@ -527,8 +663,44 @@
             ],
             "title": "Decision Reason"
           },
+          "dep_pins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dep Pins",
+            "type": "array"
+          },
+          "env_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Env Vars",
+            "type": "object"
+          },
+          "extra_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra Flags",
+            "type": "array"
+          },
           "job_id": {
             "title": "Job Id",
+            "type": "string"
+          },
+          "new_verdict_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Verdict Ref"
+          },
+          "original_verdict_ref": {
+            "title": "Original Verdict Ref",
             "type": "string"
           },
           "overlay_hash": {
@@ -570,6 +742,11 @@
           "overlay_hash",
           "state",
           "verdict_path",
+          "original_verdict_ref",
+          "new_verdict_ref",
+          "extra_flags",
+          "dep_pins",
+          "env_vars",
           "submitted_by",
           "decided_by",
           "decision_reason",
@@ -577,6 +754,151 @@
           "updated_at"
         ],
         "title": "OverlayStatusResponse",
+        "type": "object"
+      },
+      "RepoFilePreviewResponse": {
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "repo_url": {
+            "title": "Repo Url",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_id",
+          "path",
+          "commit",
+          "repo_url",
+          "content",
+          "truncated"
+        ],
+        "title": "RepoFilePreviewResponse",
+        "type": "object"
+      },
+      "SourceTableCellResponse": {
+        "properties": {
+          "claim_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Id"
+          },
+          "col": {
+            "title": "Col",
+            "type": "integer"
+          },
+          "is_bold": {
+            "default": false,
+            "title": "Is Bold",
+            "type": "boolean"
+          },
+          "row": {
+            "title": "Row",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "row",
+          "col",
+          "text"
+        ],
+        "title": "SourceTableCellResponse",
+        "type": "object"
+      },
+      "SourceTableGridResponse": {
+        "properties": {
+          "caption": {
+            "title": "Caption",
+            "type": "string"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTableCellResponse"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "column_headers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Column Headers",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "row_headers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Row Headers",
+            "type": "array"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "label",
+          "caption",
+          "column_headers",
+          "row_headers",
+          "cells"
+        ],
+        "title": "SourceTableGridResponse",
+        "type": "object"
+      },
+      "SourceTablesResponse": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTableGridResponse"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "tables"
+        ],
+        "title": "SourceTablesResponse",
         "type": "object"
       }
     }
@@ -587,6 +909,94 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/benchmark": {
+      "get": {
+        "operationId": "get_benchmark_api_benchmark_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Get Benchmark"
+      }
+    },
     "/api/config": {
       "get": {
         "operationId": "get_config_api_config_get",
@@ -1626,6 +2036,146 @@
         "summary": "Get Job Events"
       }
     },
+    "/api/jobs/{job_id}/events/stream": {
+      "get": {
+        "operationId": "stream_job_events_api_jobs__job_id__events_stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_seq",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since Seq"
+            }
+          },
+          {
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Follow",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Stream Job Events"
+      }
+    },
     "/api/jobs/{job_id}/overlays": {
       "get": {
         "operationId": "list_overlays_endpoint_api_jobs__job_id__overlays_get",
@@ -1822,6 +2372,115 @@
         "summary": "Submit Overlay Endpoint"
       }
     },
+    "/api/jobs/{job_id}/repo/file": {
+      "get": {
+        "operationId": "get_job_repo_file_api_jobs__job_id__repo_file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoFilePreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Get Job Repo File"
+      }
+    },
     "/api/jobs/{job_id}/report": {
       "get": {
         "operationId": "get_report_api_jobs__job_id__report_get",
@@ -1931,6 +2590,202 @@
           }
         },
         "summary": "Get Report"
+      }
+    },
+    "/api/jobs/{job_id}/source/pdf": {
+      "get": {
+        "operationId": "get_job_source_pdf_api_jobs__job_id__source_pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Get Job Source Pdf"
+      }
+    },
+    "/api/jobs/{job_id}/source/tables": {
+      "get": {
+        "operationId": "get_job_source_tables_api_jobs__job_id__source_tables_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTablesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Get Job Source Tables"
       }
     },
     "/api/jobs/{job_id}/verdicts": {

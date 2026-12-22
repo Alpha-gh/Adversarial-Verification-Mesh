@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -50,6 +50,13 @@ class ResourceSamplePayload(_EventPayloadModel):
     timeout_s: float = Field(gt=0.0)
 
 
+class LogLinePayload(_EventPayloadModel):
+    """Payload for log_line events emitted during sandbox execution."""
+
+    stream: Literal["stdout", "stderr"]
+    line: str
+
+
 class VerdictReadyPayload(_EventPayloadModel):
     """Payload for verdict_ready events."""
 
@@ -72,5 +79,6 @@ EVENT_PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "phase_started": PhaseStartedPayload,
     "claim_started": ClaimStartedPayload,
     "resource_sample": ResourceSamplePayload,
+    "log_line": LogLinePayload,
     "verdict_ready": VerdictReadyPayload,
 }

@@ -73,6 +73,30 @@
       "title": "ClaimStartedPayload",
       "type": "object"
     },
+    "log_line": {
+      "additionalProperties": false,
+      "description": "Payload for log_line events emitted during sandbox execution.",
+      "properties": {
+        "line": {
+          "title": "Line",
+          "type": "string"
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "title": "Stream",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream",
+        "line"
+      ],
+      "title": "LogLinePayload",
+      "type": "object"
+    },
     "phase_started": {
       "additionalProperties": false,
       "description": "Payload for phase_started events.",

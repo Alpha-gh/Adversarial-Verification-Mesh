@@ -51,6 +51,14 @@ class JobArtifacts:
         return self.root / "input"
 
     @property
+    def source_tables_path(self) -> Path:
+        return self.root / "source_tables.json"
+
+    @property
+    def repo_checkout_dir(self) -> Path:
+        return self.root / "repo_checkout"
+
+    @property
     def report_md_path(self) -> Path:
         return self.root / "report.md"
 

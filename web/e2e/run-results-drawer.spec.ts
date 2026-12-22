@@ -37,7 +37,7 @@ test("live run replays all four verdict stories and survives reload mid-run", as
 
 test("author fix drawer validates inputs, submits overlay, and persists append-only timeline", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/jobs/demo-mismatch-002/results");
   await page.waitForLoadState("networkidle");
@@ -58,7 +58,7 @@ test("author fix drawer validates inputs, submits overlay, and persists append-o
   await expect(page.getByText("PENDING_APPROVAL")).toBeVisible();
   await expect(page.getByText("OVERLAY_SUBMITTED")).toBeVisible();
 
-  await page.screenshot({ path: "test-results/drawer-light-1280.png", fullPage: false });
+  await page.screenshot({ path: testInfo.outputPath("drawer-light-1280.png"), fullPage: false });
 
   // Reload and confirm append-only timeline + earlier verdict persisted
   await page.reload();
@@ -70,7 +70,7 @@ test("author fix drawer validates inputs, submits overlay, and persists append-o
 
 for (const mode of ["light", "dark"] as const) {
   for (const vp of VIEWPORTS) {
-    test(`results screenshot (${mode}, ${vp.name}px)`, async ({ page }) => {
+    test(`results screenshot (${mode}, ${vp.name}px)`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.addInitScript((themeMode) => {
         window.localStorage.setItem("mesh-theme", themeMode);
@@ -79,13 +79,13 @@ for (const mode of ["light", "dark"] as const) {
       await page.waitForLoadState("networkidle");
       await expect(page.getByText("Deterministic verdicts")).toBeVisible();
       await page.screenshot({
-        path: `test-results/results-v2-${mode}-${vp.name}.png`,
+        path: testInfo.outputPath(`results-v2-${mode}-${vp.name}.png`),
         fullPage: true,
       });
     });
   }
 
-  test(`live run and results axe audit + screenshots (${mode})`, async ({ page }) => {
+  test(`live run and results axe audit + screenshots (${mode})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.addInitScript((themeMode) => {
       window.localStorage.setItem("mesh-theme", themeMode);
@@ -93,7 +93,7 @@ for (const mode of ["light", "dark"] as const) {
 
     await page.goto("/jobs/demo-mismatch-002/run");
     await page.waitForLoadState("networkidle");
-    await page.screenshot({ path: `test-results/run-${mode}-1280.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath(`run-${mode}-1280.png`), fullPage: true });
     let results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
@@ -113,7 +113,10 @@ for (const mode of ["light", "dark"] as const) {
     await page.getByRole("button", { name: /Authors: submit a fix/i }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     if (mode === "dark") {
-      await page.screenshot({ path: "test-results/drawer-dark-1280.png", fullPage: false });
+      await page.screenshot({
+        path: testInfo.outputPath("drawer-dark-1280.png"),
+        fullPage: false,
+      });
     }
     results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

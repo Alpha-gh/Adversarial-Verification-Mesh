@@ -7,14 +7,14 @@ const VIEWPORTS = [
 ];
 
 for (const vp of VIEWPORTS) {
-  test(`captures shell and verdict components at ${vp.name}px`, async ({ page }) => {
+  test(`captures shell and verdict components at ${vp.name}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.goto("/jobs/demo-mismatch-002/results");
     await expect(page.getByText("Deterministic verdicts")).toBeVisible();
     await expect(page.getByTestId("sandbox-status")).toBeVisible();
 
     await page.screenshot({
-      path: `test-results/results-light-${vp.name}.png`,
+      path: testInfo.outputPath(`results-light-${vp.name}.png`),
       fullPage: true,
     });
 
@@ -24,7 +24,7 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       await page.waitForTimeout(100);
       await page.screenshot({
-        path: `test-results/results-dark-${vp.name}.png`,
+        path: testInfo.outputPath(`results-dark-${vp.name}.png`),
         fullPage: true,
       });
     }

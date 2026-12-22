@@ -55,16 +55,37 @@ from mesh.runner.envdetect import InstallPlan
 if sys.platform == "win32":
     import msvcrt
 
-    def _lock_file_blocking(handle: IO[bytes]) -> None:
+    _WIN32_TRANSIENT_ERRNOS = frozenset({errno.EACCES, errno.EAGAIN, errno.EBUSY})
+    _WIN32_TRANSIENT_WINERRORS = frozenset({32, 33})  # SHARING_VIOLATION, LOCK_VIOLATION
+
+    def _is_win32_transient_lock_error(exc: OSError) -> bool:
+        winerror = getattr(exc, "winerror", None)
+        if winerror is not None:
+            return winerror in _WIN32_TRANSIENT_WINERRORS
+        return exc.errno in _WIN32_TRANSIENT_ERRNOS
+
+    def _lock_file_blocking(
+        handle: IO[bytes],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> None:
         fd = handle.fileno()
+        timeout = _LOCK_WAIT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+        if timeout < 0:
+            raise ValueError(f"timeout_seconds must be non-negative, got {timeout}")
+        deadline = time.monotonic() + timeout
         while True:
             handle.seek(0)
             try:
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                 return
             except OSError as exc:
-                if exc.errno not in {errno.EACCES, errno.EDEADLK}:
+                if not _is_win32_transient_lock_error(exc):
                     raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Timed out waiting for cache file lock after {timeout:.2f}s"
+                    ) from exc
                 time.sleep(0.02)
 
     def _try_lock_file_nonblocking(handle: IO[bytes]) -> bool:
@@ -73,7 +94,7 @@ if sys.platform == "win32":
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             return True
         except OSError as exc:
-            if exc.errno in {errno.EACCES, errno.EDEADLK}:
+            if _is_win32_transient_lock_error(exc):
                 return False
             raise
 
@@ -83,7 +104,16 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-    def _lock_file_blocking(handle: IO[bytes]) -> None:
+    _POSIX_CONTENTION_ERRNOS = frozenset(
+        {errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)}
+    )
+
+    def _lock_file_blocking(
+        handle: IO[bytes],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        _ = timeout_seconds
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
 
     def _try_lock_file_nonblocking(handle: IO[bytes]) -> bool:
@@ -92,6 +122,10 @@ else:
             return True
         except BlockingIOError:
             return False
+        except OSError as exc:
+            if exc.errno in _POSIX_CONTENTION_ERRNOS:
+                return False
+            raise
 
     def _unlock_file(handle: IO[bytes]) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
@@ -101,6 +135,7 @@ CACHE_SCHEMA_VERSION = "1"
 DEFAULT_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 DEFAULT_CACHE_MAX_ENTRIES = 32
 _STAGING_TTL_SECONDS = 3600.0
+_LOCK_WAIT_TIMEOUT_SECONDS = 300.0
 _MAX_TAR_STREAM_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety cap
 _STREAM_CHUNK_BYTES = 65_536
 _RESTORE_SPOOL_BYTES = 4 * 1024 * 1024  # 4 MiB in-RAM threshold before spilling to unlinked tmp
@@ -885,18 +920,27 @@ class DependencyCache:
 
     def _is_staging_dir_locked(self, stage_name: str) -> bool:
         lock_path = self._staging_lock_path(stage_name)
-        if not lock_path.exists():
-            return False
         tlock = _get_process_lock(lock_path)
         if not tlock.acquire(blocking=False):
             return True
         try:
-            with contextlib.suppress(OSError), lock_path.open("a+b") as handle:
-                if not _try_lock_file_nonblocking(handle):
+            try:
+                handle = lock_path.open("r+b")
+            except FileNotFoundError:
+                return False
+            except OSError:
+                # Fail closed on unexpected open/permission errors so active staging
+                # directories are never deleted mistakenly during prune or clear.
+                return True
+            with handle:
+                try:
+                    if not _try_lock_file_nonblocking(handle):
+                        return True
+                except OSError:
                     return True
                 with contextlib.suppress(OSError):
                     _unlock_file(handle)
-            return False
+                return False
         finally:
             tlock.release()
 

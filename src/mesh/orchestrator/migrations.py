@@ -11,13 +11,18 @@ from pathlib import Path
 from sqlalchemy import Connection, Engine, text
 from sqlmodel import SQLModel
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 _JOBS_V2_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_kind", "TEXT NOT NULL DEFAULT 'arxiv'"),
     ("source_sha256", "TEXT DEFAULT NULL"),
     ("repo_url", "TEXT DEFAULT NULL"),
     ("confirm_public", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+_JOBS_V3_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("selected_claim_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("cancelled", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -89,9 +94,23 @@ def _migrate_v2_pdf_upload_columns(conn: Connection) -> None:
     SQLModel.metadata.create_all(bind=conn)
 
 
+def _migrate_v3_api_ui_columns(conn: Connection) -> None:
+    """Idempotently add selected_claim_ids_json and cancelled columns to jobs."""
+    if not _table_exists(conn, "jobs"):
+        SQLModel.metadata.create_all(bind=conn)
+        return
+
+    existing = _table_columns(conn, "jobs")
+    for col_name, col_def in _JOBS_V3_COLUMNS:
+        if col_name not in existing:
+            conn.execute(text(f"ALTER TABLE jobs ADD COLUMN {col_name} {col_def}"))
+    SQLModel.metadata.create_all(bind=conn)
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _migrate_v1_baseline),
     (2, _migrate_v2_pdf_upload_columns),
+    (3, _migrate_v3_api_ui_columns),
 )
 
 

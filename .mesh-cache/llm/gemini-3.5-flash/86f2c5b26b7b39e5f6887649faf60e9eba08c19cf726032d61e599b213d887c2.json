@@ -1,0 +1,14 @@
+{
+  "model": "gemini-3.5-flash",
+  "prompt_hash": "86f2c5b26b7b39e5f6887649faf60e9eba08c19cf726032d61e599b213d887c2",
+  "prompt_name": "claim_extraction",
+  "prompt_version": "v1",
+  "raw_text": "{\n  \"proposals\": [\n    {\n      \"table_id\": \"table:citation-base\",\n      \"row\": 18,\n      \"column\": 1,\n      \"dataset\": \"Cora\",\n      \"metric\": \"Test Accuracy\",\n      \"argv\": [\n        \"python\",\n        \"citation.py\",\n        \"--dataset\",\n        \"cora\",\n        \"--tuned\"\n      ],\n      \"cwd\": \".\",\n      \"output\": {\n        \"kind\": \"regex\",\n        \"pattern\": \"(?:Test Accuracy|Accuracy):?\\\\s*([0-9.]+)\"\n      },\n      \"seed\": null,\n      \"deterministic\": false,\n      \"timeout_s\": 600\n    },\n    {\n      \"table_id\": \"table:citation-base\",\n      \"row\": 18,\n      \"column\": 2,\n      \"dataset\": \"Citeseer\",\n      \"metric\": \"Test Accuracy\",\n      \"argv\": [\n        \"python\",\n        \"citation.py\",\n        \"--dataset\",\n        \"citeseer\",\n        \"--tuned\",\n        \"--epochs\",\n        \"150\"\n      ],\n      \"cwd\": \".\",\n      \"output\": {\n        \"kind\": \"regex\",\n        \"pattern\": \"(?:Test Accuracy|Accuracy):?\\\\s*([0-9.]+)\"\n      },\n      \"seed\": null,\n      \"deterministic\": false,\n      \"timeout_s\": 600\n    },\n    {\n      \"table_id\": \"table:citation-base\",\n      \"row\": 18,\n      \"column\": 3,\n      \"dataset\": \"Pubmed\",\n      \"metric\": \"Test Accuracy\",\n      \"argv\": [\n        \"python\",\n        \"citation.py\",\n        \"--dataset\",\n        \"pubmed\",\n        \"--tuned\"\n      ],\n      \"cwd\": \".\",\n      \"output\": {\n        \"kind\": \"regex\",\n        \"pattern\": \"(?:Test Accuracy|Accuracy):?\\\\s*([0-9.]+)\"\n      },\n      \"seed\": null,\n      \"deterministic\": false,\n      \"timeout_s\": 600\n    }\n  ]\n}",
+  "source_hash": null,
+  "usage": {
+    "completion_tokens": 509,
+    "cost": 0.0,
+    "prompt_tokens": 8986,
+    "total_tokens": 10707
+  }
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -48,6 +49,14 @@ class JobArtifacts:
     @property
     def input_dir(self) -> Path:
         return self.root / "input"
+
+    @property
+    def source_tables_path(self) -> Path:
+        return self.root / "source_tables.json"
+
+    @property
+    def repo_checkout_dir(self) -> Path:
+        return self.root / "repo_checkout"
 
     @property
     def report_md_path(self) -> Path:
@@ -108,6 +117,18 @@ class JobRecord(SQLModel, table=True):
     source_sha256: str | None = Field(default=None)
     repo_url: str | None = Field(default=None)
     confirm_public: bool = Field(default=False)
+    selected_claim_ids_json: str = Field(default="[]")
+    cancelled: bool = Field(default=False)
+
+    @property
+    def selected_claim_ids(self) -> list[str]:
+        try:
+            raw = json.loads(self.selected_claim_ids_json)
+        except (TypeError, json.JSONDecodeError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [str(item) for item in raw]
 
     @property
     def job_state(self) -> JobState:
@@ -208,12 +229,40 @@ class JobStore:
             raise KeyError(msg)
         return record
 
-    def list_jobs(self, state: JobState | None = None) -> list[JobRecord]:
+    def list_jobs(
+        self,
+        state: JobState | None = None,
+        *,
+        source_kind: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[JobRecord]:
         with Session(self._engine) as session:
             stmt = select(JobRecord)
             if state is not None:
                 stmt = stmt.where(JobRecord.state == state.value)
+            if source_kind is not None:
+                stmt = stmt.where(JobRecord.source_kind == source_kind)
+            stmt = stmt.order_by(JobRecord.created_at.desc(), JobRecord.job_id.desc())  # type: ignore[attr-defined]
+            if offset > 0:
+                stmt = stmt.offset(offset)
+            if limit is not None:
+                stmt = stmt.limit(limit)
             return list(session.exec(stmt).all())
+
+    def count_jobs(
+        self,
+        state: JobState | None = None,
+        *,
+        source_kind: str | None = None,
+    ) -> int:
+        with Session(self._engine) as session:
+            stmt = select(JobRecord)
+            if state is not None:
+                stmt = stmt.where(JobRecord.state == state.value)
+            if source_kind is not None:
+                stmt = stmt.where(JobRecord.source_kind == source_kind)
+            return len(session.exec(stmt).all())
 
     def transition(
         self,
@@ -248,7 +297,13 @@ class JobStore:
         )
         return record
 
-    def record_approval(self, job_id: str, *, approved_by: str = "cli") -> JobRecord:
+    def record_approval(
+        self,
+        job_id: str,
+        *,
+        approved_by: str = "cli",
+        selected_claim_ids: list[str] | None = None,
+    ) -> JobRecord:
         with Session(self._engine) as session:
             record = session.get(JobRecord, job_id)
             if record is None:
@@ -267,16 +322,46 @@ class JobStore:
             record.approved = True
             record.approved_at = now
             record.approved_by = approved_by
+            if selected_claim_ids is not None:
+                record.selected_claim_ids_json = json.dumps(selected_claim_ids)
             record.updated_at = now
+            session.add(record)
+            session.commit()
+            session.refresh(record)
+
+        count_note = (
+            f" ({len(selected_claim_ids)} claim(s))" if selected_claim_ids is not None else ""
+        )
+        append_trace_event(
+            record.artifacts.trace_path,
+            from_state=JobState.AWAITING_APPROVAL,
+            to_state=JobState.AWAITING_APPROVAL,
+            detail=f"approved by {approved_by}{count_note}",
+        )
+        return record
+
+    def cancel_job(self, job_id: str, *, detail: str = "Job cancelled by user.") -> JobRecord:
+        with Session(self._engine) as session:
+            record = session.get(JobRecord, job_id)
+            if record is None:
+                msg = f"Job not found: {job_id}"
+                raise KeyError(msg)
+
+            from_state = JobState(record.state)
+            assert_transition(from_state, JobState.CANCELLED)
+
+            record.state = JobState.CANCELLED.value
+            record.cancelled = True
+            record.updated_at = utc_now_iso()
             session.add(record)
             session.commit()
             session.refresh(record)
 
         append_trace_event(
             record.artifacts.trace_path,
-            from_state=JobState.AWAITING_APPROVAL,
-            to_state=JobState.AWAITING_APPROVAL,
-            detail=f"approved by {approved_by}",
+            from_state=from_state,
+            to_state=JobState.CANCELLED,
+            detail=detail,
         )
         return record
 

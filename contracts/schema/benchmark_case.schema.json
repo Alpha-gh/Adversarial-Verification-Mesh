@@ -157,12 +157,26 @@
       "title": "OutputKind",
       "type": "string"
     },
+    "OutputOccurrence": {
+      "description": "Which match to select when a regex output pattern matches multiple times.",
+      "enum": [
+        "only",
+        "first",
+        "last"
+      ],
+      "title": "OutputOccurrence",
+      "type": "string"
+    },
     "OutputSpec": {
       "additionalProperties": false,
       "description": "How Stage 2 parses the target metric from command output.",
       "properties": {
         "kind": {
           "$ref": "#/$defs/OutputKind"
+        },
+        "occurrence": {
+          "$ref": "#/$defs/OutputOccurrence",
+          "default": "only"
         },
         "pattern": {
           "title": "Pattern",
@@ -180,6 +194,34 @@
       "additionalProperties": false,
       "description": "Exact table cell reference inside the source paper.",
       "properties": {
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
         "cell_text": {
           "title": "Cell Text",
           "type": "string"
@@ -191,6 +233,19 @@
         "column_label": {
           "title": "Column Label",
           "type": "string"
+        },
+        "page_number": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Number"
         },
         "row_label": {
           "title": "Row Label",

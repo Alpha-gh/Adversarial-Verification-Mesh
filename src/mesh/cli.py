@@ -26,6 +26,7 @@ from mesh.orchestrator import (
     format_approval_summary,
     load_settings,
     read_run_events,
+    resolve_runner_spec,
 )
 
 app = typer.Typer(help="Deterministic Claim-to-Code Reproducibility Mesh CLI.")
@@ -38,14 +39,32 @@ RunsDirOpt = Annotated[
     Path | None,
     typer.Option("--runs-dir", help="Override runs base directory."),
 ]
+RunnerOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--runner",
+        help="Runner selector: 'stub' (default), 'sandbox'/'real', or 'module.path:ClassName'.",
+    ),
+]
 
 
-def _build_orchestrator(config: Path | None, runs_dir: Path | None) -> Orchestrator:
+def _build_orchestrator(
+    config: Path | None,
+    runs_dir: Path | None,
+    *,
+    runner: str | None = None,
+) -> Orchestrator:
     settings: MeshSettings = load_settings(config)
+    updates: dict[str, object] = {}
     if runs_dir is not None:
-        settings = settings.model_copy(
-            update={"runs_dir": runs_dir, "db_path": runs_dir / "mesh.db"}
+        updates["runs_dir"] = runs_dir
+        updates["db_path"] = runs_dir / "mesh.db"
+    if runner is not None:
+        updates["stages"] = settings.stages.model_copy(
+            update={"runner": resolve_runner_spec(runner)}
         )
+    if updates:
+        settings = settings.model_copy(update=updates)
     return Orchestrator(settings)
 
 
@@ -170,10 +189,11 @@ def cmd_run(
     ] = False,
     config: ConfigOpt = None,
     runs_dir: RunsDirOpt = None,
+    runner: RunnerOpt = None,
 ) -> None:
     """Run (or resume) Stage 2 for an approved job."""
     try:
-        orch = _build_orchestrator(config, runs_dir)
+        orch = _build_orchestrator(config, runs_dir, runner=runner)
         if approve:
             orch.approve_job(job_id, approved_by="cli")
         verdicts_file = orch.run_job(job_id, execute=execute)
@@ -261,10 +281,11 @@ def cmd_approve(
     ] = "maintainer",
     config: ConfigOpt = None,
     runs_dir: RunsDirOpt = None,
+    runner: RunnerOpt = None,
 ) -> None:
     """Explicitly approve an overlay and run the derived Claim through ClaimRunner."""
     try:
-        orch = _build_orchestrator(config, runs_dir)
+        orch = _build_orchestrator(config, runs_dir, runner=runner)
         record, verdict = orch.approve_overlay(overlay_id, actor=actor)
     except (
         KeyError,
@@ -364,10 +385,11 @@ def cmd_eval(
     ] = True,
     config: ConfigOpt = None,
     runs_dir: RunsDirOpt = None,
+    runner: RunnerOpt = None,
 ) -> None:
     """Run the benchmark evaluation harness and write JSON and Markdown reports."""
     try:
-        orch = _build_orchestrator(config, runs_dir)
+        orch = _build_orchestrator(config, runs_dir, runner=runner)
         report = run_evaluation(
             cases_dir,
             runner=None if self_test else orch.runner,
@@ -425,10 +447,11 @@ def cmd_all(
     ] = False,
     config: ConfigOpt = None,
     runs_dir: RunsDirOpt = None,
+    runner: RunnerOpt = None,
 ) -> None:
     """Run extract, and with --execute approve, run, and report all artifacts."""
     try:
-        orch = _build_orchestrator(config, runs_dir)
+        orch = _build_orchestrator(config, runs_dir, runner=runner)
         job = _create_job_from_inputs(
             orch,
             arxiv_url=arxiv_url,

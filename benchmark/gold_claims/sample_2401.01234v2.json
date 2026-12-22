@@ -1,0 +1,136 @@
+{
+  "arxiv_id": "2401.01234v2",
+  "sample": true,
+  "notes": "SAMPLE fixture built from tests/stage1/data/sample_paper.tex (tab:main). Excluded from scoring by default.",
+  "claims": [
+    {
+      "runnable": true,
+      "note": "Baseline ImageNet accuracy percentage cell (84.50% -> 0.845).",
+      "claim": {
+        "schema_version": "1.0",
+        "claim_id": "arxiv:2401.01234v2#tab_main.r2.c1",
+        "paper_ref": {
+          "table": "tab:main",
+          "row_label": "Baseline",
+          "column_label": "Acc (%)",
+          "cell_text": "84.50\\%",
+          "cell_unit": "percent"
+        },
+        "dataset": "ImageNet",
+        "metric": "Acc",
+        "reported": 0.845,
+        "reported_resolution": 0.0001,
+        "tolerance": {
+          "mode": "abs",
+          "value": 0.005
+        },
+        "entry": {
+          "argv": ["python", "scripts/eval.py"],
+          "cwd": ".",
+          "timeout_s": 120,
+          "seed": null,
+          "deterministic": false,
+          "output": {
+            "kind": "regex",
+            "pattern": "Acc: ([0-9.]+)"
+          }
+        },
+        "needs": {
+          "gpu": false,
+          "artifacts": []
+        },
+        "provenance": {
+          "model": "human-gold-sample",
+          "prompt_hash": "sample",
+          "confidence": 1.0
+        }
+      }
+    },
+    {
+      "runnable": true,
+      "note": "MeshNet bold +/- ImageNet accuracy cell (91.2 +/- 0.3 -> 0.912).",
+      "claim": {
+        "schema_version": "1.0",
+        "claim_id": "arxiv:2401.01234v2#tab_main.r4.c1",
+        "paper_ref": {
+          "table": "tab:main",
+          "row_label": "MeshNet",
+          "column_label": "Acc (%)",
+          "cell_text": "\\textbf{91.2 $\\pm$ 0.3}",
+          "cell_unit": "percent"
+        },
+        "dataset": "ImageNet",
+        "metric": "Acc",
+        "reported": 0.912,
+        "reported_resolution": 0.001,
+        "tolerance": {
+          "mode": "abs",
+          "value": 0.005
+        },
+        "entry": {
+          "argv": ["python", "scripts/eval.py", "--seed", "42"],
+          "cwd": ".",
+          "timeout_s": 180,
+          "seed": 42,
+          "deterministic": true,
+          "output": {
+            "kind": "regex",
+            "pattern": "Acc: ([0-9.]+)"
+          }
+        },
+        "needs": {
+          "gpu": false,
+          "artifacts": []
+        },
+        "provenance": {
+          "model": "human-gold-sample",
+          "prompt_hash": "sample",
+          "confidence": 1.0
+        }
+      }
+    },
+    {
+      "runnable": false,
+      "note": "Example non-runnable gold claim (e.g., private evaluation split or missing checkpoint).",
+      "claim": {
+        "schema_version": "1.0",
+        "claim_id": "arxiv:2401.01234v2#tab_main.r4.c3",
+        "paper_ref": {
+          "table": "tab:main",
+          "row_label": "MeshNet",
+          "column_label": "Acc",
+          "cell_text": "92.4\\textsuperscript{$\\dagger$}",
+          "cell_unit": "unit"
+        },
+        "dataset": "CIFAR-10",
+        "metric": "Acc",
+        "reported": 92.4,
+        "reported_resolution": 0.1,
+        "tolerance": {
+          "mode": "abs",
+          "value": 0.005
+        },
+        "entry": {
+          "argv": ["python", "scripts/eval.py"],
+          "cwd": ".",
+          "timeout_s": 600,
+          "seed": null,
+          "deterministic": false,
+          "output": {
+            "kind": "regex",
+            "pattern": "Acc: ([0-9.]+)"
+          }
+        },
+        "needs": {
+          "gpu": true,
+          "artifacts": []
+        },
+        "provenance": {
+          "model": "human-gold-sample",
+          "prompt_hash": "sample",
+          "confidence": 1.0
+        }
+      }
+    }
+  ]
+}

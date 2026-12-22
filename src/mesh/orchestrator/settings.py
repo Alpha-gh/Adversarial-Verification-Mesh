@@ -22,8 +22,21 @@ DEFAULT_ALLOWLIST_HOSTS = [
 ]
 
 DEFAULT_EXTRACTOR_SPEC = "mesh.orchestrator.stubs:FakeClaimExtractor"
+REAL_EXTRACTOR_SPEC = "mesh.orchestrator.real_stages:build_extractor"
 DEFAULT_RUNNER_SPEC = "mesh.orchestrator.stubs:FakeClaimRunner"
+REAL_RUNNER_SPEC = "mesh.runner:SandboxClaimRunner"
 DEFAULT_REPORTER_SPEC = "mesh.reporter:MeshReporter"
+
+EXTRACTOR_ALIASES: dict[str, str] = {
+    "stub": DEFAULT_EXTRACTOR_SPEC,
+    "real": REAL_EXTRACTOR_SPEC,
+}
+
+RUNNER_ALIASES: dict[str, str] = {
+    "stub": DEFAULT_RUNNER_SPEC,
+    "sandbox": REAL_RUNNER_SPEC,
+    "real": REAL_RUNNER_SPEC,
+}
 
 T = TypeVar("T")
 
@@ -83,6 +96,23 @@ def _default_run_config() -> RunConfig:
     )
 
 
+DEFAULT_CORS_ORIGINS = ["http://localhost:5173"]
+
+
+class ApiSettings(BaseModel):
+    """Feature flags, retention policy, and CORS settings for the HTTP API."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    execute_enabled: bool = True
+    upload_enabled: bool = True
+    retention_days: int = Field(default=30, ge=1)
+    cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
+    llm_cost_cap_usd: float = Field(default=1.0, ge=0.0)
+    max_repo_file_bytes: int = Field(default=128 * 1024, gt=0)
+    benchmark_report_path: Path | None = None
+
+
 class MeshSettings(BaseModel):
     """Top-level configuration for the orchestrator, CLI, and API."""
 
@@ -94,6 +124,7 @@ class MeshSettings(BaseModel):
     budgets: BudgetSettings = Field(default_factory=BudgetSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     pdf: PdfSettings = Field(default_factory=PdfSettings)
+    api: ApiSettings = Field(default_factory=ApiSettings)
     run_config: RunConfig = Field(default_factory=_default_run_config)
 
     @property
@@ -128,6 +159,43 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+def resolve_extractor_spec(spec_or_alias: str) -> str:
+    """Resolve extractor shorthand aliases ('stub', 'real') to import specs."""
+    cleaned = spec_or_alias.strip()
+    return EXTRACTOR_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def resolve_runner_spec(spec_or_alias: str) -> str:
+    """Resolve runner shorthand aliases ('stub', 'sandbox', 'real') to import specs."""
+    cleaned = spec_or_alias.strip()
+    return RUNNER_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def check_docker_available() -> None:
+    """Verify the Docker daemon is reachable for the real SandboxClaimRunner."""
+    try:
+        import docker  # lazy import so offline tests never touch Docker
+    except ImportError as exc:
+        msg = (
+            f"Real runner ({REAL_RUNNER_SPEC}) requires the 'docker' package, "
+            "but it is not installed."
+        )
+        raise ConfigError(msg) from exc
+
+    try:
+        client = docker.from_env()
+        try:
+            client.ping()
+        finally:
+            client.close()
+    except Exception as exc:
+        msg = (
+            f"Real runner ({REAL_RUNNER_SPEC}) requires Docker, but Docker is unavailable: "
+            f"{exc}. Start Docker or pass --runner stub."
+        )
+        raise ConfigError(msg) from exc
+
+
 def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
     merged = _deep_merge({}, data)
 
@@ -144,9 +212,9 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
         merged["db_path"] = env["MESH_DB_PATH"]
 
     if "MESH_EXTRACTOR" in env:
-        _set_nested("stages", "extractor", env["MESH_EXTRACTOR"])
+        _set_nested("stages", "extractor", resolve_extractor_spec(env["MESH_EXTRACTOR"]))
     if "MESH_RUNNER" in env:
-        _set_nested("stages", "runner", env["MESH_RUNNER"])
+        _set_nested("stages", "runner", resolve_runner_spec(env["MESH_RUNNER"]))
     if "MESH_REPORTER" in env:
         _set_nested("stages", "reporter", env["MESH_REPORTER"])
 
@@ -174,6 +242,30 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
     if "MESH_CACHE_DIR" in env:
         _set_nested("run_config", "cache_dir", env["MESH_CACHE_DIR"])
 
+    if "MESH_API_EXECUTE_ENABLED" in env:
+        _set_nested(
+            "api",
+            "execute_enabled",
+            env["MESH_API_EXECUTE_ENABLED"].strip().lower() in {"1", "true", "yes", "on"},
+        )
+    if "MESH_API_UPLOAD_ENABLED" in env:
+        _set_nested(
+            "api",
+            "upload_enabled",
+            env["MESH_API_UPLOAD_ENABLED"].strip().lower() in {"1", "true", "yes", "on"},
+        )
+    if "MESH_API_RETENTION_DAYS" in env:
+        _set_nested("api", "retention_days", int(env["MESH_API_RETENTION_DAYS"]))
+    if "MESH_API_CORS_ORIGINS" in env:
+        origins = [o.strip() for o in env["MESH_API_CORS_ORIGINS"].split(",") if o.strip()]
+        _set_nested("api", "cors_origins", origins)
+    if "MESH_LLM_COST_CAP_USD" in env:
+        _set_nested("api", "llm_cost_cap_usd", float(env["MESH_LLM_COST_CAP_USD"]))
+    if "MESH_API_MAX_REPO_FILE_BYTES" in env:
+        _set_nested("api", "max_repo_file_bytes", int(env["MESH_API_MAX_REPO_FILE_BYTES"]))
+    if env.get("MESH_BENCHMARK_REPORT_PATH"):
+        _set_nested("api", "benchmark_report_path", env["MESH_BENCHMARK_REPORT_PATH"])
+
     return merged
 
 
@@ -193,6 +285,17 @@ def load_settings(
         raw = _load_toml(toml_path)
 
     merged = _apply_env_overrides(raw, source_env)
+    if isinstance(merged.get("run_config"), dict):
+        merged["run_config"] = _deep_merge(
+            _default_run_config().model_dump(),
+            merged["run_config"],
+        )
+    stages_sec = merged.get("stages")
+    if isinstance(stages_sec, dict):
+        if isinstance(stages_sec.get("extractor"), str):
+            stages_sec["extractor"] = resolve_extractor_spec(stages_sec["extractor"])
+        if isinstance(stages_sec.get("runner"), str):
+            stages_sec["runner"] = resolve_runner_spec(stages_sec["runner"])
     try:
         return MeshSettings.model_validate(merged)
     except Exception as exc:
@@ -247,10 +350,17 @@ def load_stage(
         raise ConfigError(msg)
 
     if callable(target):
-        if event_sink is not None and _callable_accepts_event_sink(target):
-            instance = target(event_sink=event_sink)
-        else:
-            instance = target()
+        try:
+            if event_sink is not None and _callable_accepts_event_sink(target):
+                instance = target(event_sink=event_sink)
+            else:
+                instance = target()
+        except TypeError as exc:
+            hint = ""
+            if spec == "mesh.extractor.extractor:ArxivClaimExtractor":
+                hint = f" Use {REAL_EXTRACTOR_SPEC!r} instead."
+            msg = f"Failed to construct stage {spec!r}: {exc}.{hint}"
+            raise ConfigError(msg) from exc
     else:
         instance = target
 

@@ -278,3 +278,22 @@ def test_pdf_and_url_jobs_produce_identical_verdicts_on_stubs(tmp_path: Path) ->
         ]
 
     assert _signature(pdf_verdicts) == _signature(url_verdicts)
+
+
+def test_eval_uses_canonical_contract_verdict_names() -> None:
+    from mesh.eval.metrics import VERDICT_ORDER
+
+    names = [kind.value for kind in VERDICT_ORDER]
+    assert names == [
+        "MATCH_WITHIN_TOLERANCE",
+        "MISMATCH",
+        "BUILD_FAILED",
+        "UNVERIFIABLE_NO_ARTIFACTS",
+    ]
+    assert "BUILD_FAILURE" not in names
+    assert "UNVERIFIABLE" not in names
+
+    metrics = compute_eval_metrics([])
+    assert set(metrics.confusion_matrix.keys()) == set(names)
+    for row in metrics.confusion_matrix.values():
+        assert set(row.keys()) == set(names)

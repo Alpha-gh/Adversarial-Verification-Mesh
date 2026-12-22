@@ -48,9 +48,19 @@ class FakeClaimRunner:
 
     def run(self, claim: Claim, run_config: RunConfig) -> Verdict:
         del run_config
-        self._emit("phase_started", claim.claim_id, {"phase": "phase_b", "mode": "stub"})
+        self._emit("phase_started", claim.claim_id, {"phase": "A_install", "network": "allowlist"})
+        self._emit("phase_started", claim.claim_id, {"phase": "B_run", "network": "none"})
         self._emit("claim_started", claim.claim_id, {"argv": list(claim.entry.argv)})
-        self._emit("resource_sample", claim.claim_id, {"cpu_pct": 12.5, "mem_mb": 256.0})
+        self._emit(
+            "resource_sample",
+            claim.claim_id,
+            {
+                "cpu_pct": 12.5,
+                "mem_mb": 256.0,
+                "elapsed_s": 1.2,
+                "timeout_s": float(claim.entry.timeout_s),
+            },
+        )
 
         verdicts_file = VerdictsFile.model_validate_json(
             self._fixture_path.read_text(encoding="utf-8")

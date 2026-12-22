@@ -1,32 +1,51 @@
-"""Thin FastAPI wrapper around the mesh orchestrator."""
+"""FastAPI wrapper around the mesh orchestrator mounted under /api."""
 
 from __future__ import annotations
 
-import contextlib
+import asyncio
+import json
+from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, FastAPI, File, Form, Header, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
+from mesh.api.errors import (
+    ApiError,
+    ApiErrorCode,
+    ApiErrorResponse,
+    map_exception_to_api_error,
+    register_exception_handlers,
+)
+from mesh.contracts import VerdictKind
 from mesh.orchestrator import (
-    BudgetExceededError,
-    InvalidInputURLError,
+    EVAL_REPORT_FILENAME,
+    OVERLAY_VERDICT_FILENAME,
+    BinaryRepoFileError,
+    InvalidRepoPathError,
     JobRecord,
+    JobState,
     MeshSettings,
     Orchestrator,
     OverlayRecord,
-    OverlayTransitionError,
     OverlayValidationError,
-    PdfIntakeError,
-    PdfTooLargeError,
-    PublicConfirmationRequiredError,
+    build_source_tables,
+    load_benchmark_response,
     load_settings,
+    parse_overlay_yaml,
+    read_repo_file_preview,
     read_run_events,
     read_status_events,
     read_trace_events,
+    redact_env_map,
+    validate_repo_relative_path,
 )
+
+API_VERSION = "0.1.0"
+API_PREFIX = "/api"
 
 _ALLOWED_YAML_MEDIA_TYPES = frozenset(
     {
@@ -36,27 +55,82 @@ _ALLOWED_YAML_MEDIA_TYPES = frozenset(
     }
 )
 
+_PRIMARY_VERDICT_PRIORITY: tuple[str, ...] = (
+    VerdictKind.MISMATCH.value,
+    VerdictKind.BUILD_FAILED.value,
+    VerdictKind.UNVERIFIABLE_NO_ARTIFACTS.value,
+    VerdictKind.MATCH_WITHIN_TOLERANCE.value,
+)
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+
+
+class ConfigResponse(BaseModel):
+    execute_enabled: bool
+    upload_enabled: bool
+    max_upload_mb: float
+    retention_days: int
+    version: str
+
 
 class CreateJobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     arxiv_url: str
+    repo_url: str | None = None
+    confirm_public: bool = False
+    execute: bool = False
+
+
+class ApproveJobRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    selected_claim_ids: list[str] = Field(default_factory=list)
+    approved_by: str = "api"
+
+
+class JobBudgetResponse(BaseModel):
+    llm_tokens_used: int
+    llm_tokens_cap: int
+    llm_cost_usd: float
+    llm_cost_cap_usd: float
+    wall_time_cap_s: float
+    max_claims: int
+    dropped_claims: int
 
 
 class JobStatusResponse(BaseModel):
     job_id: str
     arxiv_url: str
     arxiv_id: str
+    source_kind: str
+    file_name: str | None
+    repo: dict[str, Any] | None
     state: str
     failure_reason: str | None
     approved: bool
     approved_at: str | None
     approved_by: str | None
+    selected_claim_ids: list[str]
+    cancelled: bool
     dropped_claims: int
+    primary_verdict: str | None
+    verdict_counts: dict[str, int]
+    budget: JobBudgetResponse
     created_at: str
     updated_at: str
     artifact_dir: str
     trace: list[dict[str, str | None]]
+
+
+class JobListResponse(BaseModel):
+    jobs: list[JobStatusResponse]
+    total: int
+    limit: int
+    offset: int
 
 
 class OverlayStatusResponse(BaseModel):
@@ -66,11 +140,63 @@ class OverlayStatusResponse(BaseModel):
     overlay_hash: str
     state: str
     verdict_path: str | None
+    original_verdict_ref: str
+    new_verdict_ref: str | None
+    extra_flags: list[str]
+    dep_pins: list[str]
+    env_vars: dict[str, str]
     submitted_by: str
     decided_by: str | None
     decision_reason: str | None
     created_at: str
     updated_at: str
+
+
+class SourceTableCellResponse(BaseModel):
+    row: int
+    col: int
+    text: str
+    is_bold: bool = False
+    claim_id: str | None = None
+
+
+class SourceTableGridResponse(BaseModel):
+    table_id: str
+    label: str
+    caption: str
+    column_headers: list[str]
+    row_headers: list[str]
+    cells: list[SourceTableCellResponse]
+
+
+class SourceTablesResponse(BaseModel):
+    job_id: str
+    tables: list[SourceTableGridResponse]
+
+
+class RepoFilePreviewResponse(BaseModel):
+    job_id: str
+    path: str
+    commit: str
+    repo_url: str
+    content: str
+    truncated: bool
+
+
+class BenchmarkMetricsResponse(BaseModel):
+    true_mismatch_recall: float | Literal["n/a"]
+    false_alarm_rate: float | Literal["n/a"]
+    build_recovery_rate: float | Literal["n/a"]
+    mean_cost_usd: float | Literal["n/a"]
+    mean_runtime_s: float | Literal["n/a"]
+
+
+class BenchmarkResponse(BaseModel):
+    metrics: BenchmarkMetricsResponse | None
+    confusion_matrix: dict[str, dict[str, int]] | None
+    cases: list[dict[str, Any]]
+    ran_at: str | None
+    is_demo: bool
 
 
 class JobOverlaysResponse(BaseModel):
@@ -86,6 +212,25 @@ class JobEventsResponse(BaseModel):
 
 
 def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
+    extra_flags: list[str] = []
+    dep_pins: list[str] = []
+    env_vars: dict[str, str] = {}
+    overlay_file = Path(record.overlay_path)
+    if overlay_file.is_file():
+        try:
+            spec = parse_overlay_yaml(overlay_file.read_bytes().decode("utf-8"))
+            extra_flags = list(spec.extra_flags)
+            dep_pins = list(spec.dependency_pins)
+            env_vars = redact_env_map(spec.env)
+        except (OSError, UnicodeDecodeError, OverlayValidationError):
+            pass
+
+    original_ref = f"verdicts.json#{record.claim_id}"
+    new_ref = (
+        f"overlays/{record.overlay_id}/{OVERLAY_VERDICT_FILENAME}#{record.claim_id}"
+        if record.verdict_path
+        else None
+    )
     return OverlayStatusResponse(
         overlay_id=record.overlay_id,
         job_id=record.job_id,
@@ -93,6 +238,11 @@ def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
         overlay_hash=record.overlay_hash,
         state=record.state,
         verdict_path=record.verdict_path,
+        original_verdict_ref=original_ref,
+        new_verdict_ref=new_ref,
+        extra_flags=extra_flags,
+        dep_pins=dep_pins,
+        env_vars=env_vars,
         submitted_by=record.submitted_by,
         decided_by=record.decided_by,
         decision_reason=record.decision_reason,
@@ -111,12 +261,13 @@ def _require_yaml_content_type(request: Request, *, allow_empty: bool = False) -
     if allow_empty and not media_type:
         return ""
     if media_type not in _ALLOWED_YAML_MEDIA_TYPES:
-        raise HTTPException(
-            status_code=415,
-            detail=(
+        raise ApiError(
+            "UNSUPPORTED_MEDIA_TYPE",
+            (
                 "Overlay endpoints accept YAML only (application/yaml, text/yaml, "
                 f"or application/x-yaml), not {media_type or 'missing content-type'!r}."
             ),
+            status_code=415,
         )
     return media_type
 
@@ -127,37 +278,136 @@ def _parse_optional_decision_yaml(raw_body: bytes) -> dict[str, str]:
     try:
         parsed = yaml.safe_load(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML body: {exc}") from exc
+        raise ApiError("INVALID_YAML", f"Invalid YAML body: {exc}", status_code=400) from exc
     if parsed is None:
         return {}
     if not isinstance(parsed, dict):
-        raise HTTPException(status_code=400, detail="Decision YAML body must be a mapping.")
+        raise ApiError("INVALID_YAML", "Decision YAML body must be a mapping.", status_code=400)
     allowed_keys = {"actor", "reason"}
     extra = set(parsed.keys()) - allowed_keys
     if extra:
-        raise HTTPException(
+        raise ApiError(
+            "INVALID_YAML",
+            f"Unknown key(s) in decision YAML: {sorted(str(k) for k in extra)}",
             status_code=400,
-            detail=f"Unknown key(s) in decision YAML: {sorted(str(k) for k in extra)}",
         )
     return {str(k): str(v) for k, v in parsed.items() if v is not None}
 
 
-def _to_status_response(job: JobRecord) -> JobStatusResponse:
+def _read_json_file_if_present(path_str: Any) -> dict[str, Any] | None:
+    if not path_str.is_file():
+        return None
+    try:
+        raw = json.loads(path_str.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _compute_verdict_summary(
+    verdicts_data: dict[str, Any] | None,
+) -> tuple[dict[str, int], str | None]:
+    counts: dict[str, int] = {kind.value: 0 for kind in VerdictKind}
+    if not verdicts_data:
+        return counts, None
+    items = verdicts_data.get("verdicts")
+    if not isinstance(items, list):
+        return counts, None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        label = item.get("verdict")
+        if isinstance(label, str) and label in counts:
+            counts[label] += 1
+    primary: str | None = None
+    for candidate in _PRIMARY_VERDICT_PRIORITY:
+        if counts.get(candidate, 0) > 0:
+            primary = candidate
+            break
+    return counts, primary
+
+
+def _resolve_input_filename(job: JobRecord) -> str | None:
+    input_dir = job.artifacts.input_dir
+    if not input_dir.is_dir():
+        return None
+    pdfs = sorted(input_dir.glob("*.pdf"))
+    return pdfs[0].name if pdfs else None
+
+
+def _to_status_response(job: JobRecord, settings: MeshSettings) -> JobStatusResponse:
+    claims_data = _read_json_file_if_present(job.artifacts.claims_path)
+    verdicts_data = _read_json_file_if_present(job.artifacts.verdicts_path)
+    verdict_counts, primary_verdict = _compute_verdict_summary(verdicts_data)
+
+    repo_data: dict[str, Any] | None = None
+    tokens_used = 0
+    cost_used = 0.0
+    if claims_data is not None:
+        raw_repo = claims_data.get("repo")
+        if isinstance(raw_repo, dict):
+            repo_data = raw_repo
+        raw_trace = claims_data.get("extraction_trace")
+        if isinstance(raw_trace, dict):
+            tokens_val = raw_trace.get("tokens")
+            cost_val = raw_trace.get("cost")
+            if isinstance(tokens_val, (int, float)):
+                tokens_used = int(tokens_val)
+            if isinstance(cost_val, (int, float)):
+                cost_used = float(cost_val)
+
+    budget = JobBudgetResponse(
+        llm_tokens_used=tokens_used,
+        llm_tokens_cap=settings.budgets.max_llm_tokens,
+        llm_cost_usd=cost_used,
+        llm_cost_cap_usd=settings.api.llm_cost_cap_usd,
+        wall_time_cap_s=settings.budgets.max_wall_s,
+        max_claims=settings.budgets.max_claims,
+        dropped_claims=job.dropped_claims,
+    )
+
     return JobStatusResponse(
         job_id=job.job_id,
         arxiv_url=job.arxiv_url,
         arxiv_id=job.arxiv_id,
+        source_kind=job.source_kind,
+        file_name=_resolve_input_filename(job),
+        repo=repo_data,
         state=job.state,
         failure_reason=job.failure_reason,
         approved=job.approved,
         approved_at=job.approved_at,
         approved_by=job.approved_by,
+        selected_claim_ids=job.selected_claim_ids,
+        cancelled=job.cancelled,
         dropped_claims=job.dropped_claims,
+        primary_verdict=primary_verdict,
+        verdict_counts=verdict_counts,
+        budget=budget,
         created_at=job.created_at,
         updated_at=job.updated_at,
         artifact_dir=job.artifact_dir,
         trace=read_trace_events(job.artifacts.trace_path),
     )
+
+
+def _require_job_or_404(orch: Orchestrator, job_id: str) -> JobRecord:
+    job = orch.store.get_job(job_id)
+    if job is None:
+        raise ApiError(ApiErrorCode.JOB_NOT_FOUND, f"Job not found: {job_id}")
+    return job
+
+
+def _default_error_responses() -> dict[int | str, dict[str, Any]]:
+    return {
+        400: {"model": ApiErrorResponse},
+        403: {"model": ApiErrorResponse},
+        404: {"model": ApiErrorResponse},
+        409: {"model": ApiErrorResponse},
+        413: {"model": ApiErrorResponse},
+        422: {"model": ApiErrorResponse},
+        429: {"model": ApiErrorResponse},
+    }
 
 
 def create_app(
@@ -166,43 +416,126 @@ def create_app(
     orchestrator: Orchestrator | None = None,
 ) -> FastAPI:
     """Create a FastAPI app wired to the given orchestrator or settings."""
-    app = FastAPI(title="mesh API", version="0.1.0")
     orch = orchestrator if orchestrator is not None else Orchestrator(settings or load_settings())
+    app = FastAPI(title="mesh API", version=API_VERSION)
     app.state.orchestrator = orch
 
-    @app.post("/jobs", response_model=JobStatusResponse, status_code=201)
-    def create_job(request: CreateJobRequest) -> JobStatusResponse:
-        try:
-            job = orch.create_job(request.arxiv_url)
-        except InvalidInputURLError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    register_exception_handlers(app)
 
-        with contextlib.suppress(BudgetExceededError):
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(orch.settings.api.cors_origins),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    router = APIRouter(prefix=API_PREFIX, responses=_default_error_responses())
+
+    @router.get("/health", response_model=HealthResponse)
+    def health() -> HealthResponse:
+        return HealthResponse(status="ok", version=API_VERSION)
+
+    @router.get("/config", response_model=ConfigResponse)
+    def get_config() -> ConfigResponse:
+        max_mb = round(orch.settings.pdf.max_bytes / (1024 * 1024), 4)
+        return ConfigResponse(
+            execute_enabled=orch.settings.api.execute_enabled,
+            upload_enabled=orch.settings.api.upload_enabled,
+            max_upload_mb=max_mb,
+            retention_days=orch.settings.api.retention_days,
+            version=API_VERSION,
+        )
+
+    @router.get("/jobs", response_model=JobListResponse)
+    def list_jobs(
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        state: str | None = Query(default=None),
+        source_kind: str | None = Query(default=None),
+    ) -> JobListResponse:
+        parsed_state: JobState | None = None
+        if state is not None and state.strip():
+            try:
+                parsed_state = JobState(state.strip().upper())
+            except ValueError as exc:
+                raise ApiError(
+                    ApiErrorCode.BAD_STATE,
+                    f"Unknown job state filter: {state!r}",
+                    status_code=400,
+                ) from exc
+
+        cleaned_source = source_kind.strip() if source_kind and source_kind.strip() else None
+        total = orch.store.count_jobs(state=parsed_state, source_kind=cleaned_source)
+        records = orch.store.list_jobs(
+            state=parsed_state,
+            source_kind=cleaned_source,
+            limit=limit,
+            offset=offset,
+        )
+        return JobListResponse(
+            jobs=[_to_status_response(rec, orch.settings) for rec in records],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    @router.post("/jobs", response_model=JobStatusResponse, status_code=201)
+    def create_job(request: CreateJobRequest) -> JobStatusResponse:
+        if request.execute and not orch.settings.api.execute_enabled:
+            raise ApiError(
+                ApiErrorCode.EXECUTE_DISABLED,
+                "Sandbox execution is disabled on this server.",
+            )
+
+        try:
+            job = orch.create_job(
+                request.arxiv_url,
+                repo_url=request.repo_url,
+                confirm_public=request.confirm_public,
+            )
             orch.extract_job(job.job_id)
+            if request.execute:
+                orch.approve_job(job.job_id, approved_by="api-execute")
+                orch.run_job(job.job_id, execute=True)
+                orch.report_job(job.job_id)
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
 
         updated = orch.store.require_job(job.job_id)
-        return _to_status_response(updated)
+        return _to_status_response(updated, orch.settings)
 
-    @app.post("/jobs/upload", response_model=JobStatusResponse, status_code=201)
+    @router.post("/jobs/upload", response_model=JobStatusResponse, status_code=201)
     async def upload_job(
         file: UploadFile = File(...),  # noqa: B008
         arxiv_url: str | None = Form(default=None),
         arxiv_id: str | None = Form(default=None),
         repo_url: str | None = Form(default=None),
         confirm_public: bool = Form(default=False),
+        execute: bool = Form(default=False),
     ) -> JobStatusResponse:
+        if not orch.settings.api.upload_enabled:
+            raise ApiError(
+                ApiErrorCode.UPLOAD_DISABLED,
+                "PDF uploads are disabled on this server.",
+            )
+        if execute and not orch.settings.api.execute_enabled:
+            raise ApiError(
+                ApiErrorCode.EXECUTE_DISABLED,
+                "Sandbox execution is disabled on this server.",
+            )
         if arxiv_url is not None and arxiv_url.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="Provide exactly one input: either an arXiv URL or a PDF file, not both.",
+            raise ApiError(
+                ApiErrorCode.INVALID_URL,
+                "Provide exactly one input: either an arXiv URL or a PDF file, not both.",
             )
 
         max_bytes = orch.settings.pdf.max_bytes
         data = await file.read(max_bytes + 1)
         if len(data) > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"PDF file exceeds maximum allowed size (> {max_bytes} bytes).",
+            raise ApiError(
+                ApiErrorCode.FILE_TOO_LARGE,
+                f"PDF file exceeds maximum allowed size (> {max_bytes} bytes).",
             )
 
         try:
@@ -213,63 +546,280 @@ def create_app(
                 repo_url=repo_url,
                 confirm_public=confirm_public,
             )
-        except PdfTooLargeError as exc:
-            raise HTTPException(status_code=413, detail=str(exc)) from exc
-        except (InvalidInputURLError, PdfIntakeError, PublicConfirmationRequiredError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        with contextlib.suppress(BudgetExceededError):
             orch.extract_job(job.job_id)
+            if execute:
+                orch.approve_job(job.job_id, approved_by="api-execute")
+                orch.run_job(job.job_id, execute=True)
+                orch.report_job(job.job_id)
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
 
         updated = orch.store.require_job(job.job_id)
-        return _to_status_response(updated)
+        return _to_status_response(updated, orch.settings)
 
-    @app.get("/jobs/{job_id}", response_model=JobStatusResponse)
+    @router.get("/jobs/{job_id}", response_model=JobStatusResponse)
     def get_job(job_id: str) -> JobStatusResponse:
-        job = orch.store.get_job(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-        return _to_status_response(job)
+        job = _require_job_or_404(orch, job_id)
+        return _to_status_response(job, orch.settings)
 
-    @app.get("/jobs/{job_id}/events", response_model=JobEventsResponse)
+    @router.get("/jobs/{job_id}/claims")
+    def get_job_claims(job_id: str) -> dict[str, Any]:
+        job = _require_job_or_404(orch, job_id)
+        claims_data = _read_json_file_if_present(job.artifacts.claims_path)
+        if claims_data is None:
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Claims not available yet for job {job_id} (state={job.state})",
+            )
+        return claims_data
+
+    @router.get("/jobs/{job_id}/verdicts")
+    def get_job_verdicts(job_id: str) -> dict[str, Any]:
+        job = _require_job_or_404(orch, job_id)
+        verdicts_data = _read_json_file_if_present(job.artifacts.verdicts_path)
+        if verdicts_data is None:
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Verdicts not available yet for job {job_id} (state={job.state})",
+            )
+        overlay_verdicts: list[dict[str, Any]] = []
+        for rec in sorted(orch.store.list_overlays(job_id), key=lambda o: o.overlay_id):
+            if not rec.verdict_path:
+                continue
+            ov_path = Path(rec.verdict_path)
+            ov_data = _read_json_file_if_present(ov_path)
+            if ov_data is None:
+                continue
+            overlay_verdicts.append(
+                {
+                    "overlay_id": rec.overlay_id,
+                    "claim_id": rec.claim_id,
+                    "state": rec.state,
+                    "verdict_path": rec.verdict_path,
+                    "verdict": ov_data,
+                }
+            )
+        payload = dict(verdicts_data)
+        payload["overlay_verdicts"] = overlay_verdicts
+        return payload
+
+    @router.get("/jobs/{job_id}/source/pdf")
+    def get_job_source_pdf(job_id: str) -> FileResponse:
+        job = _require_job_or_404(orch, job_id)
+        input_dir = job.artifacts.input_dir
+        pdfs = sorted(input_dir.glob("*.pdf")) if input_dir.is_dir() else []
+        if not pdfs:
+            raise ApiError(
+                "NOT_FOUND",
+                f"No stored PDF available for job {job_id}.",
+                status_code=404,
+            )
+        pdf_path = pdfs[0]
+        return FileResponse(
+            path=pdf_path,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{pdf_path.name}"'},
+        )
+
+    @router.get("/jobs/{job_id}/source/tables", response_model=SourceTablesResponse)
+    def get_job_source_tables(job_id: str) -> SourceTablesResponse:
+        job = _require_job_or_404(orch, job_id)
+        claims_data = _read_json_file_if_present(job.artifacts.claims_path)
+        if claims_data is None:
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Source tables not available yet for job {job_id} (state={job.state})",
+            )
+        tables = build_source_tables(job.artifacts.source_tables_path, claims_data)
+        return SourceTablesResponse(
+            job_id=job_id,
+            tables=[SourceTableGridResponse.model_validate(t) for t in tables],
+        )
+
+    @router.get("/jobs/{job_id}/repo/file", response_model=RepoFilePreviewResponse)
+    def get_job_repo_file(
+        job_id: str,
+        path: str = Query(..., min_length=1),
+    ) -> RepoFilePreviewResponse:
+        job = _require_job_or_404(orch, job_id)
+        try:
+            validate_repo_relative_path(path)
+        except InvalidRepoPathError as exc:
+            raise ApiError("INVALID_PATH", str(exc), status_code=400) from exc
+
+        claims_data = _read_json_file_if_present(job.artifacts.claims_path)
+        if claims_data is None:
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Repository info not available yet for job {job_id} (state={job.state})",
+            )
+        repo_data = claims_data.get("repo")
+        if not isinstance(repo_data, dict) or not repo_data.get("url"):
+            raise ApiError(
+                ApiErrorCode.NO_REPO,
+                f"Job {job_id} has no associated public repository.",
+            )
+
+        try:
+            rel_posix, content, truncated = read_repo_file_preview(
+                job.artifacts.repo_checkout_dir,
+                path,
+                max_bytes=orch.settings.api.max_repo_file_bytes,
+            )
+        except InvalidRepoPathError as exc:
+            raise ApiError("INVALID_PATH", str(exc), status_code=400) from exc
+        except BinaryRepoFileError as exc:
+            raise ApiError("BINARY_FILE", str(exc), status_code=415) from exc
+        except FileNotFoundError as exc:
+            raise ApiError("FILE_NOT_FOUND", str(exc), status_code=404) from exc
+
+        return RepoFilePreviewResponse(
+            job_id=job_id,
+            path=rel_posix,
+            commit=str(repo_data.get("commit", "")),
+            repo_url=str(repo_data.get("url", "")),
+            content=content,
+            truncated=truncated,
+        )
+
+    @router.post("/jobs/{job_id}/approve", response_model=JobStatusResponse)
+    def approve_job_endpoint(job_id: str, request: ApproveJobRequest) -> JobStatusResponse:
+        _require_job_or_404(orch, job_id)
+        selected = [cid.strip() for cid in request.selected_claim_ids if cid.strip()]
+        if not selected:
+            raise ApiError(
+                ApiErrorCode.NO_CLAIMS_SELECTED,
+                "Select at least one claim before approving sandbox execution.",
+            )
+        try:
+            updated = orch.approve_job(
+                job_id,
+                approved_by=request.approved_by.strip() or "api",
+                selected_claim_ids=selected,
+            )
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
+        return _to_status_response(updated, orch.settings)
+
+    @router.post("/jobs/{job_id}/cancel", response_model=JobStatusResponse)
+    def cancel_job_endpoint(job_id: str) -> JobStatusResponse:
+        _require_job_or_404(orch, job_id)
+        try:
+            updated = orch.cancel_job(job_id)
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
+        return _to_status_response(updated, orch.settings)
+
+    @router.get("/jobs/{job_id}/events", response_model=JobEventsResponse)
     def get_job_events(
         job_id: str,
         since_seq: int | None = Query(default=None, ge=0),
     ) -> JobEventsResponse:
-        job = orch.store.get_job(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        job = _require_job_or_404(orch, job_id)
         events = read_run_events(job.artifacts.events_path, since_seq=since_seq)
         return JobEventsResponse(job_id=job_id, since_seq=since_seq, events=events)
 
-    @app.get("/jobs/{job_id}/report")
+    @router.get("/jobs/{job_id}/events/stream")
+    async def stream_job_events(
+        job_id: str,
+        request: Request,
+        since_seq: int | None = Query(default=None, ge=0),
+        follow: bool = Query(default=False),
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    ) -> StreamingResponse:
+        job = _require_job_or_404(orch, job_id)
+
+        cursor = since_seq
+        if last_event_id is not None and last_event_id.strip():
+            try:
+                parsed_last = int(last_event_id.strip())
+            except ValueError as exc:
+                raise ApiError(
+                    "BAD_REQUEST",
+                    f"Invalid Last-Event-ID header: {last_event_id!r}",
+                    status_code=400,
+                ) from exc
+            if parsed_last < 0:
+                raise ApiError(
+                    "BAD_REQUEST",
+                    "Last-Event-ID header must be non-negative.",
+                    status_code=400,
+                )
+            cursor = parsed_last
+
+        terminal_states = {JobState.REPORTED.value, JobState.FAILED.value, JobState.CANCELLED.value}
+
+        async def _event_generator() -> Any:
+            current_cursor = cursor
+            polls = 0
+            while True:
+                events = read_run_events(job.artifacts.events_path, since_seq=current_cursor)
+                for event in events:
+                    seq = event.get("seq")
+                    if isinstance(seq, int):
+                        current_cursor = seq
+                    ev_type = str(event.get("type", "message"))
+                    data_json = json.dumps(event, sort_keys=True)
+                    yield f"id: {seq}\nevent: {ev_type}\ndata: {data_json}\n\n"
+
+                if not follow:
+                    break
+                if await request.is_disconnected():
+                    break
+                latest = orch.store.get_job(job_id)
+                if latest is None or latest.state in terminal_states:
+                    break
+                polls += 1
+                if polls >= 60:
+                    break
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.get("/benchmark", response_model=BenchmarkResponse)
+    def get_benchmark() -> BenchmarkResponse:
+        report_path = (
+            orch.settings.api.benchmark_report_path
+            if orch.settings.api.benchmark_report_path is not None
+            else orch.settings.runs_dir / "eval" / EVAL_REPORT_FILENAME
+        )
+        payload = load_benchmark_response(report_path)
+        return BenchmarkResponse.model_validate(payload)
+
+    @router.get("/jobs/{job_id}/report")
     def get_report(
         job_id: str,
         report_format: Literal["md", "html"] = Query(default="md", alias="format"),
     ) -> PlainTextResponse:
-        job = orch.store.get_job(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-
+        job = _require_job_or_404(orch, job_id)
         report_path = (
             job.artifacts.report_md_path
             if report_format == "md"
             else job.artifacts.report_html_path
         )
         if not report_path.is_file():
-            raise HTTPException(
-                status_code=409,
-                detail=(
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                (
                     f"Report ({report_format}) not available yet for job {job_id} "
                     f"(state={job.state})"
                 ),
             )
         media_type = "text/markdown" if report_format == "md" else "text/html"
         return PlainTextResponse(
-            content=report_path.read_text(encoding="utf-8"), media_type=media_type
+            content=report_path.read_text(encoding="utf-8"),
+            media_type=media_type,
         )
 
-    @app.post(
+    @router.post(
         "/jobs/{job_id}/overlays",
         response_model=OverlayStatusResponse,
         status_code=201,
@@ -283,31 +833,27 @@ def create_app(
         try:
             raw_yaml = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise HTTPException(
-                status_code=400, detail="Overlay YAML must be valid UTF-8."
+            raise ApiError(
+                "INVALID_OVERLAY",
+                "Overlay YAML must be valid UTF-8.",
+                status_code=400,
             ) from exc
 
         try:
             record = orch.submit_overlay(job_id, raw_yaml, actor="api")
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except OverlayValidationError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
 
         return _to_overlay_response(record)
 
-    @app.get("/jobs/{job_id}/overlays", response_model=JobOverlaysResponse)
+    @router.get("/jobs/{job_id}/overlays", response_model=JobOverlaysResponse)
     def list_overlays_endpoint(job_id: str) -> JobOverlaysResponse:
-        job = orch.store.get_job(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        job = _require_job_or_404(orch, job_id)
         overlays = [_to_overlay_response(rec) for rec in orch.store.list_overlays(job_id)]
         events = read_status_events(job.artifacts.status_log_path)
         return JobOverlaysResponse(job_id=job_id, overlays=overlays, status_log=events)
 
-    @app.post("/overlays/{overlay_id}/approve", response_model=OverlayStatusResponse)
+    @router.post("/overlays/{overlay_id}/approve", response_model=OverlayStatusResponse)
     async def approve_overlay_endpoint(
         overlay_id: str,
         request: Request,
@@ -318,12 +864,12 @@ def create_app(
         try:
             record, _ = orch.approve_overlay(overlay_id, actor=actor)
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except OverlayTransitionError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise ApiError("OVERLAY_NOT_FOUND", str(exc).strip("'\""), status_code=404) from exc
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
         return _to_overlay_response(record)
 
-    @app.post("/overlays/{overlay_id}/reject", response_model=OverlayStatusResponse)
+    @router.post("/overlays/{overlay_id}/reject", response_model=OverlayStatusResponse)
     async def reject_overlay_endpoint(
         overlay_id: str,
         request: Request,
@@ -335,11 +881,12 @@ def create_app(
         try:
             record = orch.reject_overlay(overlay_id, actor=actor, reason=reason)
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except OverlayTransitionError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise ApiError("OVERLAY_NOT_FOUND", str(exc).strip("'\""), status_code=404) from exc
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
         return _to_overlay_response(record)
 
+    app.include_router(router)
     return app
 
 

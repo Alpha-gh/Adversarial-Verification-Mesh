@@ -1,0 +1,55 @@
+\documentclass{article}
+\begin{document}
+
+% Commented-out table must be ignored:
+% \begin{table}
+% \caption{Ghost table}
+% \label{tab:ghost}
+% \begin{tabular}{lc}
+% Method & Score \\
+% Fake & 99.9 \\
+% \end{tabular}
+% \end{table}
+
+\begin{comment}
+\begin{table}
+\caption{Comment env table}
+\label{tab:commented}
+\begin{tabular}{lc}
+Method & Score \\
+Hidden & 1.0 \\
+\end{tabular}
+\end{table}
+\end{comment}
+
+\begin{table*}[t]
+  \centering
+  \caption{Main benchmark results on ImageNet and CIFAR-10~\cite{smith2023}.}
+  \label{tab:main}
+  \begin{tabular}{l|cc|cc}
+    \toprule
+    \multirow{2}{*}{Model} & \multicolumn{2}{c}{ImageNet} & \multicolumn{2}{c}{CIFAR-10} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+    & Acc (\%) & F1 & Acc & Latency (ms) \\
+    \midrule
+    Baseline~\citep{doe2022} & 84.50\% & 0.84 & 90.1 & 42 \\
+    \multirow{2}{*}{MeshNet} & 90.0\% & 0.895 & 91.20 & 15 \\
+    & \textbf{91.2 $\pm$ 0.3} & \textbf{0.912 $\pm$ 0.005} & 92.4\textsuperscript{$\dagger$} & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{table}[h]
+  \caption{Ablation summary with tabularx and makecell.}
+  \label{tab:ablation}
+  \begin{tabularx}{\textwidth}{lcc}
+    \hline
+    \makecell{Variant \\ Name} & Error Rate & Delta \\
+    \hline
+    No Norm & 0.005 & N/A \\
+    Full Model & 1.25e-2 & -0.02 \\
+    \hline
+  \end{tabularx}
+\end{table}
+
+\end{document}

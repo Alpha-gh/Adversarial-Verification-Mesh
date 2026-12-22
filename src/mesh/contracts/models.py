@@ -1,5 +1,6 @@
 """Pydantic v2 contract models for mesh v0.1 (frozen)."""
 
+import math
 import re
 from typing import Literal, Self
 
@@ -9,6 +10,7 @@ from mesh.contracts.enums import (
     VERDICT_REASON_CODES,
     BenchmarkCategory,
     OutputKind,
+    OutputOccurrence,
     PaperSourceKind,
     ReasonCode,
     ToleranceMode,
@@ -91,6 +93,24 @@ class PaperRef(_ContractModel):
     column_label: str
     cell_text: str
     cell_unit: str
+    page_number: int | None = Field(default=None, ge=1)
+    bbox: tuple[float, float, float, float] | None = None
+
+    @model_validator(mode="after")
+    def _validate_bbox(self) -> Self:
+        if self.bbox is None:
+            return self
+        x0, y0, x1, y1 = self.bbox
+        if not all(math.isfinite(coord) for coord in self.bbox):
+            msg = f"PaperRef bbox coordinates must be finite numbers, got {self.bbox!r}."
+            raise ValueError(msg)
+        if x1 <= x0 or y1 <= y0:
+            msg = (
+                f"PaperRef bbox must satisfy x1 > x0 and y1 > y0 (PDF user-space points), "
+                f"got {self.bbox!r}."
+            )
+            raise ValueError(msg)
+        return self
 
 
 class Tolerance(_ContractModel):
@@ -105,6 +125,24 @@ class OutputSpec(_ContractModel):
 
     kind: OutputKind
     pattern: str
+    occurrence: OutputOccurrence = OutputOccurrence.ONLY
+
+    @model_validator(mode="after")
+    def _validate_regex_pattern(self) -> Self:
+        if self.kind != OutputKind.REGEX:
+            return self
+        try:
+            compiled = re.compile(self.pattern)
+        except re.error as exc:
+            msg = f"Invalid regex output pattern {self.pattern!r}: {exc}"
+            raise ValueError(msg) from exc
+        if compiled.groups != 1:
+            msg = (
+                f"Regex output pattern {self.pattern!r} must have exactly 1 capture group, "
+                f"found {compiled.groups}."
+            )
+            raise ValueError(msg)
+        return self
 
 
 class EntrySpec(_ContractModel):

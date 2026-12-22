@@ -1,0 +1,15 @@
+{
+  "gemini-test-model:9aeb895c04418f5185da0a107c5117df46a7b80bcb76483235aa833a55b111d0": {
+    "model": "gemini-test-model",
+    "prompt_hash": "9aeb895c04418f5185da0a107c5117df46a7b80bcb76483235aa833a55b111d0",
+    "prompt_name": "claim_extraction",
+    "prompt_version": "v1",
+    "raw_text": "{\"metric\": \"accuracy\", \"reported\": 91.2}",
+    "usage": {
+      "completion_tokens": 30,
+      "cost": 0.0,
+      "prompt_tokens": 120,
+      "total_tokens": 150
+    }
+  }
+}

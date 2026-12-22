@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "claim_id": "arxiv:2401.01234v2#tab2.r3.c2",
+  "paper_ref": {
+    "table": "Table 2",
+    "row_label": "ResNet-20",
+    "column_label": "CIFAR-10 Acc (%)",
+    "cell_text": "91.2",
+    "cell_unit": "percent",
+    "page_number": 4,
+    "bbox": [72.5, 410.2, 168.9, 424.8]
+  },
+  "dataset": "CIFAR-10",
+  "metric": "accuracy",
+  "reported": 0.912,
+  "reported_resolution": 0.001,
+  "tolerance": {
+    "mode": "abs",
+    "value": 0.005
+  },
+  "entry": {
+    "argv": ["python", "eval.py", "--ckpt", "resnet20.pt"],
+    "cwd": ".",
+    "timeout_s": 600,
+    "seed": 42,
+    "deterministic": true,
+    "output": {
+      "kind": "regex",
+      "pattern": "Test acc: ([0-9.]+)"
+    }
+  },
+  "needs": {
+    "gpu": false,
+    "artifacts": ["hf://example-org/resnet20/resnet20.pt"]
+  },
+  "provenance": {
+    "model": "stub-extractor-v0",
+    "prompt_hash": "ab12cd34ef567890",
+    "confidence": 0.92
+  }
+}

@@ -225,3 +225,6 @@ index 155d442..a32ce5e 100644
  class ClaimRunner(Protocol):
      """Stage 2 interface: execute a claim in the sandbox and emit a Verdict."""
 ```
+
+## CODEOWNERS Username Resolution (2026-12-22)
+Replaced the placeholder owner handles in `CODEOWNERS` with `@kunwarrishow35` (Member A), `@arnabbyte` (Member B), and `@Alpha-gh` (Member C), and removed the placeholder-instruction comments. Moved `/fixtures/repos/` below `/fixtures/` and added `@arnabbyte` ownership for `/docs/stage2.md`, `/docs/contributions/arnab-patra.md`, and `/docs/verification/stage2-member-b.md` below `/docs/` so last-match precedence preserves specific Member B rules.

@@ -33,5 +33,8 @@ jobs:
       - name: Contract JSON Schema drift check
         run: uv run python -m mesh.contracts.export_schema --check
 
+      - name: OpenAPI and events schema drift check
+        run: uv run python scripts/export_api_schemas.py --check
+
       - name: Pytest (offline, no docker/network)
         run: uv run pytest -q

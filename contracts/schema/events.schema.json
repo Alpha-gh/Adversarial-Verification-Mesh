@@ -1,0 +1,173 @@
+{
+  "$defs": {
+    "EventNetwork": {
+      "description": "Network policy active during a sandbox phase.",
+      "enum": [
+        "allowlist",
+        "none"
+      ],
+      "title": "EventNetwork",
+      "type": "string"
+    },
+    "EventPhase": {
+      "description": "Sandbox execution phases reported by phase_started events.",
+      "enum": [
+        "A_install",
+        "B_run"
+      ],
+      "title": "EventPhase",
+      "type": "string"
+    },
+    "ReasonCode": {
+      "description": "Reason codes permitted within each verdict category.",
+      "enum": [
+        "IN_BAND",
+        "EXACT",
+        "OUTSIDE_BAND",
+        "DEP_INSTALL_FAILED",
+        "IMPORT_ERROR",
+        "MISSING_FLAG",
+        "ENTRYPOINT_NOT_FOUND",
+        "RUNTIME_ERROR",
+        "NO_REPO",
+        "PRIVATE_DATA",
+        "GPU_REQUIRED",
+        "TIMEOUT",
+        "OOM",
+        "METRIC_NOT_FOUND"
+      ],
+      "title": "ReasonCode",
+      "type": "string"
+    },
+    "VerdictKind": {
+      "description": "The four valid reproducibility verdicts.",
+      "enum": [
+        "MATCH_WITHIN_TOLERANCE",
+        "MISMATCH",
+        "BUILD_FAILED",
+        "UNVERIFIABLE_NO_ARTIFACTS"
+      ],
+      "title": "VerdictKind",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "Typed payload schemas for known Stage 2 runner progress events.",
+  "properties": {
+    "claim_started": {
+      "additionalProperties": false,
+      "description": "Payload for claim_started events.",
+      "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Argv",
+          "type": "array"
+        }
+      },
+      "required": [
+        "argv"
+      ],
+      "title": "ClaimStartedPayload",
+      "type": "object"
+    },
+    "log_line": {
+      "additionalProperties": false,
+      "description": "Payload for log_line events emitted during sandbox execution.",
+      "properties": {
+        "line": {
+          "title": "Line",
+          "type": "string"
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "title": "Stream",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream",
+        "line"
+      ],
+      "title": "LogLinePayload",
+      "type": "object"
+    },
+    "phase_started": {
+      "additionalProperties": false,
+      "description": "Payload for phase_started events.",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/EventNetwork"
+        },
+        "phase": {
+          "$ref": "#/$defs/EventPhase"
+        }
+      },
+      "required": [
+        "phase",
+        "network"
+      ],
+      "title": "PhaseStartedPayload",
+      "type": "object"
+    },
+    "resource_sample": {
+      "additionalProperties": false,
+      "description": "Payload for resource_sample events.",
+      "properties": {
+        "cpu_pct": {
+          "minimum": 0.0,
+          "title": "Cpu Pct",
+          "type": "number"
+        },
+        "elapsed_s": {
+          "minimum": 0.0,
+          "title": "Elapsed S",
+          "type": "number"
+        },
+        "mem_mb": {
+          "minimum": 0.0,
+          "title": "Mem Mb",
+          "type": "number"
+        },
+        "timeout_s": {
+          "exclusiveMinimum": 0.0,
+          "title": "Timeout S",
+          "type": "number"
+        }
+      },
+      "required": [
+        "cpu_pct",
+        "mem_mb",
+        "elapsed_s",
+        "timeout_s"
+      ],
+      "title": "ResourceSamplePayload",
+      "type": "object"
+    },
+    "verdict_ready": {
+      "additionalProperties": false,
+      "description": "Payload for verdict_ready events.",
+      "properties": {
+        "reason_code": {
+          "$ref": "#/$defs/ReasonCode"
+        },
+        "verdict": {
+          "$ref": "#/$defs/VerdictKind"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason_code"
+      ],
+      "title": "VerdictReadyPayload",
+      "type": "object"
+    }
+  },
+  "title": "MeshEventPayloads",
+  "type": "object"
+}

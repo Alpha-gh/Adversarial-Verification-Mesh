@@ -2,8 +2,6 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-const ARTIFACT_DIR =
-  "C:/Users/kunwa/.gemini/antigravity/brain/2999de75-f8ac-4c7e-8110-52fe61a93a66";
 const SAMPLE_PDF = path.resolve(process.cwd(), "../fixtures/sample_arxiv_paper.pdf");
 
 async function setTheme(page: Page, theme: "light" | "dark") {
@@ -96,7 +94,7 @@ test.describe("Final flows: 60-second demo, upload, benchmark & methodology", ()
 
   test("Benchmark screen: empty state, canonical contract names, filters & axe", async ({
     page,
-  }) => {
+  }, testInfo) => {
     for (const theme of ["light", "dark"] as const) {
       await setTheme(page, theme);
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -113,7 +111,7 @@ test.describe("Final flows: 60-second demo, upload, benchmark & methodology", ()
       for (const width of [360, 768, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         await page.screenshot({
-          path: path.join(ARTIFACT_DIR, `benchmark-${theme}-${width}.png`),
+          path: testInfo.outputPath(`benchmark-${theme}-${width}.png`),
           fullPage: true,
         });
       }
@@ -122,7 +120,7 @@ test.describe("Final flows: 60-second demo, upload, benchmark & methodology", ()
 
   test("Methodology screen: verdicts, tolerance rule, diagram alt text & axe", async ({
     page,
-  }) => {
+  }, testInfo) => {
     for (const theme of ["light", "dark"] as const) {
       await setTheme(page, theme);
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -141,7 +139,7 @@ test.describe("Final flows: 60-second demo, upload, benchmark & methodology", ()
       for (const width of [360, 768, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         await page.screenshot({
-          path: path.join(ARTIFACT_DIR, `methodology-${theme}-${width}.png`),
+          path: testInfo.outputPath(`methodology-${theme}-${width}.png`),
           fullPage: true,
         });
       }

@@ -64,7 +64,7 @@ test("approval gate persists across full page reload", async ({ page }) => {
 
 test("cancel state survives full page reload and PDF viewer shows approximate note", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/jobs/demo-pdf-lowconf-008/review");
   await page.waitForLoadState("networkidle");
@@ -73,7 +73,10 @@ test("cancel state survives full page reload and PDF viewer shows approximate no
   await page.getByRole("button", { name: /Expand source for Table 2 ResNet-20/i }).click();
   await expect(page.getByText("highlight position is approximate")).toBeVisible();
   await page.waitForTimeout(800);
-  await page.screenshot({ path: "test-results/review-pdf-expanded-light-1280.png", fullPage: true });
+  await page.screenshot({
+    path: testInfo.outputPath("review-pdf-expanded-light-1280.png"),
+    fullPage: true,
+  });
 
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Confirm cancel" }).click();
@@ -85,7 +88,7 @@ test("cancel state survives full page reload and PDF viewer shows approximate no
   await expect(page.getByText(/This job was cancelled/i)).toBeVisible();
 });
 
-test("expanded LaTeX table grid and repo preview render cleanly", async ({ page }) => {
+test("expanded LaTeX table grid and repo preview render cleanly", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/jobs/demo-mismatch-002/review");
   await page.waitForLoadState("networkidle");
@@ -94,14 +97,14 @@ test("expanded LaTeX table grid and repo preview render cleanly", async ({ page 
   await expect(page.getByTestId("latex-cell-highlight")).toBeVisible();
   await expect(page.getByText(/Read-only untrusted preview of eval\.py/i)).toBeVisible();
   await page.screenshot({
-    path: "test-results/review-latex-expanded-light-1280.png",
+    path: testInfo.outputPath("review-latex-expanded-light-1280.png"),
     fullPage: true,
   });
 });
 
 for (const mode of ["light", "dark"] as const) {
   for (const vp of REVIEW_VIEWPORTS) {
-    test(`claims review screenshot (${mode}, ${vp.name}px)`, async ({ page }) => {
+    test(`claims review screenshot (${mode}, ${vp.name}px)`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.addInitScript((themeMode) => {
         window.localStorage.setItem("mesh-theme", themeMode);
@@ -110,13 +113,13 @@ for (const mode of ["light", "dark"] as const) {
       await page.waitForLoadState("networkidle");
       await expect(page.getByText("Extracted claims")).toBeVisible();
       await page.screenshot({
-        path: `test-results/review-${mode}-${vp.name}.png`,
+        path: testInfo.outputPath(`review-${mode}-${vp.name}.png`),
         fullPage: true,
       });
     });
   }
 
-  test(`history and job frame screenshots + axe (${mode})`, async ({ page }) => {
+  test(`history and job frame screenshots + axe (${mode})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.addInitScript((themeMode) => {
       window.localStorage.setItem("mesh-theme", themeMode);
@@ -124,7 +127,10 @@ for (const mode of ["light", "dark"] as const) {
 
     await page.goto("/jobs");
     await page.waitForLoadState("networkidle");
-    await page.screenshot({ path: `test-results/history-${mode}-1280.png`, fullPage: true });
+    await page.screenshot({
+      path: testInfo.outputPath(`history-${mode}-1280.png`),
+      fullPage: true,
+    });
     let results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
@@ -132,7 +138,10 @@ for (const mode of ["light", "dark"] as const) {
 
     await page.goto("/jobs/demo-mismatch-002");
     await page.waitForLoadState("networkidle");
-    await page.screenshot({ path: `test-results/jobframe-${mode}-1280.png`, fullPage: true });
+    await page.screenshot({
+      path: testInfo.outputPath(`jobframe-${mode}-1280.png`),
+      fullPage: true,
+    });
     results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();

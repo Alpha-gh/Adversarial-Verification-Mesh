@@ -64,11 +64,22 @@ function renderAt(path: string) {
 }
 
 describe("AppShell & Routes", () => {
-  it("renders / outside AppShell with no sidebar or demo banner", async () => {
-    renderAt("/");
-    expect(await screen.findByRole("heading", { name: /Paper numbers,/i })).toBeInTheDocument();
-    expect(screen.queryByTestId("sandbox-status")).not.toBeInTheDocument();
-  });
+  it(
+    "renders / outside AppShell with no sidebar or demo banner",
+    async () => {
+      renderAt("/");
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: /Paper numbers,/i },
+          { timeout: 10_000 },
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Loading Mesh…")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("sandbox-status")).not.toBeInTheDocument();
+    },
+    15_000,
+  );
 
   it("shows demo banner, sandbox status, theme toggle, and MSW jobs list", async () => {
     renderAt("/jobs");

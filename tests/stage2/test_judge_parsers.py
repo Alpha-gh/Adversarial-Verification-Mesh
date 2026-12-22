@@ -258,3 +258,29 @@ def test_parse_output_spec_respects_occurrence_attribute_and_backward_compat() -
             assert res.status == "not_found"
         else:
             assert res.is_found and res.value == pytest.approx(expected)
+
+
+def test_parser_helpers_default_occurrence_is_only() -> None:
+    multi_log = "Epoch 1 acc: 0.710\nEpoch 2 acc: 0.864\n"
+    multi_json = '{"runs": [{"acc": 0.710}, {"acc": 0.864}]}'
+
+    # extract_regex defaults to occurrence='only'
+    r_single = extract_regex("Test acc: 0.864\n", r"acc:\s*([0-9.]+)")
+    assert r_single.is_found and r_single.value == pytest.approx(0.864)
+    r_multi = extract_regex(multi_log, r"acc:\s*([0-9.]+)")
+    assert r_multi.status == "not_found"
+    assert r_multi.reason is not None and "ambiguous" in r_multi.reason
+
+    # extract_jsonpath defaults to occurrence='only'
+    j_single = extract_jsonpath('{"runs": [{"acc": 0.864}]}', "$.runs[*].acc")
+    assert j_single.is_found and j_single.value == pytest.approx(0.864)
+    j_multi = extract_jsonpath(multi_json, "$.runs[*].acc")
+    assert j_multi.status == "not_found"
+    assert j_multi.reason is not None and "ambiguous" in j_multi.reason
+
+    # extract_regex_with_timeout defaults to occurrence='only'
+    t_single = extract_regex_with_timeout("Test acc: 0.864\n", r"acc:\s*([0-9.]+)")
+    assert t_single.is_found and t_single.value == pytest.approx(0.864)
+    t_multi = extract_regex_with_timeout(multi_log, r"acc:\s*([0-9.]+)")
+    assert t_multi.status == "not_found"
+    assert t_multi.reason is not None and "ambiguous" in t_multi.reason

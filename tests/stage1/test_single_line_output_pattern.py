@@ -98,10 +98,10 @@ def test_unfixable_ambiguous_pattern_is_rejected() -> None:
 def test_missing_script_source_logs_and_does_not_guess(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    loose_spec = OutputSpec(kind=OutputKind.REGEX, pattern=LOOSE_PATTERN)
+    bare_spec = OutputSpec(kind=OutputKind.REGEX, pattern=r"Accuracy:\s*([0-9.]+)")
     with caplog.at_level(logging.INFO):
         refined, res = validate_and_refine_output_pattern(
-            loose_spec,
+            bare_spec,
             metric="Test accuracy",
             col_label="DatasetA",
             table_caption="Test accuracy (%)",
@@ -110,7 +110,7 @@ def test_missing_script_source_logs_and_does_not_guess(
             cwd=".",
         )
     assert res.ok
-    assert refined == loose_spec
+    assert refined == bare_spec
     assert any("source unavailable" in rec.message.lower() for rec in caplog.records)
 
 

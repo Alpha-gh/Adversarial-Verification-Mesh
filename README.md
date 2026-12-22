@@ -2,6 +2,9 @@
 
 Mesh checks whether numeric results reported in tables of public arXiv papers agree with what the paper's public GitHub repository outputs when executed in an isolated sandbox. It extracts claims, runs a pinned revision of the repository in a two-phase container, evaluates the measured numbers deterministically, and generates a structured verdict report.
 
+**Stage 2 · Sandbox Runner and Deterministic Judge**  
+[Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) is the primary contributor for Stage 2. He built the sandbox that runs each experiment and the judge that compares its results with the paper’s claims. [Explore his code and tests](AUTHORS.md#stage-2)
+
 [Team and commit history](CONTRIBUTORS.md) · [Stage 2 contribution record](docs/contributions/arnab-patra.md) · [Stage 2 verification ledger](docs/verification/stage2-member-b.md) · [Stage 2 guide](docs/stage2.md) · [Project responsibilities](AGENTS.md)
 
 > Developed as a three-member collaborative project with AI-assisted engineering workflows under human architectural design, code review, and verification (see [`project_context.md`](project_context.md)).
@@ -11,7 +14,7 @@ Mesh checks whether numeric results reported in tables of public arXiv papers ag
 | Member | Contributor | Project Responsibility |
 | --- | --- | --- |
 | Member A | Rishow Kunwar | Stage 1: Extraction and ingestion. |
-| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Member B — Primary Contributor, Stage 2 (Sandbox Runner and Deterministic Judge Lead): runner, judge, dependency cache, security tests, mutations, fixtures, and Docker verification. |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) | Stage 2 lead for sandbox execution, deterministic judging, dependency caching and verification. |
 | Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration. |
 
 ## How a Claim Becomes a Verdict

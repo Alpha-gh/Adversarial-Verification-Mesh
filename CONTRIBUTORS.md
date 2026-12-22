@@ -2,6 +2,8 @@
 
 `mesh` is a three-member collaborative project whose stages communicate strictly through versioned JSON contracts documented in [`AGENTS.md`](AGENTS.md) and [`project_context.md`](project_context.md).
 
+[Authors and their work](AUTHORS.md) · [Stage 2 implementation by Arnab Patra (@arnabbyte)](AUTHORS.md#stage-2)
+
 ## Team Contribution Summary
 
 | Member | Contributor | Primary Scope & Responsibilities |

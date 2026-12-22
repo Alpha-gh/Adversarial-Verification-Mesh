@@ -1,0 +1,14 @@
+{
+  "model": "gemini-3.5-flash",
+  "prompt_hash": "c8e0c1808ce2a1f36e57d299da633d4aa72c8544ac871d78ce546646ab3ffa2e",
+  "prompt_name": "claim_extraction",
+  "prompt_version": "v1",
+  "raw_text": "{\"proposals\":[{\"table_id\":\"table:citation-base\",\"row\":18,\"column\":1,\"dataset\":\"Cora\",\"metric\":\"Test accuracy\",\"argv\":[\"python\",\"citation.py\",\"--dataset\",\"cora\"],\"cwd\":\".\",\"output\":{\"kind\":\"regex\",\"pattern\":\"Accuracy:\\\\s*([0-9.]+)\"},\"seed\":42,\"deterministic\":true,\"timeout_s\":300},{\"table_id\":\"table:citation-base\",\"row\":18,\"column\":2,\"dataset\":\"Citeseer\",\"metric\":\"Test accuracy\",\"argv\":[\"python\",\"citation.py\",\"--dataset\",\"citeseer\"],\"cwd\":\".\",\"output\":{\"kind\":\"regex\",\"pattern\":\"Accuracy:\\\\s*([0-9.]+)\"},\"seed\":42,\"deterministic\":true,\"timeout_s\":300},{\"table_id\":\"table:citation-base\",\"row\":18,\"column\":3,\"dataset\":\"Pubmed\",\"metric\":\"Test accuracy\",\"argv\":[\"python\",\"citation.py\",\"--dataset\",\"pubmed\"],\"cwd\":\".\",\"output\":{\"kind\":\"regex\",\"pattern\":\"Accuracy:\\\\s*([0-9.]+)\"},\"seed\":42,\"deterministic\":true,\"timeout_s\":300}]}",
+  "source_hash": null,
+  "usage": {
+    "completion_tokens": 257,
+    "cost": 0.0,
+    "prompt_tokens": 8910,
+    "total_tokens": 10499
+  }
+}

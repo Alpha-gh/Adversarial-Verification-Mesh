@@ -1,3 +1,6 @@
+# Stage 2 · Benchmark mutation injector · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Shared deterministic helpers for Stage 2 benchmark mutation injectors."""
 
 from __future__ import annotations

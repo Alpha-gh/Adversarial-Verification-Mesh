@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Pytest fixtures and Docker daemon detection for Stage 2 tests."""
 
 from __future__ import annotations

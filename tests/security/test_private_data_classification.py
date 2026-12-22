@@ -1,3 +1,6 @@
+# Stage 2 · Security & mutation tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Unit tests for narrow PRIVATE_DATA classification in judge and runner."""
 
 from __future__ import annotations

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Stage 2 · Docker verification automation · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
 # Offline test suite for docker/vm/mesh-vm.sh (safe for WSL; zero Docker/network/sudo).
 
 set -u

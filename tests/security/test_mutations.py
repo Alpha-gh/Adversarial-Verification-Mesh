@@ -1,3 +1,6 @@
+# Stage 2 · Security & mutation tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Tests for deterministic benchmark mutation injectors under benchmark/mutations."""
 
 from __future__ import annotations

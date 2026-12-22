@@ -1,3 +1,6 @@
+# Stage 2 · Security & mutation tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Offline regression tests for Security suite strict Docker test mode and diagnostics."""
 
 from __future__ import annotations

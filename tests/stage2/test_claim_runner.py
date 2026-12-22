@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Offline unit tests for Stage 2 SandboxClaimRunner, verdict assembly, and event sink."""
 
 from __future__ import annotations

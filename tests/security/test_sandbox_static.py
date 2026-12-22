@@ -1,3 +1,6 @@
+# Stage 2 · Security & mutation tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Non-docker static security assertions for Stage 2 sandbox configuration and hostile fixtures."""
 
 from __future__ import annotations

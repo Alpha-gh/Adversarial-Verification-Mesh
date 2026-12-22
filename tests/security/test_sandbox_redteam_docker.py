@@ -1,3 +1,6 @@
+# Stage 2 · Security & mutation tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Docker-daemon red-team tests for Stage 2 sandbox containment (skipped when Docker absent)."""
 
 from __future__ import annotations

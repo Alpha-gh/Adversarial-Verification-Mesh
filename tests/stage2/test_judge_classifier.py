@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Unit tests for Stage 2 failure classifier and timed regex parsing."""
 
 from __future__ import annotations

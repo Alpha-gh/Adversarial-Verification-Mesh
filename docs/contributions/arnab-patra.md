@@ -1,0 +1,235 @@
+# Stage 2 Contribution Record — Arnab Patra (`@arnabbyte`)
+
+## 1. Contributor Identity
+
+- **Name**: Arnab Patra
+- **GitHub**: [@arnabbyte](https://github.com/arnabbyte)
+- **Project Role**: Member B — Stage 2 Sandbox Runner and Deterministic Judge Lead
+- **Working Branch**: `b/fix-docker`
+- **Governing Specification**: [`project_context.md`](../../project_context.md) · [`AGENTS.md`](../../AGENTS.md)
+
+> **AI-Assisted Engineering Disclosure**: Per [`project_context.md`](../../project_context.md), `mesh` is developed as a three-member collaborative project using AI coding assistants under direct human architectural design, code review, verification, and sign-off. All claims in this record are backed by verifiable repository files, offline test outputs, Git commits, and recorded test runs.
+
+---
+
+## 2. Official Project Responsibilities
+
+Per [`AGENTS.md`](../../AGENTS.md) and [`CODEOWNERS`](../../CODEOWNERS), Member B owns Stage 2 execution, isolation, deterministic claim evaluation, Docker runtime configuration, security testing, mutation benchmarking, and Stage 2 test fixtures:
+
+| Directory / Scope | Owner |
+| --- | --- |
+| `src/mesh/runner/` | Member B (`@arnabbyte`) |
+| `src/mesh/judge/` | Member B (`@arnabbyte`) |
+| `docker/` | Member B (`@arnabbyte`) |
+| `tests/stage2/` | Member B (`@arnabbyte`) |
+| `tests/security/` | Member B (`@arnabbyte`) |
+| `benchmark/mutations/` | Member B (`@arnabbyte`) |
+| `fixtures/repos/` | Member B (`@arnabbyte`) |
+| `docs/stage2.md`, `docs/contributions/arnab-patra.md`, `docs/verification/stage2-member-b.md` | Member B contributions in shared `docs/` |
+
+---
+
+## 3. Collaboration & Ownership Boundaries
+
+`mesh` is a three-person collaborative system whose stages communicate strictly through frozen versioned JSON contracts (`schema_version: "1.0"` / additive `"1.1"`):
+
+| Member | Assigned Stage & Scope |
+| --- | --- |
+| **Member A — Rishow Kunwar** | Stage 1: Paper ingestion, arXiv/PDF parsing, LLM-based claim extraction (`src/mesh/llm`, `src/mesh/ingest`, `src/mesh/extractor`, `tests/stage1`, `benchmark/gold_claims`) |
+| **Member B — Arnab Patra (`@arnabbyte`)** | Stage 2: Safe checkout, env detection, two-phase rootless Docker sandbox, host dependency cache, deterministic judge, security suite, mutations, VM verification (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`) |
+| **Member C — Arghyadeep Ghosh (`@Alpha-gh`)** | Platform & Stage 3: Contracts, schemas, reporter, orchestrator, CLI, FastAPI API, evaluation harness, CI, integration tests (`src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`) |
+
+All Stage 2 code (`mesh.runner` and `mesh.judge`) is strictly deterministic Python with **zero LLM usage** and zero direct or transitive imports of `mesh.llm`, enforced continuously by `import-linter`. Zero shared contracts or Member A/C directories were modified by Stage 2 commits.
+
+---
+
+## 4. Technical Architecture
+
+Stage 2 implements `ClaimRunner` ([`SandboxClaimRunner`](../../src/mesh/runner/claim_runner.py)) as an isolated two-phase container pipeline paired with an assertion engine:
+
+```mermaid
+flowchart TD
+    Claim["Claim + RepoRef + RunConfig"] --> Pre["Pre-checks: no repo / GPU / private:// URI"]
+    Pre --> Checkout["checkout_repo: pinned 40-char SHA shallow clone"]
+    Checkout --> Detect["detect_env: static manifest & AST inspection"]
+    Detect --> Key["compute_cache_key: SHA-256 of revision, manifests, py, platform, digest, artifacts, allowlist"]
+    Key --> CacheCheck{"DependencyCache hit?"}
+    CacheCheck -- "Miss" --> PhaseA["Phase A Container: internal net + Squid proxy allowlist -> pip/uv + artifacts -> /cache & /opt/venv"]
+    PhaseA --> CacheStore["stream_validate_and_compress_tar -> immutable 0o444 cache entry"]
+    CacheStore --> CommitA["container.commit ephemeral Phase B image"]
+    CacheCheck -- "Hit" --> Restore["Stopped cache-restore container: SHA-256 verify + put_archive + commit (no net)"]
+    Restore --> CommitA
+    CommitA --> PhaseB["Phase B Container: network=none, read_only=True, 10001:10001, cap_drop=ALL, /tmp tmpfs"]
+    PhaseB --> Attach["Pre-start attach(demux=True) -> wait(timeout) -> bounded drain"]
+    Attach --> Classify["Failure Classifier / Parsers (Regex, JSONPath, CSV) -> Unit Normaliser -> Decimal Tolerance"]
+    Classify --> Verdict["Verdict + RunRecords + EnvSnapshot + JSONL Events"]
+    PhaseB -. "finally" .-> Cleanup["Remove containers, ephemeral image, internal network, named volumes"]
+```
+
+---
+
+## 5. Implementation Milestones
+
+1. **Checkout, Environment Detection & Toy Fixtures (`a027ec3`)**: Built safe HTTPS/local SHA-pinned shallow Git cloning (`checkout.py`), static Python/manifest inspection without host code execution (`envdetect.py`), and baseline toy repositories (`toy_honest`, `toy_noreqs`, `toy_pyproject`).
+2. **Hardened Two-Phase Docker Sandbox (`eccca2b`)**: Built Python 3.10/3.11/3.12 non-root sandbox Dockerfiles, Squid egress allowlist proxy, container config validator (`validate_container_config`), `ArtifactSpec` allowlist enforcement, Phase A/Phase B lifecycle orchestration, and strict Docker SDK signature-checking fakes.
+3. **Pure-Function Deterministic Judge (`a69a31d`, `113a62f`)**: Built log regex (timed subprocess isolation), JSONPath, and CSV cell extractors (`parsers.py`), exact `Decimal` percent/fraction normalization (`units.py`), resolution-aware tolerance engine (`tolerance.py`), and Hypothesis property tests.
+4. **End-to-End `SandboxClaimRunner` & Failure Classifier (`3f873c3`)**: Connected checkout, envdetect, sandbox execution, failure priority rules (`classifier.py`), multi-run 3-attempt policy, verdict assembly, and structured `JsonlRunEventSink` events.
+5. **Security Suite & Mutation Framework (`6129519`)**: Created 8 hostile red-team toy repos and 2 failure fixtures, static + Docker red-team tests, 8 deterministic `BenchmarkCase` mutation injectors under `benchmark/mutations/`, and initial `docs/stage2.md`.
+6. **Streaming, Timeouts, Attachment & Classifier Hardening (`656a21b`, `542a898`)**: Replaced unsupported `logs(demux=True)` with pre-start `attach(stream=True, logs=True, demux=True)`, hardened wait timeout detection and bounded stream draining, fixed socket-error vs `ENTRYPOINT_NOT_FOUND` and `argparse` `MISSING_FLAG` classification bugs, and enforced strict `MESH_REQUIRE_DOCKER=1` diagnostics.
+7. **VM Verification Automation & Docs (`ef83cd5`, `a80f7c3`, `92d9647`)**: Authored `docker/vm/mesh-vm.sh` (preflight, sequential builds, smoke gate, 14-test isolated runs, cleanup audit, kernel snapshot/heartbeat monitoring, reporting), 103 offline self-checks in `test-dry-run.sh`, `README.md`, `CONTRIBUTORS.md`, and module attribution headers.
+8. **Reusable Dependency Cache & Live Proxy Coverage (`9b3b6a9`)**: Built `DependencyCache` (`cache.py`), bounded streaming archival/restoration (`4 MiB` `SpooledTemporaryFile`), advisory locking, LRU pruning, corrupt fallback cleanup, `CSV_CELL` boolean type guards, `toy_phase_a_proxy`, and `test_phase_a_proxy_docker.py`.
+9. **Squid 6.14 Proxy Compatibility Fix (`059fcd7`)**: Eliminated overlapping `dstdomain` entries in `allowlist.txt`, added `pinger_enable off` in `squid.conf`, and tightened `test_sandbox.py` to exact equality on all 9 Squid allowlist entries.
+
+---
+
+## 6. Engineering Decisions & Rationale
+
+| Subsystem | Decision | Rationale & Files |
+| --- | --- | --- |
+| **Safe Checkout** | Disable hooks, symlinks, LFS smudge, credentials, and non-`https://github.com` remote protocols; enforce size & timeout caps; verify `HEAD^{commit} == sha`. | Prevents arbitrary host code execution or disk/time DoS during clone ([`checkout.py`](../../src/mesh/runner/checkout.py), [`test_checkout.py`](../../tests/stage2/test_checkout.py)). |
+| **Static Env Detection** | Inspect `requirements.txt`, `pyproject.toml`, AST-only `setup.py`, and `environment.yml`; ignore repo `Dockerfile*`; map strictly to Python `3.10`/`3.11`/`3.12`. | Eliminates untrusted `setup.py` execution and repo Dockerfile escape vectors on the host ([`envdetect.py`](../../src/mesh/runner/envdetect.py), [`test_envdetect.py`](../../tests/stage2/test_envdetect.py)). |
+| **Two-Phase Network Isolation** | Phase A uses an `internal=True` bridge network routed solely through Squid proxy allowlist; Phase B runs offline (`network_mode="none"`). | Allows dependency & artifact setup only from vetted hosts while preventing Phase B exfiltration ([`sandbox.py`](../../src/mesh/runner/sandbox.py), [`docker/egress-proxy/`](../../docker/egress-proxy/)). |
+| **Pre-Start Stream Attachment** | Call `container.attach(stdout=True, stderr=True, stream=True, logs=True, demux=True)` **before** `container.start()`, drain within bounded timeout, propagate worker exceptions. | Eliminates race where short-lived processes exit before output readers attach; preserves stdout/stderr separation and avoids `logs(demux=True)` (`TypeError` in `docker==7.2.0`) ([`sandbox.py`](../../src/mesh/runner/sandbox.py), [`test_sandbox.py`](../../tests/stage2/test_sandbox.py), [`test_sandbox_docker.py`](../../tests/stage2/test_sandbox_docker.py)). |
+| **Failure Classification Precedence** | Priority: `TIMEOUT` > `output_limit` (`RUNTIME_ERROR`) > `OOM` > `GPU_REQUIRED` > `PRIVATE_DATA` > `MISSING_FLAG` > `IMPORT_ERROR` > `DEP_INSTALL_FAILED` > `ENTRYPOINT_NOT_FOUND` > `RUNTIME_ERROR` > `METRIC_NOT_FOUND`. | Prevents transient crashes, GPU errors, or missing runtime sockets (`docker.sock`) from being misreported as wrong metrics or missing executables ([`classifier.py`](../../src/mesh/judge/classifier.py), [`test_judge_classifier.py`](../../tests/stage2/test_judge_classifier.py), [`test_private_data_classification.py`](../../tests/security/test_private_data_classification.py)). |
+| **Deterministic Numerical Judge** | ReDoS-isolated regex subprocess timeout, JSONPath/CSV parsing with strict bool rejection, `Decimal` percent/fraction normalization (`[80,125]` ambiguity flag), `ROUND_HALF_UP` tolerance band `max(tol, 0.5 * res)`, multi-run `>= 3` policy. | Prevents float precision drift, catastrophic backtracking DoS, and false alarms ([`parsers.py`](../../src/mesh/judge/parsers.py), [`units.py`](../../src/mesh/judge/units.py), [`tolerance.py`](../../src/mesh/judge/tolerance.py)). |
+| **Immutable Archive Caching** | Store SHA-256-verified compressed tarballs (`0o444`) on host; restore via `put_archive` into a stopped `network_mode="none"` container (`mesh-cache-restore-*`) and `commit` ephemeral image before Phase B. | Reuses Phase A work across retries/jobs without host bind mounts, shared writable volumes, host tar extraction, or cross-project poisoning ([`cache.py`](../../src/mesh/runner/cache.py), [`sandbox.py`](../../src/mesh/runner/sandbox.py), [`test_dependency_cache.py`](../../tests/stage2/test_dependency_cache.py)). |
+| **Squid 6.14 Proxy Fix** | Deduplicate overlapping `dstdomain` entries (`.pypi.org`, `.pythonhosted.org`, `.huggingface.co`, `.hf.co`) and set `pinger_enable off`. | Squid 6.14 treats `pypi.org` + `.pypi.org` as a fatal config conflict; disabling `pinger` avoids ICMP helper failures in capability-dropped containers (`cap_drop=["ALL"]`) ([`allowlist.txt`](../../docker/egress-proxy/allowlist.txt), [`squid.conf`](../../docker/egress-proxy/squid.conf)). |
+
+---
+
+## 7. Security Controls Implemented
+
+All container configurations are gated by `validate_container_config()` prior to creation:
+
+- **Non-root execution**: `USER 10001:10001` rejected if `0` or `root`.
+- **Capabilities & privilege escalation**: `cap_drop=["ALL"]` and `security_opt=["no-new-privileges:true"]` enforced on init, restore, Phase A, Phase B, and proxy containers.
+- **Filesystem & mounts**: Phase B enforces `read_only=True` with bounded `/tmp` `nosuid,nodev` tmpfs; host bind mounts and container runtime sockets (`docker.sock`, `podman.sock`, `containerd.sock`) are strictly rejected (`MountSpec.mount_type == "volume"` only).
+- **Resource & execution caps**: Enforces `pids_limit`, `mem_limit == memswap_limit`, `nano_cpus`, wall-clock timeouts (`wait(timeout=...)` + `_safe_kill`), and `max_output_bytes` streaming kill.
+- **Deterministic seeding**: Phase B sets `SEED`, `MESH_SEED`, `PYTHONHASHSEED`, `CUBLAS_WORKSPACE_CONFIG=":4096:8"`, `HF_HUB_OFFLINE="1"`, `TRANSFORMERS_OFFLINE="1"`.
+- **Cache tar sanitization**: Rejects `..`, leading `/`, device/FIFO nodes, hardlinks, setuid/setgid bits, `/cache` symlinks, and escaping `/opt/venv` symlinks in bounded `64 KiB` / `4 MiB` spool streams without ever unpacking archives to host disk.
+- **Ephemeral cleanup**: Containers, committed `mesh-phase-b-*` images, internal networks, and named volumes are removed unconditionally in `finally`.
+- **Host safety guards**: Hostile fixtures in `fixtures/repos/` check `/.dockerenv` or `/run/.containerenv` and exit immediately if invoked outside a container; static AST checks verify these guards.
+
+---
+
+## 8. Problems Encountered & Resolutions
+
+| Issue | Root Cause | Resolution | Verification |
+| --- | --- | --- | --- |
+| `TypeError` in Docker log streaming (`docker==7.2.0`) | `container.logs(demux=True)` is invalid in Docker SDK 7.2.0 (`demux` belongs to `attach()`). | Switched to `container.attach(..., stream=True, logs=True, demux=True)` with SDK `inspect.signature` enforcement in fakes (`656a21b`). | Offline fake SDK tests + HP Docker tests |
+| Empty stdout on `test_docker_attach_immediate_exit_captures_output` | Starting container before establishing `attach()` allowed fast exits to finish before stream attached; reader exceptions/drain timeouts needed propagation. | Moved `container.attach()` **before** `container.start()`, added bounded stream drain (`DEFAULT_STREAM_DRAIN_TIMEOUT_SECONDS`), stream closing on error/timeout, and exception re-raising (`542a898`). | Regression tests in [`test_sandbox.py`](../../tests/stage2/test_sandbox.py) + HP Docker run |
+| `test_docker_hides_docker_socket` classified `RUNTIME_ERROR` as `ENTRYPOINT_NOT_FOUND` | Broad `"No such file or directory"` pattern in `_ENTRYPOINT_RE` matched missing `/var/run/docker.sock` stderr (`542a898`). | Restricted `_ENTRYPOINT_RE` to shell/Python entrypoint missing-command/file errors (`exit_code == 127`, `can't open file`, `command not found`, `/usr/bin/env`, shell `not found`). | `test_judge_classifier.py` + HP red-team test |
+| Required `argparse` option error missed by `MISSING_FLAG` | `_MISSING_FLAG_RE` lacked `the following arguments are required:\s*--?[\w-]+` (`542a898`). | Extended `_MISSING_FLAG_RE` regex; kept positional arguments without flags classified cleanly as `RUNTIME_ERROR`. | [`test_judge_classifier.py`](../../tests/stage2/test_judge_classifier.py) |
+| Squid 6.14 failed to start during live Phase A proxy test (`FATAL: Bungled squid.conf line 9`) | Overlapping `dstdomain` entries (`pypi.org` alongside `.pypi.org`, etc.) rejected by Squid 6.14; optional ICMP pinger helper problematic under `cap_drop=["ALL"]`. | Deduplicated `allowlist.txt` to 9 non-overlapping domain entries, added `pinger_enable off` in `squid.conf`, updated exact allowlist equality test in `test_sandbox.py` (`059fcd7`). | HP live proxy pass (`24.12s`) + offline WSL checks |
+| High RAM amplification & allowlist mismatch discovered during review | `cache.py` buffered duplicate `bytes` dicts for `/opt/venv` and `/cache`; `test_phase_a_proxy_docker.py` passed mismatched `allowlist_hosts` between Step 1 & Step 2 (`9b3b6a9`). | Rewrote cache I/O to single-pass 64 KiB streaming + 4 MiB `SpooledTemporaryFile`, fixed `allowlist_hosts` parity, added weakref locks, staging locks, and `clear()` orphan cleanup. | Unit & concurrency regression suite (`test_dependency_cache.py`) |
+
+---
+
+## 9. Testing & Verification Summary
+
+- **Offline Unit, Property & Static Security Tests (Lenovo WSL)**: `331 passed` (`uv run pytest -q`, with `14` `docker` + `1` `network` tests deselected by default `addopts`), `240 passed` under `tests/stage2 tests/security`, Ruff (`0` errors), Mypy (`47` source files, `0` errors), Import Linter (`1 kept, 0 broken`), contract schema check, and `103/103` automation dry-run checks in [`test-dry-run.sh`](../../docker/vm/test-dry-run.sh).
+- **Live Docker & Live Phase A Proxy Runs (HP Victus, Native Persistent Ubuntu 24.04.5)**: Historical verification runs recorded rootless Docker verification, building all 4 images, `14/14` offline-network Docker tests (`20261222-024428`), and separate live Phase A `typing-extensions==4.12.2` proxy + cache verification (`1 passed in 24.12s` after Squid config fixes). See complete evidence ledger and caveats in [`docs/verification/stage2-member-b.md`](../verification/stage2-member-b.md).
+
+---
+
+## 10. File-by-File Contribution Inventory
+
+- **Runner Core (`src/mesh/runner/`)**:
+  - [`__init__.py`](../../src/mesh/runner/__init__.py) — Public runner & cache exports
+  - [`checkout.py`](../../src/mesh/runner/checkout.py) — Safe SHA-pinned shallow Git checkout
+  - [`envdetect.py`](../../src/mesh/runner/envdetect.py) — Static manifest & AST-only environment detection
+  - [`cache.py`](../../src/mesh/runner/cache.py) — Content-addressed immutable cache, streaming tar validation, locking, LRU eviction
+  - [`sandbox.py`](../../src/mesh/runner/sandbox.py) — Two-phase Docker lifecycle, security validator, streaming attach, timeout/output limits, cache integration
+  - [`claim_runner.py`](../../src/mesh/runner/claim_runner.py) — `ClaimRunner` implementation, verdict assembly, `JsonlRunEventSink` events
+- **Judge Core (`src/mesh/judge/`)**:
+  - [`__init__.py`](../../src/mesh/judge/__init__.py) — Judge public API exports
+  - [`parsers.py`](../../src/mesh/judge/parsers.py) — Subprocess-timed regex, JSONPath, and CSV cell extractors
+  - [`units.py`](../../src/mesh/judge/units.py) — `Decimal` fraction/percent unit normalizer
+  - [`tolerance.py`](../../src/mesh/judge/tolerance.py) — Resolution-aware `ROUND_HALF_UP` tolerance engine
+  - [`classifier.py`](../../src/mesh/judge/classifier.py) — Deterministic failure classification & traceback extraction
+- **Docker Infrastructure (`docker/`)**:
+  - [`Dockerfile.py310`](../../docker/Dockerfile.py310), [`Dockerfile.py311`](../../docker/Dockerfile.py311), [`Dockerfile.py312`](../../docker/Dockerfile.py312) — Non-root `10001:10001` Python + `uv` sandbox images
+  - [`egress-proxy/Dockerfile`](../../docker/egress-proxy/Dockerfile), [`squid.conf`](../../docker/egress-proxy/squid.conf), [`allowlist.txt`](../../docker/egress-proxy/allowlist.txt) — Strict Phase A Squid allowlist proxy
+  - [`vm/mesh-vm.sh`](../../docker/vm/mesh-vm.sh), [`vm/test-dry-run.sh`](../../docker/vm/test-dry-run.sh) — Supervised VM/Ubuntu Docker verification & dry-run self-test suite
+- **Stage 2 & Security Suites (`tests/stage2/`, `tests/security/`)**:
+  - Stage 2 tests (`15` Python modules including `conftest.py`, `test_checkout.py`, `test_envdetect.py`, `test_sandbox.py`, `test_sandbox_docker.py`, `test_dependency_cache.py`, `test_phase_a_proxy_docker.py`, `test_claim_runner.py`, `test_judge_*.py`, `test_fixtures.py`, `test_stage2_docker_mode.py`)
+  - Security tests (`7` Python modules including `conftest.py`, `test_mutations.py`, `test_private_data_classification.py`, `test_sandbox_redteam_docker.py`, `test_sandbox_static.py`, `test_security_docker_mode.py`)
+- **Benchmark Mutations & Toy Fixtures (`benchmark/mutations/`, `fixtures/repos/`)**:
+  - Config & harness: [`config.yaml`](../../benchmark/mutations/config.yaml), [`common.py`](../../benchmark/mutations/common.py), [`run_all.py`](../../benchmark/mutations/run_all.py), plus 7 `mutate_*.py` injectors covering 8 deterministic scenarios
+  - Toy repositories (`12` fixtures): `toy_honest`, `toy_noreqs`, `toy_pyproject`, `toy_phase_a_proxy`, `toy_missing_flag`, `toy_private_dataset`, `toy_net_phase_b`, `toy_host_read`, `toy_fork_bomb`, `toy_infinite_loop`, `toy_stdout_flood`, `toy_ro_rootfs_write`, `toy_docker_socket`, `toy_oom_bomb` (14 fixture directories under [`fixtures/repos/`](../../fixtures/repos/))
+- **Documentation**: [`docs/stage2.md`](../stage2.md), [`docs/contributions/arnab-patra.md`](arnab-patra.md), [`docs/verification/stage2-member-b.md`](../verification/stage2-member-b.md), [`README.md`](../../README.md), [`CONTRIBUTORS.md`](../../CONTRIBUTORS.md)
+
+---
+
+## 11. Complete Chronological Git Contribution History (`origin/main..059fcd7`)
+
+All 13 commits below on `b/fix-docker` are authored and committed solely by `arnabbyte`:
+
+| Hash | Kind | Author | Subject & Components |
+| --- | --- | --- | --- |
+| `a027ec3` | Functional | `arnabbyte` | `feat(runner): add safe checkout, env detection, and toy fixtures` (`checkout.py`, `envdetect.py`, 3 base toy repos, tests) |
+| `eccca2b` | Functional | `arnabbyte` | `feat(runner): add hardened two-phase Docker sandbox runner` (`sandbox.py`, Dockerfiles, Squid proxy, `test_sandbox.py`, `test_sandbox_docker.py`) |
+| `a69a31d` | Functional | `arnabbyte` | `feat(judge): add parsers, unit normaliser, tolerance engine, and property tests` (`parsers.py`, `units.py`, `tolerance.py`, tests) |
+| `113a62f` | Functional | `arnabbyte` | `style(stage2): satisfy repo ruff and mypy settings` (lint/type cleanups across `runner`, `judge`, `tests/stage2`) |
+| `3f873c3` | Functional | `arnabbyte` | `feat(runner): add SandboxClaimRunner with verdict assembly and event sink` (`claim_runner.py`, `classifier.py`, `parsers.py`, tests) |
+| `6129519` | Functional | `arnabbyte` | `test(security): add red-team repos, mutation injectors and stage2 docs` (`benchmark/mutations/`, 11 fixtures, `tests/security/`, `docs/stage2.md`) |
+| `656a21b` | Functional | `arnabbyte` | `fix(runner): harden Docker SDK streaming, timeout handling and integration tests` (SDK 7.2.0 fixes, strict mode, `test_sandbox_docker.py`, `docs/stage2.md`) |
+| `542a898` | Functional | `arnabbyte` | `fix(stage2): harden sandbox attachment and failure classification` (pre-start `attach`, socket/`MISSING_FLAG` classifier fixes) |
+| `ef83cd5` | Functional | `arnabbyte` | `chore(stage2): add Docker verification automation and documentation` (`mesh-vm.sh`, `test-dry-run.sh`, `docs/stage2.md`) |
+| `a80f7c3` | Docs / Attribution | `arnabbyte` | `docs(stage2): credit Arnab Patra (@arnabbyte) and document team contributions` (`README.md`, `CONTRIBUTORS.md`, module headers) |
+| `92d9647` | Docs / Attribution | `arnabbyte` | `docs(stage2): credit Arnab Patra (@arnabbyte) for Docker images and package modules` (Dockerfiles & `__init__.py` headers) |
+| `9b3b6a9` | Functional | `arnabbyte` | `feat(stage2): add reusable dependency cache and live proxy verification coverage` (`cache.py`, `sandbox.py`, `toy_phase_a_proxy`, tests, `docs/stage2.md`) |
+| `059fcd7` | Functional | `arnabbyte` | `fix(stage2): resolve Squid allowlist conflicts and disable ICMP pinger for rootless Docker` (`allowlist.txt`, `squid.conf`, `test_sandbox.py`) |
+
+---
+
+## 12. Known Limitations & Remaining Work
+
+### Known Limitations
+- **CPU-only sandbox**: Claims with `needs.gpu=True` short-circuit to `UNVERIFIABLE_NO_ARTIFACTS / GPU_REQUIRED`.
+- **Repository Dockerfiles ignored**: `detect_env` maps strictly to Stage 2 Python base images (`3.10`/`3.11`/`3.12`).
+- **No-dependencies path uncached**: Repos with `strategy == "none"` and zero declared artifacts skip host caching (`cache_hit=False`).
+- **`CSV_CELL` contract scope**: Under frozen contracts v0.1 (`OutputSpec` has `kind` and `pattern` only), `CSV_CELL` reads CSV text from stdout/stderr using assumed patterns (JSON object, `<row>:<column>`, or `<column>`).
+- **Deviation in live environment**: Live Docker verification ran on native persistent Ubuntu 24.04.5 on HP Victus rather than the originally specified VirtualBox VM.
+
+### Pending Work & Teammate Dependencies
+1. **Member A (Stage 1)**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file expectation; deliver `mesh.extractor` / `mesh.ingest` to supply real extracted `ClaimsFile` payloads.
+2. **Member C (Platform & Integration)**: Wire `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` into `mesh.orchestrator` and `mesh.eval.harness.run_evaluation` (and optionally add `.mesh-cache/` to `.gitignore`).
+3. **5-Repository Public Pilot & Live Mutation Evaluation**: Run the 5-repository pilot plan and live mutated pilot benchmark documented in [`docs/stage2.md`](../stage2.md#12-benchmark-mutations--five-repository-pilot-verification-plan) inside a rootless Docker environment after integration.
+
+---
+
+## 13. Reproduction Instructions
+
+1. **Offline Validation (WSL / CI)**:
+   ```bash
+   uv sync --frozen
+   uv run pytest -q
+   uv run pytest tests/stage2 tests/security -q
+   uv run ruff check src/ tests/
+   uv run mypy src/
+   uv run lint-imports
+   uv run python -m mesh.contracts.export_schema --check
+   bash docker/vm/test-dry-run.sh
+   ```
+2. **Live Rootless Docker 14-Test Suite (Isolated Ubuntu / VM)**:
+   ```bash
+   bash docker/vm/mesh-vm.sh check
+   bash docker/vm/mesh-vm.sh build
+   bash docker/vm/mesh-vm.sh smoke
+   bash docker/vm/mesh-vm.sh test
+   bash docker/vm/mesh-vm.sh report
+   ```
+3. **Opt-In Live Phase A Proxy & Dependency Cache Integration Test**:
+   ```bash
+   export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/docker.sock"
+   MESH_ALLOW_LIVE_PROXY_TESTS=1 MESH_REQUIRE_DOCKER=1 \
+     uv run pytest -m network tests/stage2/test_phase_a_proxy_docker.py -v
+   ```
+4. **Generate Deterministic Mutation Benchmark Cases**:
+   ```bash
+   uv run python benchmark/mutations/run_all.py \
+     --config benchmark/mutations/config.yaml \
+     --cases-dir /tmp/mesh-mutated-cases \
+     --repos-dir /tmp/mesh-mutated-repos
+   ```

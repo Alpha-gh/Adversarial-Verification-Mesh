@@ -1,33 +1,35 @@
 # Adversarial Verification Mesh
 
-Mesh checks whether a paper’s reported numbers agree with the output of its public code. It extracts a claim, runs a pinned revision of the repository in a sandbox and records a verdict with evidence.
+Mesh checks whether numeric results reported in tables of public arXiv papers agree with what the paper's public GitHub repository outputs when executed in an isolated sandbox. It extracts claims, runs a pinned revision of the repository in a two-phase container, evaluates the measured numbers deterministically, and generates a structured verdict report.
 
-[Team and commit history](CONTRIBUTORS.md) · [Stage 2 guide](docs/stage2.md) · [Project responsibilities](AGENTS.md)
+[Team and commit history](CONTRIBUTORS.md) · [Stage 2 contribution record](docs/contributions/arnab-patra.md) · [Stage 2 verification ledger](docs/verification/stage2-member-b.md) · [Stage 2 guide](docs/stage2.md) · [Project responsibilities](AGENTS.md)
+
+> Developed as a three-member collaborative project with AI-assisted engineering workflows under human architectural design, code review, and verification (see [`project_context.md`](project_context.md)).
 
 ## Team
 
-| Contributor | Project responsibility |
+| Member | Contributor | Project Responsibility |
+| --- | --- | --- |
+| Member A | Rishow Kunwar | Stage 1: Extraction and ingestion. |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) | Stage 2: Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification. |
+| Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration. |
+
+## How a Claim Becomes a Verdict
+
+1. **Extract (Stage 1).** Stage 1 records a metric, its reported value, tolerance, and target command in `claims.json`.
+2. **Run and Judge (Stage 2).** Stage 2 clones the pinned revision safely, installs dependencies through an egress allowlist proxy or restores a SHA-256-verified immutable cache, executes the command in an offline read-only rootless container, and applies deterministic Python rules (no LLMs) to write `verdicts.json`.
+3. **Report (Stage 3).** Stage 3 combines `claims.json` and `verdicts.json` into a constructive Reproducibility Diff report.
+
+For example, a reported accuracy of **91.2%** and a measured fraction of **0.912** match after exact decimal unit normalization. If execution fails because an environment dependency or CLI option is missing, the deterministic classifier reports `BUILD_FAILED` (`IMPORT_ERROR`, `MISSING_FLAG`, etc.) rather than misclassifying it as a numerical mismatch.
+
+## Stage 2 · Sandbox Runner, Judge, Cache, and Verification
+
+[Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) is the primary contributor to the Stage 2 scope (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`) within the shared repository.
+
+| Review Area | Primary Entry Points |
 | --- | --- |
-| Rishow Kunwar | Stage 1 · Paper ingestion and claim extraction |
-| [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) | Stage 2 · Sandbox runner, judge and verification tests |
-| [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Stage 3 · Platform, reporting, evaluation and integration |
-
-## How a claim becomes a verdict
-
-1. **Extract.** Stage 1 records a metric, its expected value and the code needed to check it in `claims.json`.
-2. **Run and judge.** Stage 2 prepares the environment and runs the experiment without network access during execution. Python rules compare the observed value with the claim and write the result to `verdicts.json`.
-3. **Report.** Stage 3 combines the claim and verdict into a reproducibility report.
-
-For example, a reported accuracy of **91.2%** and a measured fraction of **0.912** agree after unit conversion. If the program exits because a required option is missing, the judge records the failure separately. A failed launch tells us nothing about the accuracy of the model.
-
-## Stage 2 · Sandbox runner and judge
-
-[Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) contributed the runner, deterministic judge and verification workflow as Member B.
-
-| Review area | Where to start |
-| --- | --- |
-| Checkout, environment detection and container execution | [Claim runner](src/mesh/runner/claim_runner.py) · [Sandbox](src/mesh/runner/sandbox.py) |
-| Metrics, units, tolerances and failure reasons | [Judge](src/mesh/judge) · [Classifier tests](tests/stage2/test_judge_classifier.py) |
-| Isolation and resource limits | [Docker test cases](tests/security/test_sandbox_redteam_docker.py) · [Verification script](docker/vm/mesh-vm.sh) |
-
-See the [Stage 2 contribution record](CONTRIBUTORS.md#stage-2-contributions) for the original commits and [verification guide](docs/stage2.md) for setup and testing.
+| Safe checkout, env detection, cache, container execution | [`checkout.py`](src/mesh/runner/checkout.py) · [`envdetect.py`](src/mesh/runner/envdetect.py) · [`cache.py`](src/mesh/runner/cache.py) · [`sandbox.py`](src/mesh/runner/sandbox.py) · [`claim_runner.py`](src/mesh/runner/claim_runner.py) |
+| Metric parsers, unit normalization, tolerance, classifier | [`parsers.py`](src/mesh/judge/parsers.py) · [`units.py`](src/mesh/judge/units.py) · [`tolerance.py`](src/mesh/judge/tolerance.py) · [`classifier.py`](src/mesh/judge/classifier.py) |
+| Container images, allowlist proxy, VM automation | [`docker/`](docker) · [`mesh-vm.sh`](docker/vm/mesh-vm.sh) · [`test-dry-run.sh`](docker/vm/test-dry-run.sh) |
+| Security containment, mutations, Stage 2 tests | [`tests/stage2/`](tests/stage2) · [`tests/security/`](tests/security) · [`benchmark/mutations/`](benchmark/mutations) · [`fixtures/repos/`](fixtures/repos) |
+| Detailed contribution & verification records | [Stage 2 contribution record](docs/contributions/arnab-patra.md) · [Verification ledger](docs/verification/stage2-member-b.md) · [Stage 2 guide](docs/stage2.md) |

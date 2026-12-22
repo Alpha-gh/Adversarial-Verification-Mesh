@@ -1,3 +1,6 @@
+# Stage 2 · Benchmark mutation injector · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Mutation injector: private dataset stub expecting UNVERIFIABLE_NO_ARTIFACTS / PRIVATE_DATA."""
 
 from __future__ import annotations

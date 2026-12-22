@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Tests verifying Stage 2 fixture repos with checkout and envdetect."""
 
 from __future__ import annotations

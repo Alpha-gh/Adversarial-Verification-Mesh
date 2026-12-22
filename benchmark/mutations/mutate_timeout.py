@@ -1,3 +1,6 @@
+# Stage 2 · Benchmark mutation injector · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Mutation injector: exceed configured wall-clock timeout cap."""
 
 from __future__ import annotations

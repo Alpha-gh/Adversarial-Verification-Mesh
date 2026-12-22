@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Docker-daemon integration tests for the Stage 2 sandbox (skipped when Docker is absent)."""
 
 from __future__ import annotations

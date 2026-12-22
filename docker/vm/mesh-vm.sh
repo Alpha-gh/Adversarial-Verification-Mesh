@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Stage 2 · Docker verification automation · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
 # Supervised VirtualBox VM automation for Mesh Stage 2 real-Docker verification.
 # Supports: check | setup | build | smoke | test | report | help
 

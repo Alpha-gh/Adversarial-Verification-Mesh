@@ -1,3 +1,6 @@
+# Stage 2 · Security & mutation tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Pytest configuration and Docker cleanup helpers for Stage 2 security tests."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Opt-in live Docker + egress proxy integration test for Phase A dependency install.
 
 Not executed by default CI or the offline 14-test Docker VM suite. To run manually

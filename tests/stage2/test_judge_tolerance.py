@@ -1,3 +1,6 @@
+# Stage 2 · Sandbox & judge tests · Member B
+# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+
 """Unit and Hypothesis property tests for the Stage 2 tolerance engine."""
 
 from __future__ import annotations

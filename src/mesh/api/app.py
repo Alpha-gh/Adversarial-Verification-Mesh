@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from fastapi import APIRouter, FastAPI, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, Header, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mesh.api.errors import (
@@ -20,15 +22,26 @@ from mesh.api.errors import (
 )
 from mesh.contracts import VerdictKind
 from mesh.orchestrator import (
+    EVAL_REPORT_FILENAME,
+    OVERLAY_VERDICT_FILENAME,
+    BinaryRepoFileError,
+    InvalidRepoPathError,
     JobRecord,
     JobState,
     MeshSettings,
     Orchestrator,
     OverlayRecord,
+    OverlayValidationError,
+    build_source_tables,
+    load_benchmark_response,
     load_settings,
+    parse_overlay_yaml,
+    read_repo_file_preview,
     read_run_events,
     read_status_events,
     read_trace_events,
+    redact_env_map,
+    validate_repo_relative_path,
 )
 
 API_VERSION = "0.1.0"
@@ -127,11 +140,63 @@ class OverlayStatusResponse(BaseModel):
     overlay_hash: str
     state: str
     verdict_path: str | None
+    original_verdict_ref: str
+    new_verdict_ref: str | None
+    extra_flags: list[str]
+    dep_pins: list[str]
+    env_vars: dict[str, str]
     submitted_by: str
     decided_by: str | None
     decision_reason: str | None
     created_at: str
     updated_at: str
+
+
+class SourceTableCellResponse(BaseModel):
+    row: int
+    col: int
+    text: str
+    is_bold: bool = False
+    claim_id: str | None = None
+
+
+class SourceTableGridResponse(BaseModel):
+    table_id: str
+    label: str
+    caption: str
+    column_headers: list[str]
+    row_headers: list[str]
+    cells: list[SourceTableCellResponse]
+
+
+class SourceTablesResponse(BaseModel):
+    job_id: str
+    tables: list[SourceTableGridResponse]
+
+
+class RepoFilePreviewResponse(BaseModel):
+    job_id: str
+    path: str
+    commit: str
+    repo_url: str
+    content: str
+    truncated: bool
+
+
+class BenchmarkMetricsResponse(BaseModel):
+    true_mismatch_recall: float | Literal["n/a"]
+    false_alarm_rate: float | Literal["n/a"]
+    build_recovery_rate: float | Literal["n/a"]
+    mean_cost_usd: float | Literal["n/a"]
+    mean_runtime_s: float | Literal["n/a"]
+
+
+class BenchmarkResponse(BaseModel):
+    metrics: BenchmarkMetricsResponse | None
+    confusion_matrix: dict[str, dict[str, int]] | None
+    cases: list[dict[str, Any]]
+    ran_at: str | None
+    is_demo: bool
 
 
 class JobOverlaysResponse(BaseModel):
@@ -147,6 +212,25 @@ class JobEventsResponse(BaseModel):
 
 
 def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
+    extra_flags: list[str] = []
+    dep_pins: list[str] = []
+    env_vars: dict[str, str] = {}
+    overlay_file = Path(record.overlay_path)
+    if overlay_file.is_file():
+        try:
+            spec = parse_overlay_yaml(overlay_file.read_bytes().decode("utf-8"))
+            extra_flags = list(spec.extra_flags)
+            dep_pins = list(spec.dependency_pins)
+            env_vars = redact_env_map(spec.env)
+        except (OSError, UnicodeDecodeError, OverlayValidationError):
+            pass
+
+    original_ref = f"verdicts.json#{record.claim_id}"
+    new_ref = (
+        f"overlays/{record.overlay_id}/{OVERLAY_VERDICT_FILENAME}#{record.claim_id}"
+        if record.verdict_path
+        else None
+    )
     return OverlayStatusResponse(
         overlay_id=record.overlay_id,
         job_id=record.job_id,
@@ -154,6 +238,11 @@ def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
         overlay_hash=record.overlay_hash,
         state=record.state,
         verdict_path=record.verdict_path,
+        original_verdict_ref=original_ref,
+        new_verdict_ref=new_ref,
+        extra_flags=extra_flags,
+        dep_pins=dep_pins,
+        env_vars=env_vars,
         submitted_by=record.submitted_by,
         decided_by=record.decided_by,
         decision_reason=record.decision_reason,
@@ -493,7 +582,105 @@ def create_app(
                 ApiErrorCode.BAD_STATE,
                 f"Verdicts not available yet for job {job_id} (state={job.state})",
             )
-        return verdicts_data
+        overlay_verdicts: list[dict[str, Any]] = []
+        for rec in sorted(orch.store.list_overlays(job_id), key=lambda o: o.overlay_id):
+            if not rec.verdict_path:
+                continue
+            ov_path = Path(rec.verdict_path)
+            ov_data = _read_json_file_if_present(ov_path)
+            if ov_data is None:
+                continue
+            overlay_verdicts.append(
+                {
+                    "overlay_id": rec.overlay_id,
+                    "claim_id": rec.claim_id,
+                    "state": rec.state,
+                    "verdict_path": rec.verdict_path,
+                    "verdict": ov_data,
+                }
+            )
+        payload = dict(verdicts_data)
+        payload["overlay_verdicts"] = overlay_verdicts
+        return payload
+
+    @router.get("/jobs/{job_id}/source/pdf")
+    def get_job_source_pdf(job_id: str) -> FileResponse:
+        job = _require_job_or_404(orch, job_id)
+        input_dir = job.artifacts.input_dir
+        pdfs = sorted(input_dir.glob("*.pdf")) if input_dir.is_dir() else []
+        if not pdfs:
+            raise ApiError(
+                "NOT_FOUND",
+                f"No stored PDF available for job {job_id}.",
+                status_code=404,
+            )
+        pdf_path = pdfs[0]
+        return FileResponse(
+            path=pdf_path,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{pdf_path.name}"'},
+        )
+
+    @router.get("/jobs/{job_id}/source/tables", response_model=SourceTablesResponse)
+    def get_job_source_tables(job_id: str) -> SourceTablesResponse:
+        job = _require_job_or_404(orch, job_id)
+        claims_data = _read_json_file_if_present(job.artifacts.claims_path)
+        if claims_data is None:
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Source tables not available yet for job {job_id} (state={job.state})",
+            )
+        tables = build_source_tables(job.artifacts.source_tables_path, claims_data)
+        return SourceTablesResponse(
+            job_id=job_id,
+            tables=[SourceTableGridResponse.model_validate(t) for t in tables],
+        )
+
+    @router.get("/jobs/{job_id}/repo/file", response_model=RepoFilePreviewResponse)
+    def get_job_repo_file(
+        job_id: str,
+        path: str = Query(..., min_length=1),
+    ) -> RepoFilePreviewResponse:
+        job = _require_job_or_404(orch, job_id)
+        try:
+            validate_repo_relative_path(path)
+        except InvalidRepoPathError as exc:
+            raise ApiError("INVALID_PATH", str(exc), status_code=400) from exc
+
+        claims_data = _read_json_file_if_present(job.artifacts.claims_path)
+        if claims_data is None:
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Repository info not available yet for job {job_id} (state={job.state})",
+            )
+        repo_data = claims_data.get("repo")
+        if not isinstance(repo_data, dict) or not repo_data.get("url"):
+            raise ApiError(
+                ApiErrorCode.NO_REPO,
+                f"Job {job_id} has no associated public repository.",
+            )
+
+        try:
+            rel_posix, content, truncated = read_repo_file_preview(
+                job.artifacts.repo_checkout_dir,
+                path,
+                max_bytes=orch.settings.api.max_repo_file_bytes,
+            )
+        except InvalidRepoPathError as exc:
+            raise ApiError("INVALID_PATH", str(exc), status_code=400) from exc
+        except BinaryRepoFileError as exc:
+            raise ApiError("BINARY_FILE", str(exc), status_code=415) from exc
+        except FileNotFoundError as exc:
+            raise ApiError("FILE_NOT_FOUND", str(exc), status_code=404) from exc
+
+        return RepoFilePreviewResponse(
+            job_id=job_id,
+            path=rel_posix,
+            commit=str(repo_data.get("commit", "")),
+            repo_url=str(repo_data.get("url", "")),
+            content=content,
+            truncated=truncated,
+        )
 
     @router.post("/jobs/{job_id}/approve", response_model=JobStatusResponse)
     def approve_job_endpoint(job_id: str, request: ApproveJobRequest) -> JobStatusResponse:
@@ -531,6 +718,81 @@ def create_app(
         job = _require_job_or_404(orch, job_id)
         events = read_run_events(job.artifacts.events_path, since_seq=since_seq)
         return JobEventsResponse(job_id=job_id, since_seq=since_seq, events=events)
+
+    @router.get("/jobs/{job_id}/events/stream")
+    async def stream_job_events(
+        job_id: str,
+        request: Request,
+        since_seq: int | None = Query(default=None, ge=0),
+        follow: bool = Query(default=False),
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    ) -> StreamingResponse:
+        job = _require_job_or_404(orch, job_id)
+
+        cursor = since_seq
+        if last_event_id is not None and last_event_id.strip():
+            try:
+                parsed_last = int(last_event_id.strip())
+            except ValueError as exc:
+                raise ApiError(
+                    "BAD_REQUEST",
+                    f"Invalid Last-Event-ID header: {last_event_id!r}",
+                    status_code=400,
+                ) from exc
+            if parsed_last < 0:
+                raise ApiError(
+                    "BAD_REQUEST",
+                    "Last-Event-ID header must be non-negative.",
+                    status_code=400,
+                )
+            cursor = parsed_last
+
+        terminal_states = {JobState.REPORTED.value, JobState.FAILED.value, JobState.CANCELLED.value}
+
+        async def _event_generator() -> Any:
+            current_cursor = cursor
+            polls = 0
+            while True:
+                events = read_run_events(job.artifacts.events_path, since_seq=current_cursor)
+                for event in events:
+                    seq = event.get("seq")
+                    if isinstance(seq, int):
+                        current_cursor = seq
+                    ev_type = str(event.get("type", "message"))
+                    data_json = json.dumps(event, sort_keys=True)
+                    yield f"id: {seq}\nevent: {ev_type}\ndata: {data_json}\n\n"
+
+                if not follow:
+                    break
+                if await request.is_disconnected():
+                    break
+                latest = orch.store.get_job(job_id)
+                if latest is None or latest.state in terminal_states:
+                    break
+                polls += 1
+                if polls >= 60:
+                    break
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @router.get("/benchmark", response_model=BenchmarkResponse)
+    def get_benchmark() -> BenchmarkResponse:
+        report_path = (
+            orch.settings.api.benchmark_report_path
+            if orch.settings.api.benchmark_report_path is not None
+            else orch.settings.runs_dir / "eval" / EVAL_REPORT_FILENAME
+        )
+        payload = load_benchmark_response(report_path)
+        return BenchmarkResponse.model_validate(payload)
 
     @router.get("/jobs/{job_id}/report")
     def get_report(

@@ -120,6 +120,34 @@
       "additionalProperties": false,
       "description": "Exact table cell reference inside the source paper.",
       "properties": {
+        "bbox": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
         "cell_text": {
           "title": "Cell Text",
           "type": "string"
@@ -131,6 +159,19 @@
         "column_label": {
           "title": "Column Label",
           "type": "string"
+        },
+        "page_number": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Number"
         },
         "row_label": {
           "title": "Row Label",

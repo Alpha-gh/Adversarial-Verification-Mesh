@@ -255,7 +255,8 @@ All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_
 | `type` | Emitted By | Exact `payload` Keys & Values |
 | --- | --- | --- |
 | `claim_started` | `run_in_sandbox` | `{"argv": list[str]}` |
-| `phase_started` | `run_in_sandbox` | `{"phase": "A_install", "network": "allowlist"}`, `{"phase": "A_install", "network": "cache", "cache_hit": True}`, or `{"phase": "B_run", "network": "none"}` |
+| `phase_started` | `run_in_sandbox` | `{"phase": "A_install", "network": "allowlist"}`, `{"phase": "A_install", "network": "none"}` *(on cache hit)*, or `{"phase": "B_run", "network": "none"}` |
+| `log_line` | `run_in_sandbox` | `{"stream": "stdout", "line": "[phase_a] cache hit <cache_key>; skipped proxy install/prefetch"}` *(on cache hit)* |
 | `resource_sample` | `run_in_sandbox` | `{"cpu_pct": float, "mem_mb": float, "elapsed_s": float, "timeout_s": float}` |
 | `verdict_ready` | `SandboxClaimRunner` | `{"verdict": str, "reason_code": str}` |
 
@@ -281,7 +282,7 @@ All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_
 8. Dependency install failure (`phase == "A_install"` non-zero exit or resolver error) -> `BUILD_FAILED` / `DEP_INSTALL_FAILED`
 9. Entrypoint not found (`exit_code == 127`, `can't open file`, `command not found`, or `No such file or directory` without a Python traceback) -> `BUILD_FAILED` / `ENTRYPOINT_NOT_FOUND`
 10. Any other non-zero exit or Python traceback -> `BUILD_FAILED` / `RUNTIME_ERROR`
-11. `exit_code == 0` with `metric_parsed=False` (including regex timeout) -> `UNVERIFIABLE_NO_ARTIFACTS` / `METRIC_NOT_FOUND`
+11. `exit_code == 0` with `metric_parsed=False` (including regex timeout, invalid occurrence, or multiple matches under `occurrence="only"` producing `"ambiguous match"`) -> `UNVERIFIABLE_NO_ARTIFACTS` / `METRIC_NOT_FOUND`
 
 ### Metric Evaluation (`mesh.judge.tolerance.evaluate_tolerance`)
 - Any run within tolerance (effective band `max(configured_tol, 0.5 * reported_resolution)`) -> `MATCH_WITHIN_TOLERANCE` / `IN_BAND` (or `EXACT` when `tolerance.value == 0.0`).

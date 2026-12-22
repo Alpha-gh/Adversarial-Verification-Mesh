@@ -2,7 +2,7 @@
 
 ## 1. Contributor Identity
 
-- **Role**: Member B — Primary Contributor, Stage 2
+- **Role**: Primary Contributor — Stage 2
 - **Responsibility**: Sandbox Runner and Deterministic Judge Lead
 - **Name**: Arnab Patra
 - **GitHub**: [@arnabbyte](https://github.com/arnabbyte)
@@ -159,7 +159,7 @@ All container configurations are gated by `validate_container_config()` prior to
 - **Benchmark Mutations & Toy Fixtures (`benchmark/mutations/`, `fixtures/repos/`)**:
   - Config & harness (`10` attributed files): [`config.yaml`](../../benchmark/mutations/config.yaml), [`common.py`](../../benchmark/mutations/common.py), [`run_all.py`](../../benchmark/mutations/run_all.py), [`mutate_control.py`](../../benchmark/mutations/mutate_control.py), [`mutate_table_number.py`](../../benchmark/mutations/mutate_table_number.py), [`mutate_dependency_pin.py`](../../benchmark/mutations/mutate_dependency_pin.py), [`mutate_flag_rename.py`](../../benchmark/mutations/mutate_flag_rename.py), [`mutate_seed_split.py`](../../benchmark/mutations/mutate_seed_split.py), [`mutate_private_dataset.py`](../../benchmark/mutations/mutate_private_dataset.py), [`mutate_timeout.py`](../../benchmark/mutations/mutate_timeout.py)
   - Toy repositories (`14` fixture directories, `28` attributed `eval.py` + `README.md` files under [`fixtures/repos/`](../../fixtures/repos/)): `toy_honest`, `toy_noreqs`, `toy_pyproject`, `toy_phase_a_proxy`, `toy_missing_flag`, `toy_private_dataset`, `toy_net_phase_b`, `toy_host_read`, `toy_fork_bomb`, `toy_infinite_loop`, `toy_stdout_flood`, `toy_ro_rootfs_write`, `toy_docker_socket`, `toy_oom_bomb`
-- **Documentation (`5` files)**: [`docs/stage2.md`](../stage2.md), [`docs/contributions/arnab-patra.md`](arnab-patra.md), [`docs/verification/stage2-member-b.md`](../verification/stage2-member-b.md), [`README.md`](../../README.md), [`CONTRIBUTORS.md`](../../CONTRIBUTORS.md)
+- **Documentation (`6` files)**: [`AUTHORS.md`](../../AUTHORS.md), [`docs/stage2.md`](../stage2.md), [`docs/contributions/arnab-patra.md`](arnab-patra.md), [`docs/verification/stage2-member-b.md`](../verification/stage2-member-b.md), [`README.md`](../../README.md), [`CONTRIBUTORS.md`](../../CONTRIBUTORS.md)
 
 ### Files Intentionally Excluded from Inline Header Comments
 
@@ -175,9 +175,9 @@ The `12` tracked files below are within Member B directories but intentionally c
 
 ---
 
-## 11. Complete Chronological Git Contribution History (`origin/main..c3eec0a`)
+## 11. Complete Chronological Git Contribution History (`origin/main..HEAD`)
 
-All `15` commits below after `origin/main` (`82f2734`) on `b/fix-docker` are authored and committed solely by `arnabbyte` (`10` functional engineering commits and `5` documentation/attribution commits):
+All `17` historical Stage 2 commits below through `03dd256` on `b/fix-docker` (plus subsequent pre-merge compatibility/documentation commits on top) are authored and committed solely by `arnabbyte`:
 
 | Hash | Kind | Author | Subject & Components |
 | --- | --- | --- | --- |
@@ -196,6 +196,10 @@ All `15` commits below after `origin/main` (`82f2734`) on `b/fix-docker` are aut
 | `059fcd7` | Functional | `arnabbyte` | `fix(stage2): resolve Squid allowlist conflicts and disable ICMP pinger for rootless Docker` (`allowlist.txt`, `squid.conf`, `test_sandbox.py`) |
 | `4662f4d` | Docs / Attribution | `arnabbyte` | `docs(stage2): document Arnab Patra's engineering contributions, authorship and verification evidence` (`arnab-patra.md`, `stage2-member-b.md`, scripts, mutations, test suites) |
 | `c3eec0a` | Docs / Attribution | `arnabbyte` | `docs(stage2): credit Arnab Patra (@arnabbyte) as primary Stage 2 contributor and link mesh-b` (standardized attribution headers across 51 files) |
+| `8180d88` | Docs / Attribution | `arnabbyte` | `docs(stage2): complete Arnab Patra's contribution attribution and engineering ownership documentation` (`config.yaml` & 14 `fixtures/repos/*` attribution, excluded files table) |
+| `03dd256` | Docs / Attribution | `arnabbyte` | `docs(stage2): feature Arnab Patra (@arnabbyte) in the README and link contributions to source and tests` (`AUTHORS.md`, `README.md`, `CONTRIBUTORS.md`) |
+
+Subsequent pre-merge integration compatibility commits on top of `03dd256` update `sandbox.py` cache-hit events (`PhaseStartedPayload` `network="none"` + `log_line`), implement `OutputSpec.occurrence` (`only`/`first`/`last`) across `parsers.py` & `claim_runner.py`, apply `ruff format` to Stage 2 files, generalize `test_sandbox_static.py` host-mount sample path, and refresh documentation (`git log --oneline origin/main..HEAD` lists all commits).
 
 ---
 
@@ -209,8 +213,8 @@ All `15` commits below after `origin/main` (`82f2734`) on `b/fix-docker` are aut
 - **Deviation in live environment**: Live Docker verification ran on native persistent Ubuntu 24.04.5 on HP Victus rather than the originally specified VirtualBox VM.
 
 ### Pending Work & Teammate Dependencies
-1. **Member A (Stage 1)**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file expectation; deliver `mesh.extractor` / `mesh.ingest` to supply real extracted `ClaimsFile` payloads.
-2. **Member C (Platform & Integration)**: Wire `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` into `mesh.orchestrator` and `mesh.eval.harness.run_evaluation` (and optionally add `.mesh-cache/` to `.gitignore`).
+1. **Member A (Stage 1)**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file expectation (`src/mesh/extractor` and `src/mesh/ingest` are merged on `origin/main`).
+2. **Member C (Platform & Integration)**: Wire `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` into `mesh.eval.harness.run_evaluation` (`src/mesh/orchestrator/engine.py` already calls `configure_job` on `origin/main`) and optionally add `.mesh-cache/` to `.gitignore`.
 3. **5-Repository Public Pilot & Live Mutation Evaluation**: Run the 5-repository pilot plan and live mutated pilot benchmark documented in [`docs/stage2.md`](../stage2.md#12-benchmark-mutations--five-repository-pilot-verification-plan) inside a rootless Docker environment after integration.
 
 ---

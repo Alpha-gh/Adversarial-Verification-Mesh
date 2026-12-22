@@ -172,7 +172,7 @@ def _is_cell_text_grounded(claim: Claim) -> bool:
 
 def load_gold_file(path: Path) -> GoldPaperFile:
     """Load and validate a single per-paper gold claims JSON file."""
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_bytes().decode("utf-8"))
     if not isinstance(raw, dict):
         msg = f"Gold file {path} must contain a JSON object."
         raise ValueError(msg)
@@ -244,7 +244,7 @@ def load_claims_dir(claims_dir: Path) -> dict[str, ClaimsFile]:
         if path.name == "dropped.json":
             continue
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_bytes().decode("utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
         if not isinstance(raw, dict) or "paper" not in raw or "claims" not in raw:
@@ -455,7 +455,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(format_score_report(report))
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
+        args.json_out.write_bytes((json.dumps(report.to_dict(), indent=2) + "\n").encode("utf-8"))
     if args.strict_ungrounded and not report.ungrounded_ok:
         return 1
     return 0

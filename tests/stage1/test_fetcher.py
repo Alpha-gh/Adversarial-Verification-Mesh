@@ -213,3 +213,41 @@ def test_rejects_unsafe_xml_entity_declaration(tmp_path: Path) -> None:
     )
     with pytest.raises(FetchError):
         fetcher.fetch("2401.01234v2")
+
+
+def test_fetch_latex_cache_preserves_mixed_newlines_byte_for_byte(tmp_path: Path) -> None:
+    xml_bytes = (DATA_DIR / "sample_metadata.xml").read_bytes()
+    mixed_tex_bytes = (
+        b"\\documentclass{article}\r\n"
+        b"\\begin{document}\n"
+        b"Line with CRLF\r\n"
+        b"Line with LF\n"
+        b"\\end{document}\r\n"
+    )
+    tar_bytes = _make_tar_gz({"sub/main.tex": mixed_tex_bytes})
+    clock = FakeClock()
+
+    def fake_get(url: str) -> HttpResponse:
+        if "export.arxiv.org/api/query" in url:
+            return HttpResponse(status_code=200, body=xml_bytes, content_type="application/xml")
+        if "/e-print/" in url:
+            return HttpResponse(status_code=200, body=tar_bytes, content_type="application/x-tar")
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    fetcher = ArxivFetcher(
+        tmp_path / "cache",
+        http_get=fake_get,
+        time_fn=clock.time,
+        sleep_fn=clock.sleep,
+    )
+
+    first = fetcher.fetch("https://arxiv.org/abs/2401.01234v2")
+    second = fetcher.fetch("2401.01234v2")
+
+    assert second.from_cache is True
+    assert list(first.tex_files.keys()) == ["sub/main.tex"]
+    assert second.tex_files == first.tex_files
+    assert second.tex_files["sub/main.tex"].encode("utf-8") == mixed_tex_bytes
+
+    cached_tex_path = first.cache_dir / "tex" / "sub" / "main.tex"
+    assert cached_tex_path.read_bytes() == mixed_tex_bytes

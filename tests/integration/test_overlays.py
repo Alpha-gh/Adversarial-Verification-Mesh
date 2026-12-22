@@ -308,20 +308,20 @@ def test_api_overlay_endpoints_yaml_only(tmp_path: Path) -> None:
 
     # Reject multipart file uploads and JSON content types with 415.
     multipart_resp = client.post(
-        f"/jobs/{job_id}/overlays",
+        f"/api/jobs/{job_id}/overlays",
         files={"file": ("overlay.yaml", raw_yaml.encode("utf-8"), "application/yaml")},
     )
     assert multipart_resp.status_code == 415
 
     json_resp = client.post(
-        f"/jobs/{job_id}/overlays",
+        f"/api/jobs/{job_id}/overlays",
         json={"claim_id": CLAIM_ID, "extra_flags": ["--device", "cpu"]},
     )
     assert json_resp.status_code == 415
 
     # Accept YAML body.
     created = client.post(
-        f"/jobs/{job_id}/overlays",
+        f"/api/jobs/{job_id}/overlays",
         content=raw_yaml.encode("utf-8"),
         headers={"Content-Type": "application/yaml"},
     )
@@ -332,14 +332,14 @@ def test_api_overlay_endpoints_yaml_only(tmp_path: Path) -> None:
     # Reject multipart on approve/reject endpoints too.
     assert (
         client.post(
-            f"/overlays/{ovl_id}/approve",
+            f"/api/overlays/{ovl_id}/approve",
             files={"file": ("a.yaml", b"actor: x\n", "application/yaml")},
         ).status_code
         == 415
     )
 
     approved = client.post(
-        f"/overlays/{ovl_id}/approve",
+        f"/api/overlays/{ovl_id}/approve",
         content=b"actor: api-maint\n",
         headers={"Content-Type": "text/yaml"},
     )
@@ -348,7 +348,7 @@ def test_api_overlay_endpoints_yaml_only(tmp_path: Path) -> None:
 
     # Submit a second overlay and reject it.
     created2 = client.post(
-        f"/jobs/{job_id}/overlays",
+        f"/api/jobs/{job_id}/overlays",
         content=raw_yaml.encode("utf-8"),
         headers={"Content-Type": "application/x-yaml"},
     )
@@ -357,7 +357,7 @@ def test_api_overlay_endpoints_yaml_only(tmp_path: Path) -> None:
     calls_before = len(spy_run.calls)
 
     rejected = client.post(
-        f"/overlays/{ovl_id_2}/reject",
+        f"/api/overlays/{ovl_id_2}/reject",
         content=b"actor: api-maint\nreason: no longer needed\n",
         headers={"Content-Type": "application/yaml"},
     )
@@ -365,7 +365,7 @@ def test_api_overlay_endpoints_yaml_only(tmp_path: Path) -> None:
     assert rejected.json()["state"] == "REJECTED"
     assert len(spy_run.calls) == calls_before
 
-    listed = client.get(f"/jobs/{job_id}/overlays")
+    listed = client.get(f"/api/jobs/{job_id}/overlays")
     assert listed.status_code == 200
     assert len(listed.json()["overlays"]) == 2
     assert len(listed.json()["status_log"]) >= 6

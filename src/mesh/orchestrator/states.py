@@ -19,16 +19,20 @@ class JobState(StrEnum):
     JUDGED = "JUDGED"
     REPORTED = "REPORTED"
     FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
 
 
 ALLOWED_TRANSITIONS: dict[JobState, frozenset[JobState]] = {
-    JobState.QUEUED: frozenset({JobState.EXTRACTING, JobState.FAILED}),
-    JobState.EXTRACTING: frozenset({JobState.AWAITING_APPROVAL, JobState.FAILED}),
-    JobState.AWAITING_APPROVAL: frozenset({JobState.RUNNING, JobState.FAILED}),
-    JobState.RUNNING: frozenset({JobState.JUDGED, JobState.FAILED}),
-    JobState.JUDGED: frozenset({JobState.REPORTED, JobState.FAILED}),
+    JobState.QUEUED: frozenset({JobState.EXTRACTING, JobState.FAILED, JobState.CANCELLED}),
+    JobState.EXTRACTING: frozenset(
+        {JobState.AWAITING_APPROVAL, JobState.FAILED, JobState.CANCELLED}
+    ),
+    JobState.AWAITING_APPROVAL: frozenset({JobState.RUNNING, JobState.FAILED, JobState.CANCELLED}),
+    JobState.RUNNING: frozenset({JobState.JUDGED, JobState.FAILED, JobState.CANCELLED}),
+    JobState.JUDGED: frozenset({JobState.REPORTED, JobState.FAILED, JobState.CANCELLED}),
     JobState.REPORTED: frozenset(),
     JobState.FAILED: frozenset(),
+    JobState.CANCELLED: frozenset(),
 }
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (

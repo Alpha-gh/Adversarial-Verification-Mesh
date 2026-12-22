@@ -229,15 +229,25 @@ class Orchestrator:
             self._fail(job_id, "MAX_WALL_TIME_EXCEEDED", msg)
             raise BudgetExceededError("MAX_WALL_TIME_EXCEEDED", msg)
 
-    def create_job(self, arxiv_url: str, *, job_id: str | None = None) -> JobRecord:
-        """Validate the arXiv URL before creating a QUEUED job and artifact layout."""
+    def create_job(
+        self,
+        arxiv_url: str,
+        *,
+        job_id: str | None = None,
+        repo_url: str | None = None,
+        confirm_public: bool = False,
+    ) -> JobRecord:
+        """Validate the arXiv URL (and optional repo URL) before creating a QUEUED job."""
         canonical_url = validate_arxiv_url(arxiv_url)
+        validated_repo_url = validate_github_repo_url(repo_url) if repo_url is not None else None
         arxiv_id = extract_arxiv_id(canonical_url)
         return self.store.create_job(
             arxiv_url=canonical_url,
             arxiv_id=arxiv_id,
             runs_dir=self.settings.runs_dir,
             job_id=job_id,
+            repo_url=validated_repo_url,
+            confirm_public=confirm_public,
         )
 
     def create_job_from_pdf(
@@ -386,9 +396,23 @@ class Orchestrator:
         )
         return claims_file
 
-    def approve_job(self, job_id: str, *, approved_by: str = "cli") -> JobRecord:
+    def approve_job(
+        self,
+        job_id: str,
+        *,
+        approved_by: str = "cli",
+        selected_claim_ids: list[str] | None = None,
+    ) -> JobRecord:
         """Record explicit execution approval on an AWAITING_APPROVAL job."""
-        return self.store.record_approval(job_id, approved_by=approved_by)
+        return self.store.record_approval(
+            job_id,
+            approved_by=approved_by,
+            selected_claim_ids=selected_claim_ids,
+        )
+
+    def cancel_job(self, job_id: str, *, detail: str = "Job cancelled by user.") -> JobRecord:
+        """Transition an active or awaiting job to CANCELLED."""
+        return self.store.cancel_job(job_id, detail=detail)
 
     def run_job(self, job_id: str, *, execute: bool = False) -> VerdictsFile:
         """Execute Stage 2 (or resume if already RUNNING) and persist verdicts.json."""

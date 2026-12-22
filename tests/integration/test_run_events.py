@@ -172,16 +172,17 @@ def test_stub_job_writes_events_and_api_filters_since_seq(tmp_path: Path) -> Non
     assert all({"seq", "ts", "type", "claim_id", "payload"} <= set(e.keys()) for e in events)
 
     client = TestClient(create_app(settings, orchestrator=orch))
-    all_resp = client.get(f"/jobs/{job.job_id}/events")
+    all_resp = client.get(f"/api/jobs/{job.job_id}/events")
     assert all_resp.status_code == 200
     assert len(all_resp.json()["events"]) == 5
 
-    filtered = client.get(f"/jobs/{job.job_id}/events?since_seq=3")
+    filtered = client.get(f"/api/jobs/{job.job_id}/events?since_seq=3")
     assert filtered.status_code == 200
     assert [e["seq"] for e in filtered.json()["events"]] == [4, 5]
 
-    missing = client.get("/jobs/missing-id/events")
+    missing = client.get("/api/jobs/missing-id/events")
     assert missing.status_code == 404
+    assert missing.json()["code"] == "JOB_NOT_FOUND"
 
 
 def test_cli_mesh_events_prints_and_filters(tmp_path: Path) -> None:

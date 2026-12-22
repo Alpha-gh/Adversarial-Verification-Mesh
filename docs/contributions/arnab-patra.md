@@ -2,10 +2,11 @@
 
 ## 1. Contributor Identity
 
-- **Primary contributor for Stage 2** — Arnab Patra
-- **Development repository** — [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
+- **Role**: Member B — Primary Contributor, Stage 2
+- **Responsibility**: Sandbox Runner and Deterministic Judge Lead
+- **Name**: Arnab Patra
 - **GitHub**: [@arnabbyte](https://github.com/arnabbyte)
-- **Project Role**: Member B — Stage 2 Sandbox Runner and Deterministic Judge Lead
+- **Development Repository**: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
 - **Working Branch**: `b/fix-docker`
 - **Governing Specification**: [`project_context.md`](../../project_context.md) · [`AGENTS.md`](../../AGENTS.md)
 
@@ -153,18 +154,30 @@ All container configurations are gated by `validate_container_config()` prior to
   - [`egress-proxy/Dockerfile`](../../docker/egress-proxy/Dockerfile), [`squid.conf`](../../docker/egress-proxy/squid.conf), [`allowlist.txt`](../../docker/egress-proxy/allowlist.txt) — Strict Phase A Squid allowlist proxy
   - [`vm/mesh-vm.sh`](../../docker/vm/mesh-vm.sh), [`vm/test-dry-run.sh`](../../docker/vm/test-dry-run.sh) — Supervised VM/Ubuntu Docker verification & dry-run self-test suite
 - **Stage 2 & Security Suites (`tests/stage2/`, `tests/security/`)**:
-  - Stage 2 tests (`15` Python modules including `conftest.py`, `test_checkout.py`, `test_envdetect.py`, `test_sandbox.py`, `test_sandbox_docker.py`, `test_dependency_cache.py`, `test_phase_a_proxy_docker.py`, `test_claim_runner.py`, `test_judge_*.py`, `test_fixtures.py`, `test_stage2_docker_mode.py`)
-  - Security tests (`7` Python modules including `conftest.py`, `test_mutations.py`, `test_private_data_classification.py`, `test_sandbox_redteam_docker.py`, `test_sandbox_static.py`, `test_security_docker_mode.py`)
+  - Stage 2 tests (`14` Python modules): [`conftest.py`](../../tests/stage2/conftest.py), [`test_checkout.py`](../../tests/stage2/test_checkout.py), [`test_envdetect.py`](../../tests/stage2/test_envdetect.py), [`test_fixtures.py`](../../tests/stage2/test_fixtures.py), [`test_dependency_cache.py`](../../tests/stage2/test_dependency_cache.py), [`test_sandbox.py`](../../tests/stage2/test_sandbox.py), [`test_sandbox_docker.py`](../../tests/stage2/test_sandbox_docker.py), [`test_phase_a_proxy_docker.py`](../../tests/stage2/test_phase_a_proxy_docker.py), [`test_stage2_docker_mode.py`](../../tests/stage2/test_stage2_docker_mode.py), [`test_claim_runner.py`](../../tests/stage2/test_claim_runner.py), [`test_judge_parsers.py`](../../tests/stage2/test_judge_parsers.py), [`test_judge_units.py`](../../tests/stage2/test_judge_units.py), [`test_judge_tolerance.py`](../../tests/stage2/test_judge_tolerance.py), [`test_judge_classifier.py`](../../tests/stage2/test_judge_classifier.py)
+  - Security tests (`6` Python modules): [`conftest.py`](../../tests/security/conftest.py), [`test_mutations.py`](../../tests/security/test_mutations.py), [`test_private_data_classification.py`](../../tests/security/test_private_data_classification.py), [`test_sandbox_redteam_docker.py`](../../tests/security/test_sandbox_redteam_docker.py), [`test_sandbox_static.py`](../../tests/security/test_sandbox_static.py), [`test_security_docker_mode.py`](../../tests/security/test_security_docker_mode.py)
 - **Benchmark Mutations & Toy Fixtures (`benchmark/mutations/`, `fixtures/repos/`)**:
-  - Config & harness: [`config.yaml`](../../benchmark/mutations/config.yaml), [`common.py`](../../benchmark/mutations/common.py), [`run_all.py`](../../benchmark/mutations/run_all.py), plus 7 `mutate_*.py` injectors covering 8 deterministic scenarios
-  - Toy repositories (`12` fixtures): `toy_honest`, `toy_noreqs`, `toy_pyproject`, `toy_phase_a_proxy`, `toy_missing_flag`, `toy_private_dataset`, `toy_net_phase_b`, `toy_host_read`, `toy_fork_bomb`, `toy_infinite_loop`, `toy_stdout_flood`, `toy_ro_rootfs_write`, `toy_docker_socket`, `toy_oom_bomb` (14 fixture directories under [`fixtures/repos/`](../../fixtures/repos/))
-- **Documentation**: [`docs/stage2.md`](../stage2.md), [`docs/contributions/arnab-patra.md`](arnab-patra.md), [`docs/verification/stage2-member-b.md`](../verification/stage2-member-b.md), [`README.md`](../../README.md), [`CONTRIBUTORS.md`](../../CONTRIBUTORS.md)
+  - Config & harness (`10` attributed files): [`config.yaml`](../../benchmark/mutations/config.yaml), [`common.py`](../../benchmark/mutations/common.py), [`run_all.py`](../../benchmark/mutations/run_all.py), [`mutate_control.py`](../../benchmark/mutations/mutate_control.py), [`mutate_table_number.py`](../../benchmark/mutations/mutate_table_number.py), [`mutate_dependency_pin.py`](../../benchmark/mutations/mutate_dependency_pin.py), [`mutate_flag_rename.py`](../../benchmark/mutations/mutate_flag_rename.py), [`mutate_seed_split.py`](../../benchmark/mutations/mutate_seed_split.py), [`mutate_private_dataset.py`](../../benchmark/mutations/mutate_private_dataset.py), [`mutate_timeout.py`](../../benchmark/mutations/mutate_timeout.py)
+  - Toy repositories (`14` fixture directories, `28` attributed `eval.py` + `README.md` files under [`fixtures/repos/`](../../fixtures/repos/)): `toy_honest`, `toy_noreqs`, `toy_pyproject`, `toy_phase_a_proxy`, `toy_missing_flag`, `toy_private_dataset`, `toy_net_phase_b`, `toy_host_read`, `toy_fork_bomb`, `toy_infinite_loop`, `toy_stdout_flood`, `toy_ro_rootfs_write`, `toy_docker_socket`, `toy_oom_bomb`
+- **Documentation (`5` files)**: [`docs/stage2.md`](../stage2.md), [`docs/contributions/arnab-patra.md`](arnab-patra.md), [`docs/verification/stage2-member-b.md`](../verification/stage2-member-b.md), [`README.md`](../../README.md), [`CONTRIBUTORS.md`](../../CONTRIBUTORS.md)
+
+### Files Intentionally Excluded from Inline Header Comments
+
+The `12` tracked files below are within Member B directories but intentionally carry **no inline attribution headers** so machine parsers, cryptographic checksums, PEP 561 contracts, and directory placeholders remain untouched:
+
+| File | Reason for Exclusion |
+| --- | --- |
+| [`docker/egress-proxy/allowlist.txt`](../../docker/egress-proxy/allowlist.txt) | Direct Squid `dstdomain` ACL input; preserves exact live-verified SHA-256 (`b3fe6a97...`) and allowlist equality assertions |
+| [`docker/egress-proxy/squid.conf`](../../docker/egress-proxy/squid.conf) | Direct Squid 6.14 configuration; preserves exact live-verified SHA-256 (`0da86aef...`) |
+| `fixtures/repos/toy_honest/requirements.txt`, `fixtures/repos/toy_phase_a_proxy/requirements.txt`, `fixtures/repos/toy_pyproject/pyproject.toml` (`3` files) | Synthetic repository dependency manifests parsed by `envdetect.py`/`pip`/`mutate_dependency_pin.py` and hashed by `DependencyCache` |
+| `src/mesh/runner/py.typed`, `src/mesh/judge/py.typed` (`2` files) | PEP 561 empty marker files (must remain `0` bytes) |
+| `benchmark/mutations/.gitkeep`, `docker/.gitkeep`, `fixtures/repos/.gitkeep`, `tests/security/.gitkeep`, `tests/stage2/.gitkeep` (`5` files) | `0`-byte directory placeholders created in `origin/main` repository scaffold |
 
 ---
 
-## 11. Complete Chronological Git Contribution History (`origin/main..059fcd7`)
+## 11. Complete Chronological Git Contribution History (`origin/main..c3eec0a`)
 
-All 13 commits below on `b/fix-docker` are authored and committed solely by `arnabbyte`:
+All `15` commits below after `origin/main` (`82f2734`) on `b/fix-docker` are authored and committed solely by `arnabbyte` (`10` functional engineering commits and `5` documentation/attribution commits):
 
 | Hash | Kind | Author | Subject & Components |
 | --- | --- | --- | --- |
@@ -173,7 +186,7 @@ All 13 commits below on `b/fix-docker` are authored and committed solely by `arn
 | `a69a31d` | Functional | `arnabbyte` | `feat(judge): add parsers, unit normaliser, tolerance engine, and property tests` (`parsers.py`, `units.py`, `tolerance.py`, tests) |
 | `113a62f` | Functional | `arnabbyte` | `style(stage2): satisfy repo ruff and mypy settings` (lint/type cleanups across `runner`, `judge`, `tests/stage2`) |
 | `3f873c3` | Functional | `arnabbyte` | `feat(runner): add SandboxClaimRunner with verdict assembly and event sink` (`claim_runner.py`, `classifier.py`, `parsers.py`, tests) |
-| `6129519` | Functional | `arnabbyte` | `test(security): add red-team repos, mutation injectors and stage2 docs` (`benchmark/mutations/`, 11 fixtures, `tests/security/`, `docs/stage2.md`) |
+| `6129519` | Functional | `arnabbyte` | `test(security): add red-team repos, mutation injectors and stage2 docs` (`benchmark/mutations/`, 10 fixtures, `tests/security/`, `docs/stage2.md`) |
 | `656a21b` | Functional | `arnabbyte` | `fix(runner): harden Docker SDK streaming, timeout handling and integration tests` (SDK 7.2.0 fixes, strict mode, `test_sandbox_docker.py`, `docs/stage2.md`) |
 | `542a898` | Functional | `arnabbyte` | `fix(stage2): harden sandbox attachment and failure classification` (pre-start `attach`, socket/`MISSING_FLAG` classifier fixes) |
 | `ef83cd5` | Functional | `arnabbyte` | `chore(stage2): add Docker verification automation and documentation` (`mesh-vm.sh`, `test-dry-run.sh`, `docs/stage2.md`) |
@@ -181,6 +194,8 @@ All 13 commits below on `b/fix-docker` are authored and committed solely by `arn
 | `92d9647` | Docs / Attribution | `arnabbyte` | `docs(stage2): credit Arnab Patra (@arnabbyte) for Docker images and package modules` (Dockerfiles & `__init__.py` headers) |
 | `9b3b6a9` | Functional | `arnabbyte` | `feat(stage2): add reusable dependency cache and live proxy verification coverage` (`cache.py`, `sandbox.py`, `toy_phase_a_proxy`, tests, `docs/stage2.md`) |
 | `059fcd7` | Functional | `arnabbyte` | `fix(stage2): resolve Squid allowlist conflicts and disable ICMP pinger for rootless Docker` (`allowlist.txt`, `squid.conf`, `test_sandbox.py`) |
+| `4662f4d` | Docs / Attribution | `arnabbyte` | `docs(stage2): document Arnab Patra's engineering contributions, authorship and verification evidence` (`arnab-patra.md`, `stage2-member-b.md`, scripts, mutations, test suites) |
+| `c3eec0a` | Docs / Attribution | `arnabbyte` | `docs(stage2): credit Arnab Patra (@arnabbyte) as primary Stage 2 contributor and link mesh-b` (standardized attribution headers across 51 files) |
 
 ---
 

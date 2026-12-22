@@ -1,6 +1,6 @@
 # Stage 2 Verification Evidence Ledger (Member B)
 
-**Primary contributor for Stage 2** — [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
+**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · Development Repository: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
 
 This document records the verification evidence across two distinct environments (offline WSL development and live rootless Docker execution on Ubuntu) and separates verified results from remaining pending integration work.
 
@@ -17,7 +17,7 @@ This document records the verification evidence across two distinct environments
 
 ## 2. Offline Verification Results (Lenovo WSL)
 
-Executed on Lenovo WSL with the project Python 3.11 environment after incorporating all code, cache, and Squid configuration fixes through commit `059fcd7`:
+Executed on Lenovo WSL with the project Python 3.11 environment across all code, cache, Squid configuration, attribution, and documentation updates:
 
 | Check | Command | Outcome | Notes |
 | --- | --- | --- | --- |
@@ -28,6 +28,7 @@ Executed on Lenovo WSL with the project Python 3.11 environment after incorporat
 | Architecture boundary | `uv run lint-imports` | **1 kept, 0 broken** | `mesh.runner` and `mesh.judge` never import `mesh.llm` |
 | Schema export drift | `uv run python -m mesh.contracts.export_schema --check` | **Passed** | Frozen contracts v0.1 / v1.1 unchanged |
 | VM automation self-tests | `bash docker/vm/test-dry-run.sh` | **103 passed, 0 failed** | Dry-run, kernel parsing, JUnit check, redaction, cleanup checks |
+| Python AST / docstring invariance | Automated `ast.dump` & `ast.get_docstring` diff vs `HEAD` | **Passed (0 behavior changes)** | Confirms attribution edits added comments only |
 | Docker test inventory | `uv run pytest --collect-only -m docker -q tests/stage2 tests/security` | **14 collected (241 deselected)** | Exact 14-test offline-network Docker suite |
 | Live proxy test inventory | `uv run pytest --collect-only -m network -q` | **1 collected (345 deselected)** | Opt-in `test_live_phase_a_proxy_install_verdict_cleanup_and_cache` |
 

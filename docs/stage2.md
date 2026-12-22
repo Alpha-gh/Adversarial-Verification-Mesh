@@ -1,6 +1,6 @@
 # Stage 2 Documentation (Sandbox Runner, Judge, Red-Team & Mutations)
 
-**Primary contributor for Stage 2** — [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · [Contribution record](contributions/arnab-patra.md) · [Verification ledger](verification/stage2-member-b.md) · [Team contributors](../CONTRIBUTORS.md#stage-2-contributions--member-b)
+**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · [Contribution record](contributions/arnab-patra.md) · [Verification ledger](verification/stage2-member-b.md) · [Team contributors](../CONTRIBUTORS.md#stage-2-contributions--member-b)
 
 Stage 2 (`mesh.runner` and `mesh.judge`) executes pinned public repositories inside a hardened two-phase rootless Docker sandbox and evaluates extracted numeric claims deterministically with zero LLM calls.
 
@@ -496,3 +496,12 @@ Select 5 small/medium CPU-feasible public arXiv ML/CS repositories (no GPU-only 
 5. **Repo 5 (controlled failure / timeout / mutated pair)**: Apply the 8 seeded mutations on 1 pilot repo (`control`, `table_within`, `table_beyond`, `dep_pin_removed`, `flag_renamed`, `seed_split`, `private_dataset`, `timeout`) to verify end-to-end confusion matrix, traceback preservation, and zero Docker resource leaks.
 
 **Pilot exit criteria**: All 5 pilot runs + 8 mutated pilot checks complete cleanly in the isolated VM, zero `mesh.job_id` or `mesh-phase-b-*` Docker leftovers remain, Phase A proxy works for all declared dependencies, and host `cache_dir` shows measurable cache hits on repeat attempts without cross-project contamination.
+
+---
+
+## 13. Stage 2 Ownership & Attribution References
+
+- **Primary Contributor (Stage 2)**: [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) — Role: Member B (`Sandbox Runner and Deterministic Judge Lead`).
+- **Scope**: `src/mesh/runner/`, `src/mesh/judge/`, `docker/`, `tests/stage2/`, `tests/security/`, `benchmark/mutations/`, and `fixtures/repos/`.
+- **Full File Inventory & Design Record**: [docs/contributions/arnab-patra.md](contributions/arnab-patra.md) · [docs/verification/stage2-member-b.md](verification/stage2-member-b.md).
+- **Files Excluded from Inline Comments**: `docker/egress-proxy/allowlist.txt` and `docker/egress-proxy/squid.conf` (to preserve live-verified checksums and exact Squid ACL inputs), fixture manifests (`toy_honest/requirements.txt`, `toy_phase_a_proxy/requirements.txt`, `toy_pyproject/pyproject.toml`), `src/mesh/*/py.typed` PEP 561 markers, and `.gitkeep` placeholders.

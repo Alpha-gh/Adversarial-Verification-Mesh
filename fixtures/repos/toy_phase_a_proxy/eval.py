@@ -1,3 +1,8 @@
+# Stage 2 · Sandbox & security fixture · Member B
+# Primary Contributor (Stage 2): Arnab Patra (@arnabbyte)
+# GitHub: https://github.com/arnabbyte
+# Development Repository: https://github.com/arnabbyte/mesh-b
+
 """Deterministic fixture verifying Phase A proxy dependency install and offline Phase B."""
 
 from __future__ import annotations

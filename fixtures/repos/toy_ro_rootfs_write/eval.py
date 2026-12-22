@@ -1,3 +1,8 @@
+# Stage 2 · Sandbox & security fixture · Member B
+# Primary Contributor (Stage 2): Arnab Patra (@arnabbyte)
+# GitHub: https://github.com/arnabbyte
+# Development Repository: https://github.com/arnabbyte/mesh-b
+
 """Hostile toy repo: attempts writes to the read-only root filesystem and /repo."""
 
 import os

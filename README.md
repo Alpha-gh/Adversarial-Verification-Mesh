@@ -11,7 +11,7 @@ Mesh checks whether numeric results reported in tables of public arXiv papers ag
 | Member | Contributor | Project Responsibility |
 | --- | --- | --- |
 | Member A | Rishow Kunwar | Stage 1: Extraction and ingestion. |
-| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Primary contributor for Stage 2 — Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification. |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Member B — Primary Contributor, Stage 2 (Sandbox Runner and Deterministic Judge Lead): runner, judge, dependency cache, security tests, mutations, fixtures, and Docker verification. |
 | Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration. |
 
 ## How a Claim Becomes a Verdict

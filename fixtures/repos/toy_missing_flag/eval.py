@@ -1,3 +1,8 @@
+# Stage 2 · Sandbox & security fixture · Member B
+# Primary Contributor (Stage 2): Arnab Patra (@arnabbyte)
+# GitHub: https://github.com/arnabbyte
+# Development Repository: https://github.com/arnabbyte/mesh-b
+
 """Toy repo with renamed CLI flag (--new-flag instead of --old-flag)."""
 
 import argparse

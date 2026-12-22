@@ -7,16 +7,16 @@
 | Member | Contributor | Primary Scope & Responsibilities |
 | --- | --- | --- |
 | Member A | Rishow Kunwar | Stage 1: Extraction and ingestion (`src/mesh/llm`, `src/mesh/ingest`, `src/mesh/extractor`, `tests/stage1`, `benchmark/gold_claims`). |
-| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Primary contributor for Stage 2 — Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`). |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Member B — Primary Contributor, Stage 2 (Sandbox Runner and Deterministic Judge Lead): `src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`. |
 | Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration (`src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`, root configuration & CI). |
 
 ---
 
 ## Stage 2 Contributions — Member B
 
-**Primary contributor for Stage 2** — [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
+**Role**: Member B — Primary Contributor, Stage 2 (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · Development Repository: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
 
-Arnab’s contributions include the Stage 2 Sandbox Runner, Deterministic Judge, immutable Dependency Cache, Security Tests, Benchmark Mutations, and Docker Verification tooling.
+Arnab’s verified Stage 2 contributions encompass safe SHA-pinned repository checkout, static environment detection, two-phase rootless Docker execution, Squid egress allowlist proxy configuration, immutable dependency & artifact caching, pure-function deterministic judging (parsers, unit normalizer, tolerance engine, failure classifier), `SandboxClaimRunner`, 14 synthetic & red-team fixture repositories, static & Docker containment security tests, 8 deterministic benchmark mutation generators, rootless Docker verification automation, and technical documentation. Non-comment configuration/manifest artifacts (`docker/egress-proxy/allowlist.txt`, `docker/egress-proxy/squid.conf`, fixture manifests, `py.typed`, `.gitkeep`) remain unmodified to preserve checksums, PEP 561 invariants, and parser/test behavior, with ownership recorded below and in [docs/contributions/arnab-patra.md](docs/contributions/arnab-patra.md#10-file-by-file-contribution-inventory).
 
 - **Detailed contribution record**: [docs/contributions/arnab-patra.md](docs/contributions/arnab-patra.md)
 - **Verification evidence ledger**: [docs/verification/stage2-member-b.md](docs/verification/stage2-member-b.md)
@@ -24,7 +24,7 @@ Arnab’s contributions include the Stage 2 Sandbox Runner, Deterministic Judge,
 
 ### Chronological Stage 2 Commit History (`b/fix-docker`)
 
-All 13 commits below on branch `b/fix-docker` are authored and committed solely by `arnabbyte`. Functional engineering commits are distinguished from documentation and attribution commits:
+All 15 commits below after `origin/main` (`82f2734`) on branch `b/fix-docker` are authored and committed solely by `arnabbyte`. Functional engineering commits are distinguished from documentation and attribution commits:
 
 | Commit | Kind | Author | Summary & Affected Components |
 | --- | --- | --- | --- |
@@ -41,6 +41,8 @@ All 13 commits below on branch `b/fix-docker` are authored and committed solely 
 | `92d9647` | Docs / Attribution | `arnabbyte` | Attribution headers for Dockerfiles and `__init__.py` package modules |
 | `9b3b6a9` | Functional | `arnabbyte` | Content-addressed immutable `DependencyCache` (`cache.py`) with bounded streaming archival/restoration, LRU pruning, `CSV_CELL` boolean guards, and opt-in `toy_phase_a_proxy` live proxy test |
 | `059fcd7` | Functional | `arnabbyte` | Resolved Squid 6.14 overlapping `dstdomain` ACL conflicts (`allowlist.txt`), disabled ICMP pinger (`pinger_enable off`), and updated exact allowlist equality test (`test_sandbox.py`) |
+| `4662f4d` | Docs / Attribution | `arnabbyte` | Created dedicated contribution record (`docs/contributions/arnab-patra.md`), verification ledger (`docs/verification/stage2-member-b.md`), and attributed scripts, mutations, and test suites |
+| `c3eec0a` | Docs / Attribution | `arnabbyte` | Standardized Primary Contributor metadata across 51 Stage 2 files and linked `arnabbyte/mesh-b` |
 
 Reviewers inspecting a branch with this history can examine any commit directly via `git show <hash>`.
 

@@ -1,5 +1,6 @@
 # Stage 2 · Sandbox runner · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 """Stage 2 sandbox runner host-side utilities."""
 

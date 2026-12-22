@@ -1,6 +1,6 @@
 # Stage 2 Verification Evidence Ledger (Member B)
 
-**Contributor**: [Arnab Patra (`@arnabbyte`)](https://github.com/arnabbyte) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
+**Primary contributor for Stage 2** — [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
 
 This document records the verification evidence across two distinct environments (offline WSL development and live rootless Docker execution on Ubuntu) and separates verified results from remaining pending integration work.
 

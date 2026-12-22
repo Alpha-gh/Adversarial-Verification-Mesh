@@ -1,5 +1,6 @@
 # Stage 2 · Egress proxy image · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 FROM ubuntu:24.04
 

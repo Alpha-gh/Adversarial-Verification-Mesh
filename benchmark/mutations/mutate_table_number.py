@@ -1,5 +1,6 @@
 # Stage 2 · Benchmark mutation injector · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 """Mutation injector: shift reported table number within or beyond tolerance."""
 

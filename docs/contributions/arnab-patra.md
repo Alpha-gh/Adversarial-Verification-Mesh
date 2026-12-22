@@ -1,8 +1,9 @@
-# Stage 2 Contribution Record — Arnab Patra (`@arnabbyte`)
+# Arnab Patra — Engineering Contributions
 
 ## 1. Contributor Identity
 
-- **Name**: Arnab Patra
+- **Primary contributor for Stage 2** — Arnab Patra
+- **Development repository** — [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
 - **GitHub**: [@arnabbyte](https://github.com/arnabbyte)
 - **Project Role**: Member B — Stage 2 Sandbox Runner and Deterministic Judge Lead
 - **Working Branch**: `b/fix-docker`

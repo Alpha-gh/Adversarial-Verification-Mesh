@@ -1,5 +1,6 @@
 # Stage 2 · Benchmark mutation injector · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 """Run all configured Stage 2 benchmark mutation injectors deterministically."""
 

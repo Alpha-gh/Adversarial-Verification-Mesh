@@ -11,7 +11,7 @@ Mesh checks whether numeric results reported in tables of public arXiv papers ag
 | Member | Contributor | Project Responsibility |
 | --- | --- | --- |
 | Member A | Rishow Kunwar | Stage 1: Extraction and ingestion. |
-| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) | Stage 2: Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification. |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Primary contributor for Stage 2 — Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification. |
 | Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration. |
 
 ## How a Claim Becomes a Verdict
@@ -24,7 +24,9 @@ For example, a reported accuracy of **91.2%** and a measured fraction of **0.912
 
 ## Stage 2 · Sandbox Runner, Judge, Cache, and Verification
 
-[Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) is the primary contributor to the Stage 2 scope (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`) within the shared repository.
+**Primary contributor for Stage 2** — [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
+
+Stage 2 covers (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`) within the shared repository.
 
 | Review Area | Primary Entry Points |
 | --- | --- |

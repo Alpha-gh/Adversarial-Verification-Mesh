@@ -7,14 +7,16 @@
 | Member | Contributor | Primary Scope & Responsibilities |
 | --- | --- | --- |
 | Member A | Rishow Kunwar | Stage 1: Extraction and ingestion (`src/mesh/llm`, `src/mesh/ingest`, `src/mesh/extractor`, `tests/stage1`, `benchmark/gold_claims`). |
-| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) | Stage 2: Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`). |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Primary contributor for Stage 2 — Sandbox Runner, Deterministic Judge, Dependency Cache, Security Tests and Verification (`src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`). |
 | Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration (`src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`, root configuration & CI). |
 
 ---
 
 ## Stage 2 Contributions — Member B
 
-**Contributor**: Arnab Patra ([@arnabbyte](https://github.com/arnabbyte)) — Primary contributor to the Stage 2 Sandbox Runner, Deterministic Judge, immutable Dependency Cache, Security Tests, Benchmark Mutations, and Docker Verification tooling.
+**Primary contributor for Stage 2** — [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
+
+Arnab’s contributions include the Stage 2 Sandbox Runner, Deterministic Judge, immutable Dependency Cache, Security Tests, Benchmark Mutations, and Docker Verification tooling.
 
 - **Detailed contribution record**: [docs/contributions/arnab-patra.md](docs/contributions/arnab-patra.md)
 - **Verification evidence ledger**: [docs/verification/stage2-member-b.md](docs/verification/stage2-member-b.md)

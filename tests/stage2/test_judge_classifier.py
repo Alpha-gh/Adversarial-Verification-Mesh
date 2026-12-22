@@ -1,5 +1,6 @@
 # Stage 2 · Sandbox & judge tests · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 """Unit tests for Stage 2 failure classifier and timed regex parsing."""
 

@@ -1,5 +1,6 @@
 # Stage 2 · Deterministic judge · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte/mesh-b
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 """Pure-function tolerance engine on the normalised 0-1 scale."""
 

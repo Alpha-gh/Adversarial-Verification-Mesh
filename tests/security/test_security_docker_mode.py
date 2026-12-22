@@ -1,5 +1,6 @@
 # Stage 2 · Security & mutation tests · Member B
-# Original contributor: Arnab Patra (@arnabbyte) · https://github.com/arnabbyte
+# Primary contributor for Stage 2: Arnab Patra (@arnabbyte)
+# Development repository: https://github.com/arnabbyte/mesh-b
 
 """Offline regression tests for Security suite strict Docker test mode and diagnostics."""
 

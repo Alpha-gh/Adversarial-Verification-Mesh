@@ -224,21 +224,23 @@ def test_api_non_arxiv_pdf_upload(tmp_path: Path) -> None:
     client = TestClient(create_app(settings))
 
     missing_confirm = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("journal.pdf", NO_STAMP_PDF.read_bytes(), "application/pdf")},
     )
     assert missing_confirm.status_code == 400
+    assert missing_confirm.json()["code"] == "PUBLIC_CONFIRMATION_REQUIRED"
     assert "--confirm-public" in missing_confirm.json()["detail"]
 
     bad_repo = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("journal.pdf", NO_STAMP_PDF.read_bytes(), "application/pdf")},
         data={"confirm_public": "true", "repo_url": "https://gitlab.com/org/repo"},
     )
     assert bad_repo.status_code == 400
+    assert bad_repo.json()["code"] == "INVALID_URL"
 
     accepted = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("journal.pdf", NO_STAMP_PDF.read_bytes(), "application/pdf")},
         data={"confirm_public": "true", "repo_url": "https://github.com/example-org/journal"},
     )

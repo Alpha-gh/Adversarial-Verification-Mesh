@@ -257,7 +257,7 @@ def test_api_multipart_pdf_upload(tmp_path: Path) -> None:
 
     # Valid arXiv PDF upload
     resp = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("sample_arxiv_paper.pdf", VALID_PDF.read_bytes(), "application/pdf")},
     )
     assert resp.status_code == 201, resp.text
@@ -269,15 +269,16 @@ def test_api_multipart_pdf_upload(tmp_path: Path) -> None:
 
     # No-stamp PDF rejected
     no_stamp = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("no_stamp.pdf", NO_STAMP_PDF.read_bytes(), "application/pdf")},
     )
     assert no_stamp.status_code == 400
+    assert no_stamp.json()["code"] == "PUBLIC_CONFIRMATION_REQUIRED"
     assert "--arxiv-id" in no_stamp.json()["detail"]
 
     # No-stamp PDF accepted with valid arxiv_id override
     overridden = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("no_stamp.pdf", NO_STAMP_PDF.read_bytes(), "application/pdf")},
         data={"arxiv_id": "2401.01234"},
     )
@@ -286,22 +287,25 @@ def test_api_multipart_pdf_upload(tmp_path: Path) -> None:
 
     # Non-PDF rejected
     fake = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("evil.pdf", b"not a pdf", "application/pdf")},
     )
     assert fake.status_code == 400
+    assert fake.json()["code"] == "NOT_PDF"
 
     # Both file and arxiv_url rejected
     both = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("sample_arxiv_paper.pdf", VALID_PDF.read_bytes(), "application/pdf")},
         data={"arxiv_url": "https://arxiv.org/abs/2401.01234"},
     )
     assert both.status_code == 400
+    assert both.json()["code"] == "INVALID_URL"
 
     # Oversize rejected with 413
     oversize = client.post(
-        "/jobs/upload",
+        "/api/jobs/upload",
         files={"file": ("big.pdf", b"%PDF-1.4\n" + b"0" * 10_005, "application/pdf")},
     )
     assert oversize.status_code == 413
+    assert oversize.json()["code"] == "FILE_TOO_LARGE"

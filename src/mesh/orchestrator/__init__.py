@@ -63,9 +63,11 @@ from mesh.orchestrator.pdf_intake import (
     validate_and_inspect_pdf,
 )
 from mesh.orchestrator.settings import (
+    DEFAULT_CORS_ORIGINS,
     DEFAULT_RUNNER_SPEC,
     REAL_RUNNER_SPEC,
     RUNNER_ALIASES,
+    ApiSettings,
     BudgetSettings,
     ConfigError,
     MeshSettings,
@@ -92,6 +94,7 @@ __all__ = [
     "ALLOWED_OVERLAY_TRANSITIONS",
     "ALLOWED_TRANSITIONS",
     "CURRENT_SCHEMA_VERSION",
+    "DEFAULT_CORS_ORIGINS",
     "DEFAULT_RUNNER_SPEC",
     "ERROR_CODE_RUNNER_NOT_CONFIGURED",
     "EVENTS_FILENAME",
@@ -102,6 +105,7 @@ __all__ = [
     "REAL_RUNNER_SPEC",
     "RUNNER_ALIASES",
     "STATUS_LOG_FILENAME",
+    "ApiSettings",
     "ApprovalRequiredError",
     "ArxivIdNotFoundError",
     "BudgetExceededError",

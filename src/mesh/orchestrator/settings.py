@@ -90,6 +90,21 @@ def _default_run_config() -> RunConfig:
     )
 
 
+DEFAULT_CORS_ORIGINS = ["http://localhost:5173"]
+
+
+class ApiSettings(BaseModel):
+    """Feature flags, retention policy, and CORS settings for the HTTP API."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    execute_enabled: bool = True
+    upload_enabled: bool = True
+    retention_days: int = Field(default=30, ge=1)
+    cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
+    llm_cost_cap_usd: float = Field(default=1.0, ge=0.0)
+
+
 class MeshSettings(BaseModel):
     """Top-level configuration for the orchestrator, CLI, and API."""
 
@@ -101,6 +116,7 @@ class MeshSettings(BaseModel):
     budgets: BudgetSettings = Field(default_factory=BudgetSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     pdf: PdfSettings = Field(default_factory=PdfSettings)
+    api: ApiSettings = Field(default_factory=ApiSettings)
     run_config: RunConfig = Field(default_factory=_default_run_config)
 
     @property
@@ -211,6 +227,26 @@ def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[s
         _set_nested("run_config", "n_runs", int(env["MESH_N_RUNS"]))
     if "MESH_CACHE_DIR" in env:
         _set_nested("run_config", "cache_dir", env["MESH_CACHE_DIR"])
+
+    if "MESH_API_EXECUTE_ENABLED" in env:
+        _set_nested(
+            "api",
+            "execute_enabled",
+            env["MESH_API_EXECUTE_ENABLED"].strip().lower() in {"1", "true", "yes", "on"},
+        )
+    if "MESH_API_UPLOAD_ENABLED" in env:
+        _set_nested(
+            "api",
+            "upload_enabled",
+            env["MESH_API_UPLOAD_ENABLED"].strip().lower() in {"1", "true", "yes", "on"},
+        )
+    if "MESH_API_RETENTION_DAYS" in env:
+        _set_nested("api", "retention_days", int(env["MESH_API_RETENTION_DAYS"]))
+    if "MESH_API_CORS_ORIGINS" in env:
+        origins = [o.strip() for o in env["MESH_API_CORS_ORIGINS"].split(",") if o.strip()]
+        _set_nested("api", "cors_origins", origins)
+    if "MESH_LLM_COST_CAP_USD" in env:
+        _set_nested("api", "llm_cost_cap_usd", float(env["MESH_LLM_COST_CAP_USD"]))
 
     return merged
 

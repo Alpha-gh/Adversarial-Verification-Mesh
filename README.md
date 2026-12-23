@@ -20,7 +20,7 @@
 - Does not execute untrusted repository code on the host machine.
 - Does not automatically fix missing or broken dependencies in an upstream repository (for example, adding an unlisted package to `requirements.txt`).
 - Does not post issues or comments to GitHub automatically (the issue formatter produces text only).
-- Does not claim verified real-world benchmark accuracy numbers at this stage.
+- Does not claim real-world claim-extraction accuracy numbers yet (measured results so far cover the 8 synthetic toy-repo cases for Stage 2, plus one real paper run blocked by a missing dependency).
 
 ## How It Works: The Three Stages
 
@@ -168,9 +168,15 @@ pnpm --dir web test        # runs Vitest unit tests
 pnpm --dir web test:e2e    # runs Playwright end-to-end tests
 ```
 
-By default, `web/src/main.tsx` starts Mock Service Worker (`VITE_DEMO_MODE !== "false"`) and serves golden fixtures offline. The API client (`web/src/api/client.ts`) reads `VITE_API_BASE_URL` (default `""`).
+By default, `web/src/main.tsx` calls `isDemoModeEnabled()` (`VITE_DEMO_MODE !== "false"`), which starts Mock Service Worker and serves golden fixtures offline. The API client (`web/src/api/client.ts`) reads `VITE_API_BASE_URL` (default `""`).
 
-**Important:** The web UI's connection to the real FastAPI `/api` backend (running with `VITE_DEMO_MODE=false` and `VITE_API_BASE_URL` set) is **unverified**.
+When `VITE_DEMO_MODE=false`:
+- `AppShell` switches to a `Live API` banner showing `VITE_API_BASE_URL` (or `same-origin /api`), hides `"Simulate backend down"`, and shows neutral `Sandbox · Status not reported` because `/api/health` and `/api/config` do not expose runner or sandbox state.
+- Set `VITE_API_BASE_URL` to include `/api` (for example `http://127.0.0.1:8000/api`), because `apiFetchJson` calls `/jobs/...` while FastAPI mounts routes under `/api`.
+- **Web approval still defaults to the stub runner** (`FakeClaimRunner`), and `POST /api/jobs/{job_id}/approve` only records approval — it does not launch Stage 2 execution.
+- Before Stage 2 runs, `GET /api/jobs/{job_id}/repo/file` fetches the single requested file from `https://raw.githubusercontent.com/{owner}/{repo}/{commit}/{path}` (no authorization header, no cross-host redirects, byte-capped) when no local checkout exists.
+- `budget.llm_tokens_used` strictly mirrors `claims.json`'s `extraction_trace.tokens` (never reads the LLM cache). Because `mesh.llm.gemini` records `0` tokens on disk-cache hits, cached runs report `0` tokens.
+- `JobFrame.tsx` still passes `onUseDemo` to `BackendDownState` unconditionally on error; full live browser approval into Docker sandbox execution has not been verified end to end.
 
 ## GitHub Actions Workflows
 
@@ -179,10 +185,33 @@ By default, `web/src/main.tsx` starts Mock Service Worker (`VITE_DEMO_MODE !== "
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Push (`main`, `a/**`, `b/**`, `c/**`) & PRs | `uv sync --frozen`, `ruff check .`, `mypy src/mesh/contracts`, `lint-imports`, contract JSON Schema drift check, OpenAPI/events schema drift check, offline `pytest -q`. |
 | [`.github/workflows/nightly-eval.yml`](.github/workflows/nightly-eval.yml) | Nightly (`0 3 * * *`) & manual | Runs the 3-case fixture self-test (`mesh eval --self-test --limit 3`) and uploads `eval_report.json` / `eval_report.md`. |
 | [`.github/workflows/security-docker.yml`](.github/workflows/security-docker.yml) | Manual (`workflow_dispatch`) | No secrets, read-only permissions, `persist-credentials: false`, 30-min timeout. Builds all four images, sets `MESH_REQUIRE_DOCKER=1`, runs `tests/security` (requires ≥ 67 collected) and `-m docker` (requires ≥ 14 collected), fails on any skip/failure/under-collection, and uploads logs and JUnit XMLs. |
-| [`.github/workflows/e2e-paper.yml`](.github/workflows/e2e-paper.yml) | Manual (`workflow_dispatch`) | Read-only permissions, `persist-credentials: false`. Two-job secret isolation: Job 1 (`extract`) validates inputs (`arxiv_url` default `https://arxiv.org/abs/1902.07153`, `gemini_model` default `gemini-3.5-flash`), scopes `GEMINI_API_KEY` only to the `mesh extract` step (`uv run --no-sync`), and scans handoff files for key leakage before upload. Job 2 (`run-and-report`) has zero secrets, builds the four images, runs `mesh run --approve --execute --runner sandbox` and `mesh report`, prints a per-claim table to the job summary, and fails on zero claims, missing `verdicts.json`, or crashes (not on `MISMATCH`, `BUILD_FAILED`, or `UNVERIFIABLE_NO_ARTIFACTS`). |
+| [`.github/workflows/e2e-paper.yml`](.github/workflows/e2e-paper.yml) | Manual (`workflow_dispatch`) | Read-only permissions, `persist-credentials: false`, rootful Docker in Job 2. Two-job secret isolation: Job 1 (`extract`) validates inputs (`arxiv_url` default `https://arxiv.org/abs/1902.07153`, `gemini_model` default `gemini-3.5-flash`), scopes `GEMINI_API_KEY` only to the `mesh extract` step (`uv run --no-sync`), and scans handoff files for key leakage before upload. Job 2 (`run-and-report`) has zero secrets, builds the four images, runs `mesh run --approve --execute --runner sandbox` and `mesh report`, prints a per-claim table to the job summary, and fails on zero claims, missing `verdicts.json`, or crashes (not on `MISMATCH`, `BUILD_FAILED`, or `UNVERIFIABLE_NO_ARTIFACTS`). |
+| [`.github/workflows/benchmark-eval.yml`](.github/workflows/benchmark-eval.yml) | Manual (`workflow_dispatch`) | No secrets, read-only permissions, `persist-credentials: false`, 45-min timeout, rootful Docker. Builds all four images, generates the 8 mutation cases with `benchmark/mutations/run_all.py`, initializes local git repos without altering files or expectations, runs `mesh eval --use-registry-runner --runner sandbox`, uploads reports/verdicts/logs, and fails on `0` cases, self-test mode, or `infra_failed` (not on wrong verdicts). |
 
-## Real End-to-End Run Example
+### How to Rerun the Three Manual Workflows
+All three run on GitHub-hosted `ubuntu-latest` with **rootful Docker** (not rootless Docker):
 
+1. **Security & Docker tests** (`security-docker.yml`, no secrets): open **Actions → Security & Docker Sandbox Tests → Run workflow**.
+2. **Seeded-error benchmark** (`benchmark-eval.yml`, no secrets): open **Actions → Seeded-Error Benchmark Eval → Run workflow**. Runs only the 8 generated cases (the 6 static files in `benchmark/cases/` are self-test fixtures only).
+3. **Single real paper run** (`e2e-paper.yml`, requires repository secret `GEMINI_API_KEY`): open **Actions → End-to-End Paper Verification → Run workflow**, keep or edit `arxiv_url` (default `https://arxiv.org/abs/1902.07153`) and `gemini_model` (default `gemini-3.5-flash`), and run.
+
+## Measured Results
+
+### Seeded-Error Benchmark (8 Synthetic Cases, Real Sandbox Runner)
+This benchmark uses **small toy repos** (copied and mutated from `fixtures/repos/toy_honest/`) and **tests the sandbox runner and judge, not claim extraction**. The 6 static cases in `benchmark/cases/` are self-test fixtures only and were not used for this measurement.
+
+| Metric | Result | Notes |
+| --- | --- | --- |
+| Verdict matches | `8/8` | All generated cases matched expected verdict. |
+| Reason code matches | `8/8` | All generated cases matched expected reason code. |
+| True Mismatch Recall | `2/2` | Expected `MISMATCH` cases detected as `MISMATCH`. |
+| False Alarm Rate | `0/2` | `valid_control` cases flagged as `MISMATCH`. |
+| Build Recovery | `6/8` | Maximum for this set, because `2` cases are seeded `BUILD_FAILED`. |
+| Cost | `not measured` | Hardcoded to `0.0` in Stage 2-only `registry_runner` mode. |
+
+The first run scored **`7/8`** and exposed an unenforced per-claim timeout (`claim.entry.timeout_s`); `SandboxClaimRunner` now clamps Phase B to `min(claim.entry.timeout_s, run_config.timeout_s)` (`src/mesh/runner/claim_runner.py`). No other benchmark figures are claimed.
+
+### Real Paper Run (`arXiv 1902.07153` / `Tiiiger/SGC`)
 In one real end-to-end run against arXiv **`1902.07153`** with the **`Tiiiger/SGC`** repository, all three extracted claims returned **`BUILD_FAILED` / `IMPORT_ERROR`** because the repository's requirements file does not list `torch`.
 
 **This result says nothing about whether the paper's numbers are correct.** It only shows that the repository's declared requirements did not install `torch` inside the sandbox environment.
@@ -190,7 +219,7 @@ In one real end-to-end run against arXiv **`1902.07153`** with the **`Tiiiger/SG
 ## Safety and Privacy
 
 - **Sandboxed execution:** Stage 2 clones a pinned commit and runs Phase A (dependency install through an allowlisted egress proxy) separately from Phase B (offline execution with `network_mode=none` and a read-only root filesystem, unprivileged container user, dropped capabilities, memory and PID limits). Untrusted repository code is never executed on the host.
-- **Rootful vs. rootless Docker caveat:** The sandbox security tests in `security-docker.yml` ran on GitHub-hosted `ubuntu-latest` with **rootful Docker** (`/var/run/docker.sock`), **not** rootless Docker (`$XDG_RUNTIME_DIR/docker.sock`).
+- **Rootful vs. rootless Docker caveat:** All GitHub Actions Docker runs (`security-docker.yml`, `benchmark-eval.yml`, and `e2e-paper.yml`) execute on GitHub-hosted `ubuntu-latest` with **rootful Docker** (`/var/run/docker.sock`), **not** rootless Docker (`$XDG_RUNTIME_DIR/docker.sock`).
 - **No LLM in Stage 2:** `import-linter` enforces that `mesh.runner` and `mesh.judge` cannot import `mesh.llm`, directly or indirectly.
 - **Command and overlay allowlists:** Commands and author overlay flags are validated against strict argv allowlists (no shell operators or host paths).
 - **PDF upload guards:** Untrusted PDF uploads check `%PDF` magic bytes and enforce configurable limits (`20 MB`, `200` pages, `5.0 s` parse timeout by default). Non-arXiv PDFs require `--confirm-public` before any text is sent to an LLM.
@@ -199,11 +228,12 @@ In one real end-to-end run against arXiv **`1902.07153`** with the **`Tiiiger/SG
 ## Limitations
 
 - **Incomplete upstream dependency files:** Repositories that omit dependencies (such as `torch` in the `Tiiiger/SGC` example above) produce `BUILD_FAILED` / `IMPORT_ERROR` rather than being auto-patched.
-- **Security tests ran on rootful Docker:** The disposable GitHub-hosted Ubuntu runner uses rootful Docker, not rootless Docker.
-- **Web UI ↔ real API is unverified:** The frontend defaults to offline MSW fixtures; live integration against `uvicorn mesh.api:app` has not been verified end to end.
-- **No real benchmark accuracy numbers yet:** `mesh eval --self-test` reads a fixture table to test harness wiring only.
+- **GitHub runs use rootful Docker:** `security-docker.yml`, `benchmark-eval.yml`, and `e2e-paper.yml` all run on GitHub-hosted rootful Docker, not rootless Docker.
+- **Benchmark scope:** The `8/8` seeded benchmark uses small toy repos and tests the sandbox runner and judge, not claim extraction; the 6 static cases in `benchmark/cases/` are self-test fixtures only (`mesh eval --self-test` is not an accuracy measurement).
+- **Web approval & live API caveats:** Web approval still defaults to the stub runner (`FakeClaimRunner`), `POST /api/jobs/{job_id}/approve` records approval without launching Stage 2, the header displays `Sandbox · Status not reported` in live mode, `VITE_API_BASE_URL` must include `/api`, and `JobFrame.tsx` still passes `onUseDemo` on error. Full browser-driven approval into the Docker sandbox has not been verified end to end.
+- **Cached LLM token counts:** `budget.llm_tokens_used` strictly mirrors `claims.json`'s `extraction_trace.tokens` (no cache fallback). Disk-cache hits in `mesh.llm.gemini` record `0` tokens, so cached runs display `0`.
 - **PDF + `--arxiv-id` routing:** When `--pdf` is passed together with `--arxiv-id` (or the PDF has an `arXiv:` stamp on page 1), `extract_job()` currently routes via `extract(arxiv_url)` and ignores the uploaded PDF and any `--repo-url` (see [`docs/runbook.md`](docs/runbook.md)).
-- **Overlay pins and env overrides:** Under frozen contracts v0.1, `Claim` has no fields for `dependency_pins` or `env` overrides; only validated `extra_flags` are appended to `Claim.entry.argv`. Pins and redacted env vars are recorded in `status_log.jsonl`.
+- **Overlay pins are not applied:** Under frozen contracts v0.1, `Claim` has no fields for `dependency_pins` or `env` overrides; only validated `extra_flags` are appended to `Claim.entry.argv`. Pins and redacted env vars are recorded in `status_log.jsonl`.
 - **Single-thread PDF parse timeout:** A Python worker thread cannot forcibly terminate a CPU-bound hang inside a C PDF parser.
 - **Draft-only issue formatter:** `mesh` generates draft issue text and never posts to GitHub.
 - **Fixed handoff path in `e2e-paper.yml`:** Both workflow jobs use `--runs-dir /tmp/mesh-e2e-runs` so stored absolute `jobs.artifact_dir` paths inside `mesh.db` resolve identically in Job 2. If you download the artifact onto another machine, those stored DB paths still reference `/tmp/mesh-e2e-runs/<job_id>`.

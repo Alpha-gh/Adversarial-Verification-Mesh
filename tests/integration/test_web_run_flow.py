@@ -176,12 +176,12 @@ def test_single_worker_serializes_concurrent_approvals_and_handles_cancel(tmp_pa
     app = create_app(settings, orchestrator=orch)
 
     with TestClient(app) as client:
-        j1 = client.post("/api/jobs", json={"arxiv_url": "https://arxiv.org/abs/2401.01234"}).json()[
-            "job_id"
-        ]
-        j2 = client.post("/api/jobs", json={"arxiv_url": "https://arxiv.org/abs/2401.01234"}).json()[
-            "job_id"
-        ]
+        j1 = client.post(
+            "/api/jobs", json={"arxiv_url": "https://arxiv.org/abs/2401.01234"}
+        ).json()["job_id"]
+        j2 = client.post(
+            "/api/jobs", json={"arxiv_url": "https://arxiv.org/abs/2401.01234"}
+        ).json()["job_id"]
         c_ids = [c["claim_id"] for c in client.get(f"/api/jobs/{j1}/claims").json()["claims"]]
 
         client.post(f"/api/jobs/{j1}/approve", json={"selected_claim_ids": c_ids})

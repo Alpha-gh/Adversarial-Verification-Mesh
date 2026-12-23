@@ -468,9 +468,7 @@ def _recover_interrupted_api_jobs(orch: Orchestrator) -> list[str]:
                 job.job_id,
                 JobState.FAILED,
                 detail="Server restarted while job was running.",
-                failure_reason=(
-                    "INTERRUPTED_BY_RESTART: server restarted while job was running"
-                ),
+                failure_reason=("INTERRUPTED_BY_RESTART: server restarted while job was running"),
             )
             recovered.append(job.job_id)
         except Exception as exc:
@@ -550,11 +548,7 @@ class _JobExecutionQueue:
                 return
 
             fresh = self._orch.store.get_job(job_id)
-            if (
-                fresh is not None
-                and fresh.job_state == JobState.JUDGED
-                and not fresh.cancelled
-            ):
+            if fresh is not None and fresh.job_state == JobState.JUDGED and not fresh.cancelled:
                 try:
                     self._orch.report_job(job_id)
                 except Exception as exc:

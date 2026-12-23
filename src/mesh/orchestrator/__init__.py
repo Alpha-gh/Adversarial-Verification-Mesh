@@ -62,6 +62,7 @@ from mesh.orchestrator.pdf_intake import (
     store_pdf_input,
     validate_and_inspect_pdf,
 )
+from mesh.orchestrator.run_lock import JobRunLock
 from mesh.orchestrator.settings import (
     DEFAULT_CORS_ORIGINS,
     DEFAULT_RUNNER_SPEC,
@@ -75,6 +76,7 @@ from mesh.orchestrator.settings import (
     StageRegistry,
     WorkerSettings,
     check_docker_available,
+    classify_runner_kind,
     load_settings,
     load_stage,
     resolve_runner_spec,
@@ -141,6 +143,7 @@ __all__ = [
     "InvalidTransitionError",
     "JobArtifacts",
     "JobRecord",
+    "JobRunLock",
     "JobState",
     "JobStore",
     "JsonlRunEventSink",
@@ -172,6 +175,7 @@ __all__ = [
     "backup_database",
     "build_source_tables",
     "check_docker_available",
+    "classify_runner_kind",
     "compute_overlay_hash",
     "extract_arxiv_id",
     "extract_arxiv_stamp",

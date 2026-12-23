@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import event
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from mesh.orchestrator.events import EVENTS_FILENAME
@@ -26,6 +29,15 @@ from mesh.orchestrator.states import (
     redact_secrets,
     utc_now_iso,
 )
+
+RUN_LOCK_FILENAME = ".run.lock"
+
+
+class _KeepType:
+    """Sentinel distinguishing omitted optional fields from explicit None."""
+
+
+_KEEP: Any = _KeepType()
 
 
 @dataclass(frozen=True)
@@ -79,6 +91,10 @@ class JobArtifacts:
         return self.root / STATUS_LOG_FILENAME
 
     @property
+    def run_lock_path(self) -> Path:
+        return self.root / RUN_LOCK_FILENAME
+
+    @property
     def overlays_dir(self) -> Path:
         return self.root / "overlays"
 
@@ -119,6 +135,8 @@ class JobRecord(SQLModel, table=True):
     confirm_public: bool = Field(default=False)
     selected_claim_ids_json: str = Field(default="[]")
     cancelled: bool = Field(default=False)
+    runner_kind: str | None = Field(default=None)
+    runner_owner: str | None = Field(default=None)
 
     @property
     def selected_claim_ids(self) -> list[str]:
@@ -154,6 +172,7 @@ class OverlayRecord(SQLModel, table=True):
     submitted_by: str
     decided_by: str | None = Field(default=None)
     decision_reason: str | None = Field(default=None)
+    runner_kind: str | None = Field(default=None)
     created_at: str
     updated_at: str
 
@@ -168,10 +187,20 @@ class JobStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._write_lock = threading.RLock()
         self._engine = create_engine(
             f"sqlite:///{self.db_path}",
-            connect_args={"check_same_thread": False},
+            connect_args={"check_same_thread": False, "timeout": 5.0},
         )
+
+        @event.listens_for(self._engine, "connect")
+        def _set_sqlite_busy_timeout(dbapi_conn: Any, _record: Any) -> None:
+            cursor = dbapi_conn.cursor()
+            try:
+                cursor.execute("PRAGMA busy_timeout = 5000")
+            finally:
+                cursor.close()
+
         migrate_database(self.db_path, self._engine)
 
     def create_job(
@@ -205,7 +234,7 @@ class JobStore:
             repo_url=repo_url,
             confirm_public=confirm_public,
         )
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             session.add(record)
             session.commit()
             session.refresh(record)
@@ -272,7 +301,7 @@ class JobStore:
         *,
         failure_reason: str | None = None,
     ) -> JobRecord:
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             record = session.get(JobRecord, job_id)
             if record is None:
                 msg = f"Job not found: {job_id}"
@@ -304,7 +333,7 @@ class JobStore:
         approved_by: str = "cli",
         selected_claim_ids: list[str] | None = None,
     ) -> JobRecord:
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             record = session.get(JobRecord, job_id)
             if record is None:
                 msg = f"Job not found: {job_id}"
@@ -341,7 +370,7 @@ class JobStore:
         return record
 
     def cancel_job(self, job_id: str, *, detail: str = "Job cancelled by user.") -> JobRecord:
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             record = session.get(JobRecord, job_id)
             if record is None:
                 msg = f"Job not found: {job_id}"
@@ -352,6 +381,7 @@ class JobStore:
 
             record.state = JobState.CANCELLED.value
             record.cancelled = True
+            record.runner_owner = None
             record.updated_at = utc_now_iso()
             session.add(record)
             session.commit()
@@ -365,8 +395,30 @@ class JobStore:
         )
         return record
 
+    def record_job_runner(
+        self,
+        job_id: str,
+        *,
+        runner_kind: str | None = _KEEP,
+        runner_owner: str | None = _KEEP,
+    ) -> JobRecord:
+        with self._write_lock, Session(self._engine) as session:
+            record = session.get(JobRecord, job_id)
+            if record is None:
+                msg = f"Job not found: {job_id}"
+                raise KeyError(msg)
+            if runner_kind is not _KEEP:
+                record.runner_kind = runner_kind
+            if runner_owner is not _KEEP:
+                record.runner_owner = runner_owner
+            record.updated_at = utc_now_iso()
+            session.add(record)
+            session.commit()
+            session.refresh(record)
+        return record
+
     def record_dropped_claims(self, job_id: str, count: int) -> JobRecord:
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             record = session.get(JobRecord, job_id)
             if record is None:
                 msg = f"Job not found: {job_id}"
@@ -381,7 +433,7 @@ class JobStore:
     def save_seeded_job(self, record: JobRecord) -> JobRecord:
         """Persist a pre-populated JobRecord (used by recovery/crash tests)."""
         record.artifacts.ensure_dirs()
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             session.add(record)
             session.commit()
             session.refresh(record)
@@ -410,7 +462,7 @@ class JobStore:
             created_at=now,
             updated_at=now,
         )
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             session.add(record)
             session.commit()
             session.refresh(record)
@@ -435,7 +487,7 @@ class JobStore:
             return list(session.exec(stmt).all())
 
     def set_overlay_path(self, overlay_id: str, overlay_path: Path) -> OverlayRecord:
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             record = session.get(OverlayRecord, overlay_id)
             if record is None:
                 msg = f"Overlay not found: {overlay_id}"
@@ -455,8 +507,9 @@ class JobStore:
         decided_by: str | None = None,
         decision_reason: str | None = None,
         verdict_path: Path | None = None,
+        runner_kind: str | None = _KEEP,
     ) -> OverlayRecord:
-        with Session(self._engine) as session:
+        with self._write_lock, Session(self._engine) as session:
             record = session.get(OverlayRecord, overlay_id)
             if record is None:
                 msg = f"Overlay not found: {overlay_id}"
@@ -471,6 +524,8 @@ class JobStore:
                 record.decision_reason = redact_secrets(decision_reason)
             if verdict_path is not None:
                 record.verdict_path = str(verdict_path)
+            if runner_kind is not _KEEP:
+                record.runner_kind = runner_kind
             session.add(record)
             session.commit()
             session.refresh(record)

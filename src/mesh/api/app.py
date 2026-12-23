@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
+import queue
+import threading
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal
 
@@ -25,9 +32,11 @@ from mesh.orchestrator import (
     EVAL_REPORT_FILENAME,
     OVERLAY_VERDICT_FILENAME,
     BinaryRepoFileError,
+    ConfigError,
     InvalidCommitShaError,
     InvalidRepoPathError,
     JobRecord,
+    JobRunLock,
     JobState,
     MeshSettings,
     Orchestrator,
@@ -36,6 +45,8 @@ from mesh.orchestrator import (
     RepoPreviewFetchError,
     RepoPreviewRateLimitError,
     build_source_tables,
+    check_docker_available,
+    classify_runner_kind,
     fetch_github_repo_file_preview,
     load_benchmark_response,
     load_settings,
@@ -47,6 +58,8 @@ from mesh.orchestrator import (
     redact_env_map,
     validate_repo_relative_path,
 )
+
+logger = logging.getLogger(__name__)
 
 API_VERSION = "0.1.0"
 API_PREFIX = "/api"
@@ -78,6 +91,9 @@ class ConfigResponse(BaseModel):
     max_upload_mb: float
     retention_days: int
     version: str
+    runner_kind: str
+    runner_available: bool
+    runner_detail: str | None = None
 
 
 class CreateJobRequest(BaseModel):
@@ -123,6 +139,7 @@ class JobStatusResponse(BaseModel):
     dropped_claims: int
     primary_verdict: str | None
     verdict_counts: dict[str, int]
+    runner_kind: str = "unknown"
     budget: JobBudgetResponse
     created_at: str
     updated_at: str
@@ -146,6 +163,7 @@ class OverlayStatusResponse(BaseModel):
     verdict_path: str | None
     original_verdict_ref: str
     new_verdict_ref: str | None
+    runner_kind: str = "unknown"
     extra_flags: list[str]
     dep_pins: list[str]
     env_vars: dict[str, str]
@@ -244,6 +262,7 @@ def _to_overlay_response(record: OverlayRecord) -> OverlayStatusResponse:
         verdict_path=record.verdict_path,
         original_verdict_ref=original_ref,
         new_verdict_ref=new_ref,
+        runner_kind=record.runner_kind or "unknown",
         extra_flags=extra_flags,
         dep_pins=dep_pins,
         env_vars=env_vars,
@@ -387,6 +406,7 @@ def _to_status_response(job: JobRecord, settings: MeshSettings) -> JobStatusResp
         dropped_claims=job.dropped_claims,
         primary_verdict=primary_verdict,
         verdict_counts=verdict_counts,
+        runner_kind=job.runner_kind or "unknown",
         budget=budget,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -414,6 +434,155 @@ def _default_error_responses() -> dict[int | str, dict[str, Any]]:
     }
 
 
+def _default_runner_availability(runner_kind: str) -> tuple[bool, str | None]:
+    if runner_kind != "sandbox":
+        return True, None
+    try:
+        check_docker_available()
+        return True, None
+    except ConfigError as exc:
+        return False, str(exc)
+
+
+def _recover_interrupted_api_jobs(orch: Orchestrator) -> list[str]:
+    """Fail API-owned RUNNING jobs whose OS run lock is unlocked (previous process died).
+
+    Never touches jobs without an 'api:' runner_owner (e.g. CLI runs) or whose lock is held.
+    """
+    recovered: list[str] = []
+    for job in orch.store.list_jobs(state=JobState.RUNNING):
+        owner = job.runner_owner or ""
+        if not owner.startswith("api:"):
+            continue
+        lock = JobRunLock(job.artifacts.run_lock_path)
+        if not lock.acquire():
+            continue
+        try:
+            fresh = orch.store.get_job(job.job_id)
+            if fresh is None or fresh.job_state != JobState.RUNNING:
+                continue
+            if not (fresh.runner_owner or "").startswith("api:"):
+                continue
+            orch.store.record_job_runner(job.job_id, runner_owner=None)
+            orch.store.transition(
+                job.job_id,
+                JobState.FAILED,
+                detail="Server restarted while job was running.",
+                failure_reason=(
+                    "INTERRUPTED_BY_RESTART: server restarted while job was running"
+                ),
+            )
+            recovered.append(job.job_id)
+        except Exception as exc:
+            logger.warning("Could not recover interrupted job %s: %s", job.job_id, exc)
+        finally:
+            lock.release()
+    return recovered
+
+
+class _JobExecutionQueue:
+    """Single-worker serialized background executor for approved API jobs."""
+
+    def __init__(self, orch: Orchestrator) -> None:
+        self._orch = orch
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[str | None] = queue.Queue()
+        self._pending: set[str] = set()
+        self._active: str | None = None
+        self._worker: threading.Thread | None = None
+        self._stopping = False
+
+    def _ensure_worker(self) -> None:
+        if self._worker is None or not self._worker.is_alive():
+            self._worker = threading.Thread(
+                target=self._run_loop,
+                name="mesh-api-job-worker",
+                daemon=True,
+            )
+            self._worker.start()
+
+    def is_queued_or_running(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id == self._active or job_id in self._pending
+
+    def enqueue(self, job_id: str) -> bool:
+        with self._lock:
+            if self._stopping or job_id == self._active or job_id in self._pending:
+                return False
+            self._pending.add(job_id)
+            self._ensure_worker()
+            self._queue.put(job_id)
+            return True
+
+    def wait_idle(self, timeout_s: float = 5.0) -> bool:
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            with self._lock:
+                if self._active is None and not self._pending:
+                    return True
+            time.sleep(0.02)
+        return False
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._stopping = True
+            worker = self._worker
+            if worker is not None and worker.is_alive():
+                self._queue.put(None)
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=2.0)
+
+    def _execute_one(self, job_id: str) -> None:
+        lock = JobRunLock(self._orch.store.require_job(job_id).artifacts.run_lock_path)
+        if not lock.acquire():
+            logger.info("Skipping job %s: run lock already held by another process.", job_id)
+            return
+        try:
+            owner = f"api:{os.getpid()}"
+            job = self._orch.store.get_job(job_id)
+            if job is None or job.cancelled or job.job_state != JobState.AWAITING_APPROVAL:
+                return
+            self._orch.store.record_job_runner(job_id, runner_owner=owner)
+            try:
+                self._orch.run_job(job_id, execute=True)
+            except Exception as exc:
+                logger.warning("Background run failed for job %s: %s", job_id, exc)
+                return
+
+            fresh = self._orch.store.get_job(job_id)
+            if (
+                fresh is not None
+                and fresh.job_state == JobState.JUDGED
+                and not fresh.cancelled
+            ):
+                try:
+                    self._orch.report_job(job_id)
+                except Exception as exc:
+                    logger.warning("Report generation failed for job %s: %s", job_id, exc)
+        finally:
+            with suppress(Exception):
+                self._orch.store.record_job_runner(job_id, runner_owner=None)
+            lock.release()
+
+    def _run_loop(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                self._queue.task_done()
+                return
+            with self._lock:
+                self._pending.discard(item)
+                self._active = item
+            try:
+                self._execute_one(item)
+            except Exception as exc:
+                logger.warning("Unexpected worker error for job %s: %s", item, exc)
+            finally:
+                with self._lock:
+                    self._active = None
+                self._queue.task_done()
+
+
 def create_app(
     settings: MeshSettings | None = None,
     *,
@@ -421,9 +590,26 @@ def create_app(
 ) -> FastAPI:
     """Create a FastAPI app wired to the given orchestrator or settings."""
     orch = orchestrator if orchestrator is not None else Orchestrator(settings or load_settings())
-    app = FastAPI(title="mesh API", version=API_VERSION)
+    job_queue = _JobExecutionQueue(orch)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        _recover_interrupted_api_jobs(orch)
+        yield
+        job_queue.shutdown()
+
+    app = FastAPI(title="mesh API", version=API_VERSION, lifespan=lifespan)
     app.state.orchestrator = orch
     app.state.repo_file_http_get = None
+    app.state.job_queue = job_queue
+    app.state.auto_run_on_approve = True
+    app.state.runner_availability_fn = _default_runner_availability
+
+    def _get_runner_status() -> tuple[str, bool, str | None]:
+        runner_kind = classify_runner_kind(orch.settings.stages.runner)
+        avail_fn: Callable[[str], tuple[bool, str | None]] = app.state.runner_availability_fn
+        available, detail = avail_fn(runner_kind)
+        return runner_kind, available, detail
 
     register_exception_handlers(app)
 
@@ -444,12 +630,16 @@ def create_app(
     @router.get("/config", response_model=ConfigResponse)
     def get_config() -> ConfigResponse:
         max_mb = round(orch.settings.pdf.max_bytes / (1024 * 1024), 4)
+        runner_kind, runner_available, runner_detail = _get_runner_status()
         return ConfigResponse(
             execute_enabled=orch.settings.api.execute_enabled,
             upload_enabled=orch.settings.api.upload_enabled,
             max_upload_mb=max_mb,
             retention_days=orch.settings.api.retention_days,
             version=API_VERSION,
+            runner_kind=runner_kind,
+            runner_available=runner_available,
+            runner_detail=runner_detail,
         )
 
     @router.get("/jobs", response_model=JobListResponse)
@@ -601,10 +791,12 @@ def create_app(
                     "claim_id": rec.claim_id,
                     "state": rec.state,
                     "verdict_path": rec.verdict_path,
+                    "runner_kind": rec.runner_kind or "unknown",
                     "verdict": ov_data,
                 }
             )
         payload = dict(verdicts_data)
+        payload["runner_kind"] = job.runner_kind or "unknown"
         payload["overlay_verdicts"] = overlay_verdicts
         return payload
 
@@ -707,11 +899,28 @@ def create_app(
     @router.post("/jobs/{job_id}/approve", response_model=JobStatusResponse)
     def approve_job_endpoint(job_id: str, request: ApproveJobRequest) -> JobStatusResponse:
         _require_job_or_404(orch, job_id)
+        if not orch.settings.api.execute_enabled:
+            raise ApiError(
+                ApiErrorCode.EXECUTE_DISABLED,
+                "Sandbox execution is disabled on this server.",
+            )
         selected = [cid.strip() for cid in request.selected_claim_ids if cid.strip()]
         if not selected:
             raise ApiError(
                 ApiErrorCode.NO_CLAIMS_SELECTED,
                 "Select at least one claim before approving sandbox execution.",
+            )
+        runner_kind, runner_available, runner_detail = _get_runner_status()
+        if runner_kind == "sandbox" and not runner_available:
+            raise ApiError(
+                "RUNNER_UNAVAILABLE",
+                runner_detail or "Sandbox runner is unavailable.",
+                status_code=503,
+            )
+        if job_queue.is_queued_or_running(job_id):
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Job {job_id} is already queued or running.",
             )
         try:
             updated = orch.approve_job(
@@ -719,8 +928,18 @@ def create_app(
                 approved_by=request.approved_by.strip() or "api",
                 selected_claim_ids=selected,
             )
+        except ValueError as exc:
+            raise ApiError("INVALID_CLAIM_ID", str(exc), status_code=400) from exc
         except Exception as exc:
             raise map_exception_to_api_error(exc) from exc
+
+        if app.state.auto_run_on_approve:
+            enqueued = job_queue.enqueue(job_id)
+            if not enqueued:
+                raise ApiError(
+                    ApiErrorCode.BAD_STATE,
+                    f"Job {job_id} is already queued or running.",
+                )
         return _to_status_response(updated, orch.settings)
 
     @router.post("/jobs/{job_id}/cancel", response_model=JobStatusResponse)
@@ -881,6 +1100,13 @@ def create_app(
         request: Request,
     ) -> OverlayStatusResponse:
         _require_yaml_content_type(request, allow_empty=True)
+        runner_kind, runner_available, runner_detail = _get_runner_status()
+        if runner_kind == "sandbox" and not runner_available:
+            raise ApiError(
+                "RUNNER_UNAVAILABLE",
+                runner_detail or "Sandbox runner is unavailable.",
+                status_code=503,
+            )
         data = _parse_optional_decision_yaml(await request.body())
         actor = data.get("actor", "api-maintainer")
         try:

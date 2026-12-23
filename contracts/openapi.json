@@ -247,6 +247,25 @@
             "title": "Retention Days",
             "type": "integer"
           },
+          "runner_available": {
+            "title": "Runner Available",
+            "type": "boolean"
+          },
+          "runner_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Detail"
+          },
+          "runner_kind": {
+            "title": "Runner Kind",
+            "type": "string"
+          },
           "upload_enabled": {
             "title": "Upload Enabled",
             "type": "boolean"
@@ -261,7 +280,9 @@
           "upload_enabled",
           "max_upload_mb",
           "retention_days",
-          "version"
+          "version",
+          "runner_kind",
+          "runner_available"
         ],
         "title": "ConfigResponse",
         "type": "object"
@@ -561,6 +582,11 @@
             ],
             "title": "Repo"
           },
+          "runner_kind": {
+            "default": "unknown",
+            "title": "Runner Kind",
+            "type": "string"
+          },
           "selected_claim_ids": {
             "items": {
               "type": "string"
@@ -709,6 +735,11 @@
           },
           "overlay_id": {
             "title": "Overlay Id",
+            "type": "string"
+          },
+          "runner_kind": {
+            "default": "unknown",
+            "title": "Runner Kind",
             "type": "string"
           },
           "state": {

@@ -77,8 +77,9 @@ SIGNATURE_RULES: tuple[HypothesisRule, ...] = (
             "repository's dependency specification."
         ),
         next_step=(
-            "Consider checking the traceback for the missing module name and testing an overlay "
-            "with an explicit dependency pin."
+            "Consider checking the traceback for the missing module name. The authors could add "
+            "the dependency to the repository's requirements file; overlay dependency pins are "
+            "recorded only and are not applied yet."
         ),
     ),
     HypothesisRule(
@@ -103,8 +104,9 @@ SIGNATURE_RULES: tuple[HypothesisRule, ...] = (
             "environment from resolving cleanly."
         ),
         next_step=(
-            "One possible fix is to provide a pinned requirements overlay or specify a compatible "
-            "Python/base-image version."
+            "One possible option is for the authors to update the repository's requirements file "
+            "or specify a compatible Python/base-image version; overlay dependency pins are "
+            "recorded only and are not applied yet."
         ),
     ),
     HypothesisRule(
@@ -129,8 +131,9 @@ SIGNATURE_RULES: tuple[HypothesisRule, ...] = (
             "input file may have interrupted execution."
         ),
         next_step=(
-            "Review the captured traceback and package snapshot below to identify whether an "
-            "overlay pin or runtime flag could resolve the interruption."
+            "Review the captured traceback and package snapshot below to consider whether a "
+            "runtime flag or an update to the repository's requirements file may help; overlay "
+            "dependency pins are recorded only and are not applied yet."
         ),
     ),
     HypothesisRule(

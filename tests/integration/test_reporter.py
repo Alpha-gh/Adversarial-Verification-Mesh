@@ -58,9 +58,22 @@ def test_rule_engine_signatures() -> None:
     claims, verdicts = _load_fixtures()
     by_kind = {v.verdict: v for v in verdicts.verdicts}
 
-    # IMPORT_ERROR suggests an undeclared dependency.
+    # IMPORT_ERROR suggests an undeclared dependency and notes overlay pins are not applied yet.
     import_rules = evaluate_hypotheses(by_kind[VerdictKind.BUILD_FAILED])
     assert any("undeclared dependency" in r.hypothesis.lower() for r in import_rules)
+    assert any(
+        "requirements file" in r.next_step.lower() and "not applied yet" in r.next_step.lower()
+        for r in import_rules
+    )
+
+    # DEP_INSTALL_FAILED and RUNTIME_ERROR also avoid promising overlay pins are applied.
+    for reason in (ReasonCode.DEP_INSTALL_FAILED, ReasonCode.RUNTIME_ERROR):
+        verdict = by_kind[VerdictKind.BUILD_FAILED].model_copy(update={"reason_code": reason})
+        rules = evaluate_hypotheses(verdict)
+        assert any(
+            "requirements file" in r.next_step.lower() and "not applied yet" in r.next_step.lower()
+            for r in rules
+        )
 
     # MISSING_FLAG suggests an outdated documented command.
     missing_flag = by_kind[VerdictKind.BUILD_FAILED].model_copy(

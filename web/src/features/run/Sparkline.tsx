@@ -10,32 +10,42 @@ export function Sparkline({ label, values, unit, maxHint }: SparklineProps) {
   const height = 42;
   const pad = 4;
 
-  const latest = values.length > 0 ? values[values.length - 1]! : 0;
-  const peak = values.length > 0 ? Math.max(...values) : 0;
+  const validValues = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  const hasSamples = validValues.length > 0;
+  const latest = hasSamples ? validValues[validValues.length - 1]! : 0;
+  const peak = hasSamples ? Math.max(...validValues) : 0;
   const maxVal = Math.max(maxHint ?? 0, peak, 1);
 
-  const points = values
+  const points = validValues
     .map((v, idx) => {
       const x =
-        values.length === 1
+        validValues.length === 1
           ? width / 2
-          : pad + (idx / (values.length - 1)) * (width - pad * 2);
+          : pad + (idx / (validValues.length - 1)) * (width - pad * 2);
       const y = height - pad - (Math.max(0, v) / maxVal) * (height - pad * 2);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(" ");
 
-  const ariaLabel = `${label}: latest ${latest.toFixed(1)} ${unit}, peak ${peak.toFixed(1)} ${unit} across ${values.length} sample(s).`;
+  const ariaLabel = hasSamples
+    ? `${label}: latest ${latest.toFixed(1)} ${unit}, peak ${peak.toFixed(1)} ${unit} across ${validValues.length} sample(s).`
+    : `${label}: no samples recorded.`;
 
   return (
     <div className="flex flex-col gap-1 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-[var(--ink-secondary)]">{label}</span>
         <span className="font-mono-tabular text-[var(--ink-primary)]">
-          {latest.toFixed(1)} {unit}
-          <span className="ml-1.5 text-[10px] text-[var(--ink-secondary)]">
-            peak {peak.toFixed(1)}
-          </span>
+          {hasSamples ? (
+            <>
+              {latest.toFixed(1)} {unit}
+              <span className="ml-1.5 text-[10px] text-[var(--ink-secondary)]">
+                peak {peak.toFixed(1)}
+              </span>
+            </>
+          ) : (
+            <span className="text-[var(--ink-secondary)]">— no samples</span>
+          )}
         </span>
       </div>
       <svg
@@ -52,7 +62,7 @@ export function Sparkline({ label, values, unit, maxHint }: SparklineProps) {
           stroke="var(--border-hairline)"
           strokeWidth={1}
         />
-        {values.length > 1 ? (
+        {validValues.length > 1 ? (
           <polyline
             fill="none"
             stroke="var(--accent)"
@@ -61,8 +71,13 @@ export function Sparkline({ label, values, unit, maxHint }: SparklineProps) {
             strokeLinecap="round"
             points={points}
           />
-        ) : values.length === 1 ? (
-          <circle cx={width / 2} cy={height - pad - (latest / maxVal) * (height - pad * 2)} r={3} fill="var(--accent)" />
+        ) : validValues.length === 1 ? (
+          <circle
+            cx={width / 2}
+            cy={height - pad - (Math.max(0, latest) / maxVal) * (height - pad * 2)}
+            r={3}
+            fill="var(--accent)"
+          />
         ) : null}
       </svg>
     </div>

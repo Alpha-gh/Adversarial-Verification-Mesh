@@ -1,13 +1,16 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom";
+import { http, HttpResponse } from "msw";
+import { JobErrorFallback } from "@/components/JobErrorFallback";
 import { server } from "@/mocks/server";
 import { LiveRunPage } from "./LiveRunPage";
 import { VirtualLogViewer } from "./VirtualLogViewer";
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
+  vi.unstubAllEnvs();
   server.resetHandlers();
   window.localStorage.clear();
 });
@@ -76,5 +79,219 @@ describe("VirtualLogViewer plain-text escaping", () => {
     expect(screen.getByText(hostile)).toBeInTheDocument();
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("handles missing or non-ISO timestamps and missing lines without crashing", () => {
+    render(
+      <VirtualLogViewer
+        lines={[
+          { seq: 1, timestamp: undefined, stream: undefined, line: "[phase_a] cache hit" },
+          { seq: 2, timestamp: "2026-12-23T13:15:42Z", stream: "stderr", line: undefined },
+          { seq: 3, timestamp: "short", stream: "stdout", line: "ok" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("[phase_a] cache hit")).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByText("13:15:42")).toBeInTheDocument();
+    expect(screen.getByText("short")).toBeInTheDocument();
+    expect(screen.getByText("ok")).toBeInTheDocument();
+  });
+});
+
+describe("LiveRunPage real sandbox event shape", () => {
+  it("renders ts-only log_line, Phase A cache-hit network:none, claim_started argv, job_failed, and missing/zero metrics", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    server.use(
+      http.get("/jobs/real-job-1", () =>
+        HttpResponse.json({
+          job_id: "real-job-1",
+          title: "Real Run",
+          arxiv_url: "https://arxiv.org/abs/1902.07153",
+          arxiv_id: "1902.07153",
+          file_name: null,
+          source_kind: "arxiv",
+          repo: null,
+          state: "FAILED",
+          failure_reason: "RUNNER_ERROR",
+          approved: true,
+          approved_at: null,
+          approved_by: "maintainer",
+          selected_claim_ids: ["arxiv:1902.07153#tab2.r1.c1"],
+          cancelled: false,
+          dropped_claims: 0,
+          primary_verdict: null,
+          runner_kind: "sandbox",
+          created_at: "2026-12-23T12:00:00Z",
+          updated_at: "2026-12-23T12:00:10Z",
+          artifact_dir: "/runs/real-job-1",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1,
+            wall_time_cap_s: 600,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/real-job-1/events", () =>
+        HttpResponse.json({
+          job_id: "real-job-1",
+          since_seq: null,
+          events: [
+            {
+              seq: 1,
+              ts: "2026-12-23T12:00:01.123456+00:00",
+              type: "claim_started",
+              claim_id: "arxiv:1902.07153#tab2.r1.c1",
+              payload: { argv: ["python", "citation.py", "--tuned"] },
+            },
+            {
+              seq: 2,
+              ts: "2026-12-23T12:00:02.000000+00:00",
+              type: "phase_started",
+              claim_id: "arxiv:1902.07153#tab2.r1.c1",
+              payload: { phase: "A_install", network: "none" },
+            },
+            {
+              seq: 3,
+              ts: "2026-12-23T12:00:02.500000+00:00",
+              type: "log_line",
+              claim_id: "arxiv:1902.07153#tab2.r1.c1",
+              payload: {
+                stream: "stdout",
+                line: "[phase_a] cache hit abc123; skipped proxy install/prefetch",
+              },
+            },
+            {
+              seq: 4,
+              ts: "2026-12-23T12:00:03.000000+00:00",
+              type: "resource_sample",
+              claim_id: "arxiv:1902.07153#tab2.r1.c1",
+              payload: { cpu_pct: 0.0, mem_mb: null, elapsed_s: 1.5 },
+            },
+            {
+              seq: 5,
+              ts: "2026-12-23T12:00:04.000000+00:00",
+              type: "log_line",
+              claim_id: "arxiv:1902.07153#tab2.r1.c1",
+              payload: { truncated: true, original_bytes: 5000, preview: "{...}" },
+            },
+            {
+              seq: 6,
+              ts: "2026-12-23T12:00:05.000000+00:00",
+              type: "job_failed",
+              claim_id: null,
+              payload: { error_code: "RUNNER_NOT_CONFIGURED", detail: "Missing repo config." },
+            },
+          ],
+        }),
+      ),
+    );
+
+    renderRun("real-job-1");
+
+    expect(
+      await screen.findByText("[phase_a] cache hit abc123; skipped proxy install/prefetch"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("12:00:02")).toBeInTheDocument();
+    expect(screen.getByText(/Phase A · install \(network: none\)/i)).toBeInTheDocument();
+    expect(screen.getByTestId("claim-started-argv")).toHaveTextContent(
+      "$ python citation.py --tuned",
+    );
+    expect(screen.getByTestId("job-failed-banner")).toHaveTextContent(
+      "RUNNER_NOT_CONFIGURED: Missing repo config.",
+    );
+    // Real emitted 0.0 cpu_pct displays truthfully; missing mem_mb shows no samples.
+    expect(screen.getByRole("img", { name: /CPU usage: latest 0\.0 %/i })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Memory usage: no samples recorded/i })).toBeInTheDocument();
+    // Missing timeout_s does not invent 600 s.
+    expect(screen.getByText("1.5 s / —")).toBeInTheDocument();
+  });
+
+  it("never crashes when an event has a null payload or missing ts", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    server.use(
+      http.get("/jobs/real-job-2", () =>
+        HttpResponse.json({
+          job_id: "real-job-2",
+          title: "Partial Event",
+          arxiv_url: "https://arxiv.org/abs/1902.07153",
+          arxiv_id: "1902.07153",
+          file_name: null,
+          source_kind: "arxiv",
+          repo: null,
+          state: "RUNNING",
+          failure_reason: null,
+          approved: true,
+          approved_at: null,
+          approved_by: "maintainer",
+          selected_claim_ids: ["c1"],
+          cancelled: false,
+          dropped_claims: 0,
+          primary_verdict: null,
+          runner_kind: "sandbox",
+          created_at: "2026-12-23T12:00:00Z",
+          updated_at: "2026-12-23T12:00:01Z",
+          artifact_dir: "/runs/real-job-2",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1,
+            wall_time_cap_s: 600,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/real-job-2/events", () =>
+        HttpResponse.json({
+          job_id: "real-job-2",
+          since_seq: null,
+          events: [
+            { seq: 1, type: "phase_started", claim_id: "c1", payload: null },
+            { seq: 2, type: "log_line", claim_id: "c1", payload: { line: "hello" } },
+          ],
+        }),
+      ),
+    );
+
+    renderRun("real-job-2");
+    expect(await screen.findByText("hello")).toBeInTheDocument();
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getByText(/Phase A · install \(network: pending\)/i)).toBeInTheDocument();
+  });
+});
+
+describe("JobErrorFallback", () => {
+  it("catches thrown render errors on /jobs/:jobId/* child routes", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    function Boom() {
+      throw new Error("Simulated render crash");
+      return null;
+    }
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/jobs/:jobId",
+          errorElement: <JobErrorFallback />,
+          children: [{ path: "run", element: <Boom /> }],
+        },
+      ],
+      { initialEntries: ["/jobs/job-boom/run"] },
+    );
+    try {
+      render(<RouterProvider router={router} />);
+      expect(await screen.findByTestId("job-error-fallback")).toBeInTheDocument();
+      expect(screen.getByText("Simulated render crash")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Back to job history" })).toHaveAttribute(
+        "href",
+        "/jobs",
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

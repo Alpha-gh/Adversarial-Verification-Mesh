@@ -4,9 +4,20 @@ import { Button } from "@/components/ui/button";
 
 export interface LogLineEntry {
   seq: number;
-  timestamp: string;
-  stream: string;
-  line: string;
+  timestamp?: string | null;
+  stream?: string | null;
+  line?: string | null;
+}
+
+function formatLogTime(raw: string | null | undefined): string {
+  if (typeof raw !== "string") {
+    return "—";
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length >= 19 && (trimmed[10] === "T" || trimmed[10] === " ")) {
+    return trimmed.slice(11, 19);
+  }
+  return trimmed.length > 0 ? trimmed : "—";
 }
 
 const ROW_HEIGHT = 22;
@@ -32,7 +43,9 @@ export function VirtualLogViewer({
     if (!trimmedQuery) {
       return lines;
     }
-    return lines.filter((item) => item.line.toLowerCase().includes(trimmedQuery));
+    return lines.filter((item) =>
+      (typeof item.line === "string" ? item.line : "").toLowerCase().includes(trimmedQuery),
+    );
   }, [lines, trimmedQuery]);
 
   // Auto-scroll to newest line unless paused by the user.
@@ -52,7 +65,12 @@ export function VirtualLogViewer({
   const visibleLines = filtered.slice(startIndex, endIndex);
 
   const handleCopy = async () => {
-    const text = filtered.map((l) => `[${l.timestamp}] [${l.stream}] ${l.line}`).join("\n");
+    const text = filtered
+      .map(
+        (l) =>
+          `[${typeof l.timestamp === "string" && l.timestamp ? l.timestamp : "—"}] [${typeof l.stream === "string" && l.stream ? l.stream : "stdout"}] ${typeof l.line === "string" ? l.line : ""}`,
+      )
+      .join("\n");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -150,9 +168,10 @@ export function VirtualLogViewer({
             {visibleLines.map((item, offset) => {
               const rowIndex = startIndex + offset;
               const isStderr = item.stream === "stderr";
+              const safeLine = typeof item.line === "string" ? item.line : "";
               return (
                 <div
-                  key={item.seq}
+                  key={`${item.seq}-${rowIndex}`}
                   data-testid="log-line-row"
                   style={{
                     position: "absolute",
@@ -171,9 +190,9 @@ export function VirtualLogViewer({
                     {item.seq}
                   </span>
                   <span className="shrink-0 text-[var(--ink-secondary)]">
-                    {item.timestamp.slice(11, 19)}
+                    {formatLogTime(item.timestamp)}
                   </span>
-                  <span>{item.line}</span>
+                  <span>{safeLine}</span>
                 </div>
               );
             })}

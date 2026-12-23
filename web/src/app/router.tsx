@@ -1,5 +1,6 @@
 import { createBrowserRouter, Outlet } from "react-router-dom";
 import { AppShell } from "./AppShell";
+import { JobErrorFallback } from "@/components/JobErrorFallback";
 import { JobFrame } from "@/features/job";
 import {
   BenchmarkRoute,
@@ -39,6 +40,7 @@ export const router = createBrowserRouter([
       {
         path: "/jobs/:jobId",
         element: <JobFrame />,
+        errorElement: <JobErrorFallback />,
         children: [
           { index: true, element: <JobOverviewRoute /> },
           { path: "review", element: <ReviewRoute /> },

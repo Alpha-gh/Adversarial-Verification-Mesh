@@ -24,21 +24,48 @@ import { Sparkline } from "./Sparkline";
 import { useJobEventStream } from "./useJobEventStream";
 import { VirtualLogViewer, type LogLineEntry } from "./VirtualLogViewer";
 
+interface JobFailureState {
+  seq: number;
+  errorCode: string;
+  detail: string;
+  timestamp: string;
+}
+
 interface ClaimLaneState {
   claimId: string;
   phase: "pending" | "A_install" | "B_run" | "done";
   network: "none" | "allowlist" | "pending";
+  phaseANetwork: "none" | "allowlist" | "pending";
+  argv: string[];
   cpuSamples: number[];
   memSamples: number[];
   elapsedS: number;
-  timeoutS: number;
+  timeoutS: number | null;
   logs: LogLineEntry[];
   verdict: Verdict["verdict"] | null;
   reasonCode: Verdict["reason_code"] | null;
 }
 
-function buildClaimLanes(events: RunEventRecord[]): ClaimLaneState[] {
+function asPayloadObject(raw: unknown): Record<string, unknown> {
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return {};
+}
+
+function asFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw;
+  }
+  return null;
+}
+
+function buildRunState(events: RunEventRecord[]): {
+  lanes: ClaimLaneState[];
+  failures: JobFailureState[];
+} {
   const lanes = new Map<string, ClaimLaneState>();
+  const failures: JobFailureState[] = [];
 
   const ensureLane = (claimId: string) => {
     let lane = lanes.get(claimId);
@@ -47,10 +74,12 @@ function buildClaimLanes(events: RunEventRecord[]): ClaimLaneState[] {
         claimId,
         phase: "pending",
         network: "pending",
+        phaseANetwork: "pending",
+        argv: [],
         cpuSamples: [],
         memSamples: [],
         elapsedS: 0,
-        timeoutS: 600,
+        timeoutS: null,
         logs: [],
         verdict: null,
         reasonCode: null,
@@ -61,49 +90,84 @@ function buildClaimLanes(events: RunEventRecord[]): ClaimLaneState[] {
   };
 
   for (const evt of events) {
-    const cid = evt.claim_id ?? "job";
+    const payload = asPayloadObject(evt.payload);
+    const eventTs =
+      typeof evt.ts === "string"
+        ? evt.ts
+        : typeof evt.timestamp === "string"
+          ? evt.timestamp
+          : "";
+
+    if (evt.type === "job_failed") {
+      failures.push({
+        seq: evt.seq,
+        errorCode: typeof payload.error_code === "string" ? payload.error_code : "JOB_FAILED",
+        detail: typeof payload.detail === "string" ? payload.detail : "Run failed without detail.",
+        timestamp: eventTs,
+      });
+      continue;
+    }
+
+    const cid = typeof evt.claim_id === "string" && evt.claim_id.length > 0 ? evt.claim_id : "job";
     const lane = ensureLane(cid);
 
     if (evt.type === "phase_started") {
-      const phase = String(evt.payload.phase ?? "");
-      const net = String(evt.payload.network ?? "");
+      const phase = typeof payload.phase === "string" ? payload.phase : "";
+      const net = payload.network === "none" || payload.network === "allowlist" ? payload.network : null;
       if (phase === "A_install") {
         lane.phase = "A_install";
-        lane.network = "allowlist";
+        if (net !== null) {
+          lane.network = net;
+          lane.phaseANetwork = net;
+        }
       } else if (phase === "B_run") {
         lane.phase = "B_run";
-        lane.network = "none";
-      } else if (net === "none" || net === "allowlist") {
+        if (net !== null) {
+          lane.network = net;
+        }
+      } else if (net !== null) {
         lane.network = net;
       }
+    } else if (evt.type === "claim_started") {
+      if (Array.isArray(payload.argv)) {
+        lane.argv = payload.argv.filter((part): part is string => typeof part === "string");
+      }
     } else if (evt.type === "resource_sample") {
-      const cpu = Number(evt.payload.cpu_pct ?? 0);
-      const mem = Number(evt.payload.mem_mb ?? 0);
-      const elapsed = Number(evt.payload.elapsed_s ?? lane.elapsedS);
-      const timeout = Number(evt.payload.timeout_s ?? lane.timeoutS);
-      lane.cpuSamples.push(cpu);
-      lane.memSamples.push(mem);
-      lane.elapsedS = Math.max(lane.elapsedS, elapsed);
-      lane.timeoutS = timeout > 0 ? timeout : 600;
+      const cpu = asFiniteNumber(payload.cpu_pct);
+      const mem = asFiniteNumber(payload.mem_mb);
+      const elapsed = asFiniteNumber(payload.elapsed_s);
+      const timeout = asFiniteNumber(payload.timeout_s);
+      if (cpu !== null) {
+        lane.cpuSamples.push(cpu);
+      }
+      if (mem !== null) {
+        lane.memSamples.push(mem);
+      }
+      if (elapsed !== null) {
+        lane.elapsedS = Math.max(lane.elapsedS, elapsed);
+      }
+      if (timeout !== null && timeout > 0) {
+        lane.timeoutS = timeout;
+      }
     } else if (evt.type === "log_line") {
       lane.logs.push({
         seq: evt.seq,
-        timestamp: evt.timestamp,
-        stream: String(evt.payload.stream ?? "stdout"),
-        line: String(evt.payload.line ?? ""),
+        timestamp: eventTs,
+        stream: typeof payload.stream === "string" ? payload.stream : "stdout",
+        line: typeof payload.line === "string" ? payload.line : "",
       });
     } else if (evt.type === "verdict_ready") {
       lane.phase = "done";
-      if (typeof evt.payload.verdict === "string") {
-        lane.verdict = evt.payload.verdict as Verdict["verdict"];
+      if (typeof payload.verdict === "string") {
+        lane.verdict = payload.verdict as Verdict["verdict"];
       }
-      if (typeof evt.payload.reason_code === "string") {
-        lane.reasonCode = evt.payload.reason_code as Verdict["reason_code"];
+      if (typeof payload.reason_code === "string") {
+        lane.reasonCode = payload.reason_code as Verdict["reason_code"];
       }
     }
   }
 
-  return Array.from(lanes.values());
+  return { lanes: Array.from(lanes.values()), failures };
 }
 
 export function LiveRunPage() {
@@ -144,7 +208,7 @@ export function LiveRunPage() {
     };
   }, [demoMode, jobId, refreshKey]);
 
-  const lanes = useMemo(() => buildClaimLanes(events), [events]);
+  const { lanes, failures } = useMemo(() => buildRunState(events), [events]);
 
   // Throttled polite live region (at most 1 announcement every 1.5s).
   useEffect(() => {
@@ -257,6 +321,21 @@ export function LiveRunPage() {
         </div>
       )}
 
+      {failures.length > 0 && (
+        <div
+          role="alert"
+          data-testid="job-failed-banner"
+          className="flex flex-col gap-1 rounded-[var(--radius-sm)] border border-[var(--verdict-build-border)] bg-[var(--verdict-build-bg)] px-3.5 py-2.5 text-xs text-[var(--verdict-build-fg)]"
+        >
+          {failures.map((failure) => (
+            <p key={failure.seq} className="break-words">
+              <strong className="font-mono-tabular font-medium">{failure.errorCode}:</strong>{" "}
+              {failure.detail}
+            </p>
+          ))}
+        </div>
+      )}
+
       {lanes.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
@@ -274,10 +353,16 @@ export function LiveRunPage() {
         </Card>
       ) : (
         lanes.map((lane) => {
-          const elapsedPct = Math.min(
-            100,
-            Math.round((lane.elapsedS / Math.max(1, lane.timeoutS)) * 100),
-          );
+          const hasTimeout = lane.timeoutS !== null && lane.timeoutS > 0;
+          const elapsedPct = hasTimeout
+            ? Math.min(100, Math.round((lane.elapsedS / lane.timeoutS!) * 100))
+            : 0;
+          const phaseANetLabel =
+            lane.phaseANetwork === "none"
+              ? "network: none"
+              : lane.phaseANetwork === "allowlist"
+                ? "network: allowlist"
+                : "network: pending";
           return (
             <Card key={lane.claimId} data-testid={`claim-lane-${lane.claimId}`}>
               <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
@@ -294,12 +379,12 @@ export function LiveRunPage() {
                       }`}
                     >
                       <Lock className="h-3 w-3" aria-hidden="true" />
-                      Phase A · install (network: allowlist)
+                      Phase A · install ({phaseANetLabel})
                     </span>
                     <ArrowRight className="h-3 w-3 text-[var(--ink-secondary)]" aria-hidden="true" />
                     <span
                       className={`inline-flex items-center gap-1 rounded-[var(--radius-sm)] border px-2 py-0.5 font-mono-tabular text-[11px] font-medium ${
-                        lane.network === "none"
+                        lane.phase === "B_run" || (lane.phase === "done" && lane.network === "none")
                           ? "border-[var(--verdict-match-border)] bg-[var(--verdict-match-bg)] text-[var(--verdict-match-fg)]"
                           : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]"
                       }`}
@@ -308,6 +393,14 @@ export function LiveRunPage() {
                       Phase B · run (network: none)
                     </span>
                   </div>
+                  {lane.argv.length > 0 && (
+                    <p
+                      data-testid="claim-started-argv"
+                      className="mt-2 break-all rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono-tabular text-[11px] text-[var(--ink-primary)]"
+                    >
+                      $ {lane.argv.join(" ")}
+                    </p>
+                  )}
                 </div>
 
                 {lane.verdict && (
@@ -325,22 +418,24 @@ export function LiveRunPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-[var(--ink-secondary)]">Elapsed vs timeout</span>
                     <span className="font-mono-tabular text-[var(--ink-primary)]">
-                      {lane.elapsedS.toFixed(1)} s / {lane.timeoutS} s
+                      {lane.elapsedS.toFixed(1)} s / {hasTimeout ? `${lane.timeoutS} s` : "—"}
                     </span>
                   </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Elapsed runtime against timeout"
-                    aria-valuemin={0}
-                    aria-valuemax={lane.timeoutS}
-                    aria-valuenow={Math.round(lane.elapsedS)}
-                    className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
-                  >
+                  {hasTimeout && (
                     <div
-                      className="h-full bg-[var(--accent)]"
-                      style={{ width: `${Math.max(lane.elapsedS > 0 ? 2 : 0, elapsedPct)}%` }}
-                    />
-                  </div>
+                      role="progressbar"
+                      aria-label="Elapsed runtime against timeout"
+                      aria-valuemin={0}
+                      aria-valuemax={lane.timeoutS!}
+                      aria-valuenow={Math.round(lane.elapsedS)}
+                      className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+                    >
+                      <div
+                        className="h-full bg-[var(--accent)]"
+                        style={{ width: `${Math.max(lane.elapsedS > 0 ? 2 : 0, elapsedPct)}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {/* CPU & Memory sparklines */}

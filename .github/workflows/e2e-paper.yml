@@ -1,0 +1,558 @@
+name: End-to-End Paper Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      arxiv_url:
+        description: "Public arXiv abstract URL (https://arxiv.org/abs/<id>)"
+        required: true
+        type: string
+        default: "https://arxiv.org/abs/1902.07153"
+      gemini_model:
+        description: "Gemini model name for Stage 1 extraction"
+        required: true
+        type: string
+        default: "gemini-3.5-flash"
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    name: "Stage 1: Extract claims"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      job_id: ${{ steps.extract.outputs.job_id }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate workflow inputs
+        shell: bash
+        env:
+          ARXIV_URL: ${{ inputs.arxiv_url }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          arxiv_url = os.environ.get("ARXIV_URL", "").strip()
+          gemini_model = os.environ.get("GEMINI_MODEL", "").strip()
+
+          url_re = re.compile(
+              r"^https://arxiv\.org/abs/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?$"
+          )
+          model_re = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+          errors: list[str] = []
+          if not url_re.fullmatch(arxiv_url):
+              errors.append(
+                  f"Invalid arxiv_url {arxiv_url!r}: expected https://arxiv.org/abs/<id>."
+              )
+          if not model_re.fullmatch(gemini_model):
+              errors.append(
+                  f"Invalid gemini_model {gemini_model!r}: expected ^[A-Za-z0-9][A-Za-z0-9._-]{{0,127}}$."
+              )
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}", file=sys.stderr)
+              sys.exit(1)
+
+          print("Inputs validated.")
+          PY
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Prepare fixed handoff directory
+        shell: bash
+        env:
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: mkdir -p "$RUNS_DIR"
+
+      - name: Extract claims (Stage 1)
+        id: extract
+        shell: bash
+        env:
+          ARXIV_URL: ${{ inputs.arxiv_url }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MESH_EXTRACTOR: mesh.orchestrator.real_stages:build_extractor
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: |
+          set -euo pipefail
+          set +e
+          uv run --no-sync mesh extract "$ARXIV_URL" --runs-dir "$RUNS_DIR" 2>&1 | tee "$RUNS_DIR/extract.log"
+          extract_rc=$?
+          set -e
+
+          job_id="$(python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          log_path = Path(os.environ["RUNS_DIR"]) / "extract.log"
+          if not log_path.is_file():
+              sys.exit(0)
+          text = log_path.read_text(encoding="utf-8", errors="replace")
+          match = re.search(r"^Job ID:\s*([A-Za-z0-9_-]+)\s*$", text, re.MULTILINE)
+          if match:
+              print(match.group(1))
+          PY
+          )"
+
+          if [[ -n "$job_id" ]]; then
+            echo "job_id=$job_id" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$extract_rc" -ne 0 ]]; then
+            echo "::error::mesh extract exited with code $extract_rc." >&2
+            exit "$extract_rc"
+          fi
+
+          if [[ -z "$job_id" ]]; then
+            echo "::error::Could not determine Job ID from extract.log." >&2
+            exit 1
+          fi
+
+          export JOB_ID="$job_id"
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          runs_dir = Path(os.environ["RUNS_DIR"])
+          job_id = os.environ["JOB_ID"]
+          db_path = runs_dir / "mesh.db"
+          claims_path = runs_dir / job_id / "claims.json"
+
+          if not db_path.is_file():
+              print(f"::error::Expected job database missing at {db_path}.", file=sys.stderr)
+              sys.exit(1)
+          if not claims_path.is_file():
+              print(f"::error::Expected claims file missing at {claims_path}.", file=sys.stderr)
+              sys.exit(1)
+
+          data = json.loads(claims_path.read_text(encoding="utf-8"))
+          claims = data.get("claims") or []
+          if len(claims) == 0:
+              print("::error::Stage 1 extracted zero claims.", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified mesh.db and {len(claims)} extracted claim(s) for job {job_id}.")
+          PY
+
+      - name: Scan handoff files for API key leakage
+        id: secret-scan
+        if: always()
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.parse
+          from pathlib import Path
+
+          runs_dir = Path(os.environ["RUNS_DIR"])
+          github_output = os.environ.get("GITHUB_OUTPUT")
+          secret = os.environ.get("GEMINI_API_KEY", "")
+
+          def set_output(key: str, value: str) -> None:
+              if github_output:
+                  with open(github_output, "a", encoding="utf-8") as fh:
+                      fh.write(f"{key}={value}\n")
+
+          if not runs_dir.exists():
+              set_output("clean", "true")
+              print("Handoff directory does not exist; nothing to scan.")
+              sys.exit(0)
+
+          needles: list[bytes] = []
+          if secret:
+              variants = {
+                  secret,
+                  json.dumps(secret)[1:-1],
+                  urllib.parse.quote(secret, safe=""),
+              }
+              needles = [v.encode("utf-8") for v in variants if v]
+          else:
+              print("Warning: GEMINI_API_KEY was empty in environment; skipping literal key scan.")
+
+          leaked_files: list[str] = []
+          if needles:
+              for path in sorted(runs_dir.rglob("*")):
+                  if not path.is_file():
+                      continue
+                  raw = path.read_bytes()
+                  if any(needle in raw for needle in needles):
+                      leaked_files.append(str(path.relative_to(runs_dir)))
+
+          if leaked_files:
+              set_output("clean", "false")
+              for rel in leaked_files:
+                  print(f"::error::Secret leak detected in {rel}; refusing to upload artifacts.", file=sys.stderr)
+              sys.exit(1)
+
+          set_output("clean", "true")
+          print("Secret leak scan passed.")
+          PY
+
+      - name: Upload Stage 1 handoff artifacts
+        if: always() && steps.secret-scan.outputs.clean == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-extracted-job
+          retention-days: 7
+          if-no-files-found: warn
+          path: /tmp/mesh-e2e-runs/
+
+      - name: Write Stage 1 job summary
+        if: always()
+        shell: bash
+        env:
+          ARXIV_URL: ${{ inputs.arxiv_url }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
+          JOB_ID: ${{ steps.extract.outputs.job_id }}
+          EXTRACT_OUTCOME: ${{ steps.extract.outcome }}
+          SCAN_CLEAN: ${{ steps.secret-scan.outputs.clean }}
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          lines = ["## Stage 1 Extraction Summary", ""]
+          arxiv_url = os.environ.get("ARXIV_URL", "")
+          gemini_model = os.environ.get("GEMINI_MODEL", "")
+          job_id = os.environ.get("JOB_ID", "")
+          outcome = os.environ.get("EXTRACT_OUTCOME", "")
+          scan_clean = os.environ.get("SCAN_CLEAN", "")
+          runs_dir = Path(os.environ["RUNS_DIR"])
+
+          lines.append(f"- **Paper URL**: `{arxiv_url}`")
+          lines.append(f"- **Model**: `{gemini_model}`")
+          lines.append(f"- **Job ID**: `{job_id or '(not created)'}`")
+          lines.append(f"- **Extract outcome**: `{outcome}`")
+          lines.append(f"- **Secret scan clean**: `{scan_clean}`")
+
+          if scan_clean != "true":
+              lines.append("")
+              lines.append("> **Upload blocked:** secret scan did not pass.")
+          else:
+              claims_path = runs_dir / job_id / "claims.json" if job_id else None
+              if claims_path and claims_path.is_file():
+                  data = json.loads(claims_path.read_text(encoding="utf-8"))
+                  claims = data.get("claims") or []
+                  skipped = data.get("skipped") or []
+                  repo = data.get("repo") or {}
+                  lines.append(f"- **Claims extracted**: {len(claims)}")
+                  lines.append(f"- **Skipped items**: {len(skipped)}")
+                  if repo:
+                      lines.append(f"- **Repo**: `{repo.get('url', '')}` @ `{repo.get('commit', '')}`")
+              else:
+                  log_path = runs_dir / "extract.log"
+                  if log_path.is_file():
+                      tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+                      if tail:
+                          lines.extend(["", "### Extract log (tail)", "", "```text", *tail, "```"])
+
+          report = "\n".join(lines) + "\n"
+          print(report)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(report)
+          PY
+
+  run-and-report:
+    name: "Stage 2 & 3: Run sandbox and report"
+    needs: extract
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Download Stage 1 handoff artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-extracted-job
+          path: /tmp/mesh-e2e-runs
+
+      - name: Verify handed-over database and absolute paths
+        shell: bash
+        env:
+          JOB_ID: ${{ needs.extract.outputs.job_id }}
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          runs_dir = Path(os.environ["RUNS_DIR"])
+          job_id = os.environ.get("JOB_ID", "").strip()
+          if not job_id:
+              print("::error::Missing JOB_ID output from extract job.", file=sys.stderr)
+              sys.exit(1)
+
+          db_path = runs_dir / "mesh.db"
+          if not db_path.is_file():
+              print(f"::error::Handed-over database missing at {db_path}.", file=sys.stderr)
+              sys.exit(1)
+
+          conn = sqlite3.connect(db_path)
+          try:
+              row = conn.execute(
+                  "SELECT state, artifact_dir FROM jobs WHERE job_id = ?",
+                  (job_id,),
+              ).fetchone()
+          finally:
+              conn.close()
+
+          if row is None:
+              print(f"::error::Job {job_id!r} not found in {db_path}.", file=sys.stderr)
+              sys.exit(1)
+
+          state, artifact_dir = row
+          expected_dir = (runs_dir / job_id).resolve()
+          actual_dir = Path(artifact_dir).resolve()
+          if actual_dir != expected_dir:
+              print(
+                  f"::error::Stored artifact_dir {actual_dir} does not match expected {expected_dir}.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          claims_path = actual_dir / "claims.json"
+          if not claims_path.is_file():
+              print(f"::error::claims.json missing at {claims_path}.", file=sys.stderr)
+              sys.exit(1)
+
+          data = json.loads(claims_path.read_text(encoding="utf-8"))
+          claims = data.get("claims") or []
+          if len(claims) == 0:
+              print("::error::claims.json contains zero claims.", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"Verified handoff for job {job_id}: state={state}, "
+              f"artifact_dir={actual_dir}, claims={len(claims)}."
+          )
+          PY
+
+      - name: Verify Docker daemon is reachable
+        run: docker info
+
+      - name: Build sandbox and egress proxy images
+        run: |
+          docker build -f docker/Dockerfile.py310 -t mesh/sandbox-py310:latest docker
+          docker build -f docker/Dockerfile.py311 -t mesh/sandbox-py311:latest docker
+          docker build -f docker/Dockerfile.py312 -t mesh/sandbox-py312:latest docker
+          docker build -f docker/egress-proxy/Dockerfile -t mesh/egress-proxy:latest docker/egress-proxy
+
+      - name: Approve and run Stage 2 (real sandbox runner)
+        id: run-stage2
+        continue-on-error: true
+        shell: bash
+        env:
+          JOB_ID: ${{ needs.extract.outputs.job_id }}
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: |
+          set -o pipefail
+          uv run --no-sync mesh run "$JOB_ID" --approve --execute --runner sandbox --runs-dir "$RUNS_DIR" 2>&1 | tee "$RUNS_DIR/$JOB_ID/ci_run.log"
+
+      - name: Generate Stage 3 report
+        id: run-stage3
+        if: always() && steps.run-stage2.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          JOB_ID: ${{ needs.extract.outputs.job_id }}
+          RUNS_DIR: /tmp/mesh-e2e-runs
+        run: |
+          set -o pipefail
+          uv run --no-sync mesh report "$JOB_ID" --runs-dir "$RUNS_DIR" 2>&1 | tee "$RUNS_DIR/$JOB_ID/ci_report.log"
+
+      - name: Upload pipeline artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-pipeline-artifacts
+          retention-days: 14
+          if-no-files-found: warn
+          path: /tmp/mesh-e2e-runs/
+
+      - name: Summarize verdicts and enforce workflow gate
+        if: always()
+        shell: bash
+        env:
+          JOB_ID: ${{ needs.extract.outputs.job_id }}
+          RUNS_DIR: /tmp/mesh-e2e-runs
+          STAGE2_OUTCOME: ${{ steps.run-stage2.outcome }}
+          STAGE3_OUTCOME: ${{ steps.run-stage3.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          job_id = os.environ.get("JOB_ID", "").strip()
+          runs_dir = Path(os.environ["RUNS_DIR"])
+          stage2_outcome = os.environ.get("STAGE2_OUTCOME", "")
+          stage3_outcome = os.environ.get("STAGE3_OUTCOME", "")
+
+          def md_cell(val: object) -> str:
+              text = str(val) if val is not None else "—"
+              return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+          def fmt_num(val: object) -> str:
+              if val is None:
+                  return "—"
+              if isinstance(val, float):
+                  return f"{val:.6g}"
+              return str(val)
+
+          lines = ["## End-to-End Pipeline Summary", ""]
+          lines.append(f"- **Job ID**: `{job_id or '(missing)'}`")
+          lines.append(f"- **Stage 2 outcome**: `{stage2_outcome}`")
+          lines.append(f"- **Stage 3 outcome**: `{stage3_outcome}`")
+
+          failed_gate = False
+          errors: list[str] = []
+
+          if not job_id:
+              failed_gate = True
+              errors.append("Missing JOB_ID output from extract job.")
+          if stage2_outcome != "success":
+              failed_gate = True
+              errors.append(f"Stage 2 (`mesh run`) failed with outcome `{stage2_outcome}`.")
+          if stage3_outcome != "success":
+              failed_gate = True
+              errors.append(f"Stage 3 (`mesh report`) did not succeed (outcome `{stage3_outcome}`).")
+
+          job_dir = runs_dir / job_id if job_id else None
+          claims_path = job_dir / "claims.json" if job_dir else None
+          verdicts_path = job_dir / "verdicts.json" if job_dir else None
+
+          claims_by_id: dict[str, dict] = {}
+          claims_list: list[dict] = []
+          if claims_path and claims_path.is_file():
+              claims_data = json.loads(claims_path.read_text(encoding="utf-8"))
+              claims_list = claims_data.get("claims") or []
+              for claim in claims_list:
+                  cid = claim.get("claim_id", "")
+                  if cid:
+                      claims_by_id[cid] = claim
+              if len(claims_list) == 0:
+                  failed_gate = True
+                  errors.append("claims.json contains zero claims.")
+          else:
+              failed_gate = True
+              errors.append("claims.json is missing.")
+
+          verdicts_list: list[dict] = []
+          if verdicts_path and verdicts_path.is_file():
+              verdicts_data = json.loads(verdicts_path.read_text(encoding="utf-8"))
+              verdicts_list = verdicts_data.get("verdicts") or []
+              if len(verdicts_list) == 0:
+                  failed_gate = True
+                  errors.append("verdicts.json contains zero verdicts.")
+          else:
+              failed_gate = True
+              errors.append("verdicts.json is missing.")
+
+          if verdicts_list:
+              lines.extend([
+                  "",
+                  "| Claim ID | Command | Pattern | Verdict | Reason Code | Reported | Measured Runs | Measured Agg | Delta |",
+                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+              ])
+              for v in verdicts_list:
+                  cid = v.get("claim_id", "")
+                  claim = claims_by_id.get(cid, {})
+                  entry = claim.get("entry") or {}
+                  argv = entry.get("argv")
+                  if not argv:
+                      cmds = v.get("commands_run") or []
+                      argv = cmds[0] if cmds else []
+                  output_spec = entry.get("output") or {}
+                  pat = output_spec.get("pattern", "—")
+                  occ = output_spec.get("occurrence", "")
+                  pat_display = f"{pat} ({occ})" if occ and pat != "—" else pat
+                  measured_runs = ", ".join(fmt_num(x) for x in (v.get("measured_runs") or [])) or "—"
+
+                  lines.append(
+                      "| "
+                      + " | ".join([
+                          f"`{md_cell(cid)}`",
+                          f"`{md_cell(' '.join(str(a) for a in argv) if argv else '—')}`",
+                          f"`{md_cell(pat_display)}`",
+                          f"`{md_cell(v.get('verdict'))}`",
+                          f"`{md_cell(v.get('reason_code'))}`",
+                          md_cell(fmt_num(v.get("reported"))),
+                          md_cell(measured_runs),
+                          md_cell(fmt_num(v.get("measured_agg"))),
+                          md_cell(fmt_num(v.get("delta"))),
+                      ])
+                      + " |"
+                  )
+
+          if errors:
+              lines.extend(["", "### Workflow Gate Failures", ""])
+              for err in errors:
+                  lines.append(f"- {err}")
+
+          if job_dir and failed_gate:
+              for log_name in ("ci_run.log", "ci_report.log", "trace.jsonl"):
+                  lp = job_dir / log_name
+                  if lp.is_file():
+                      tail = lp.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+                      if tail:
+                          lines.extend(["", f"### `{log_name}` (tail)", "", "```text", *tail, "```"])
+
+          report = "\n".join(lines) + "\n"
+          print(report)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(report)
+
+          if failed_gate:
+              sys.exit(1)
+          PY

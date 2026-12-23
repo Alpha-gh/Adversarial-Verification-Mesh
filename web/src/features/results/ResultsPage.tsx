@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, CheckCircle2, CircleSlash, Terminal } from "lucide-react";
 import { apiFetchJson } from "@/api/client";
+import { isDemoModeEnabled } from "@/api/mode";
 import type { Verdict, VerdictsFile } from "@/api/generated";
 import { BackendDownState } from "@/components/BackendDownState";
 import { AuthorFixDrawer } from "@/features/rebuttal";
@@ -30,10 +31,14 @@ export function ResultsPage() {
     return (
       <BackendDownState
         onRetry={() => void query.refetch()}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
+        onUseDemo={
+          isDemoModeEnabled()
+            ? () => {
+                setBackendDownSimulated(false);
+                window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
+              }
+            : undefined
+        }
       />
     );
   }

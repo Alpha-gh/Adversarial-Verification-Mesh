@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   WifiOff,
 } from "lucide-react";
+import { isDemoModeEnabled } from "@/api/mode";
 import { BackendDownState } from "@/components/BackendDownState";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
@@ -137,10 +138,14 @@ export function LiveRunPage() {
     return (
       <BackendDownState
         onRetry={retry}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
+        onUseDemo={
+          isDemoModeEnabled()
+            ? () => {
+                setBackendDownSimulated(false);
+                window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
+              }
+            : undefined
+        }
       />
     );
   }

@@ -2,10 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./design/tokens.css";
 import { App } from "./app/App";
+import { isDemoModeEnabled } from "./api/mode";
 
 async function bootstrap() {
-  const demoEnabled = import.meta.env.VITE_DEMO_MODE !== "false";
-  if (demoEnabled) {
+  if (isDemoModeEnabled()) {
     const { worker } = await import("./mocks/browser");
     await worker.start({
       onUnhandledRequest: "bypass",

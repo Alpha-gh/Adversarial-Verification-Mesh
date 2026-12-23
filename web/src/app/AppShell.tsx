@@ -12,6 +12,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { getApiBaseUrl, isDemoModeEnabled } from "@/api/mode";
 import { SandboxStatusBar } from "@/components/SandboxStatusBar";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/design/theme";
@@ -29,8 +30,12 @@ const NAV_ITEMS = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggleTheme } = useTheme();
+  const demoMode = isDemoModeEnabled();
+  const apiBaseUrl = getApiBaseUrl();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [backendDown, setBackendDown] = useState(() => isBackendDownSimulated());
+  const [backendDown, setBackendDown] = useState(() =>
+    demoMode ? isBackendDownSimulated() : false,
+  );
 
   const handleToggleBackendDown = () => {
     const next = !backendDown;
@@ -45,29 +50,40 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to main content
       </a>
 
-      {/* Persistent Demo Mode banner */}
+      {/* Persistent API / Demo Mode banner */}
       <div
         role="region"
-        aria-label="Demo mode status"
+        aria-label={demoMode ? "Demo mode status" : "API mode status"}
         className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-1.5 text-xs text-[var(--ink-secondary)]"
       >
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono-tabular rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--ink-primary)]">
-              Demo Mode
+              {demoMode ? "Demo Mode" : "Live API"}
             </span>
             <span>
-              Running offline with Mock Service Worker and golden fixtures. No live backend or
-              network calls.
+              {demoMode ? (
+                "Running offline with Mock Service Worker and golden fixtures. No live backend or network calls."
+              ) : (
+                <>
+                  Connected to live API{" "}
+                  <span className="font-mono-tabular text-[var(--ink-primary)]">
+                    ({apiBaseUrl || "same-origin /api"})
+                  </span>
+                  .
+                </>
+              )}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={handleToggleBackendDown}
-            className="font-mono-tabular text-[11px] underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--ink-primary)] cursor-pointer"
-          >
-            {backendDown ? "Restore mock API" : "Simulate backend down"}
-          </button>
+          {demoMode && (
+            <button
+              type="button"
+              onClick={handleToggleBackendDown}
+              className="font-mono-tabular text-[11px] underline decoration-[var(--border-strong)] underline-offset-2 hover:text-[var(--ink-primary)] cursor-pointer"
+            >
+              {backendDown ? "Restore mock API" : "Simulate backend down"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -150,7 +166,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 Mesh
               </Link>
-              <SandboxStatusBar mode="offline" />
+              <SandboxStatusBar mode={demoMode ? "offline" : "live_unknown"} />
             </div>
 
             <div className="flex items-center gap-2">

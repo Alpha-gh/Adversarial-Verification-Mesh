@@ -125,10 +125,17 @@ export function useJobEventStream(jobId: string, refreshKey = 0): UseJobEventStr
               return;
             }
             try {
-              const parsed = JSON.parse(msg.data) as RunEventRecord;
-              if (typeof parsed.seq === "number") {
-                lastSeqRef.current = Math.max(lastSeqRef.current, parsed.seq);
-                setEvents((prev) => mergeEvents(prev, [parsed]));
+              const parsed = JSON.parse(msg.data) as unknown;
+              if (
+                parsed !== null &&
+                typeof parsed === "object" &&
+                !Array.isArray(parsed) &&
+                typeof (parsed as RunEventRecord).seq === "number" &&
+                Number.isFinite((parsed as RunEventRecord).seq)
+              ) {
+                const record = parsed as RunEventRecord;
+                lastSeqRef.current = Math.max(lastSeqRef.current, record.seq);
+                setEvents((prev) => mergeEvents(prev, [record]));
               }
             } catch {
               // Ignore malformed event frames safely.

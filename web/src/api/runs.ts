@@ -1,9 +1,17 @@
 export interface RunEventRecord {
   seq: number;
-  type: "phase_started" | "claim_started" | "resource_sample" | "log_line" | "verdict_ready";
-  timestamp: string;
-  claim_id?: string;
-  payload: Record<string, unknown>;
+  type:
+    | "phase_started"
+    | "claim_started"
+    | "resource_sample"
+    | "log_line"
+    | "verdict_ready"
+    | "job_failed"
+    | (string & {});
+  ts?: string;
+  timestamp?: string;
+  claim_id?: string | null;
+  payload?: Record<string, unknown> | null;
 }
 
 export interface OverlayRecordView {

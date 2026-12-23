@@ -1,0 +1,14 @@
+{
+  "model": "gemini-3.5-flash",
+  "prompt_hash": "3ae16ccc5de9f57f39dd500a1c070a4ed84a1e7c91e6dc59c76469c95fdfa217",
+  "prompt_name": "claim_extraction",
+  "prompt_version": "v1",
+  "raw_text": "{\"proposals\":[{\"table_id\":\"pdf_p6_t3\",\"row\":18,\"column\":1,\"dataset\":\"Cora\",\"metric\":\"Accuracy\",\"argv\":[\"python\",\"citation.py\",\"--dataset\",\"cora\",\"--tuned\"],\"cwd\":\".\",\"output\":{\"kind\":\"regex\",\"pattern\":\"([0-9.]+)\"},\"seed\":null,\"deterministic\":false,\"timeout_s\":600},{\"table_id\":\"pdf_p6_t3\",\"row\":18,\"column\":2,\"dataset\":\"Citeseer\",\"metric\":\"Accuracy\",\"argv\":[\"python\",\"citation.py\",\"--dataset\",\"citeseer\",\"--tuned\",\"--epochs\",\"150\"],\"cwd\":\".\",\"output\":{\"kind\":\"regex\",\"pattern\":\"([0-9.]+)\"},\"seed\":null,\"deterministic\":false,\"timeout_s\":600},{\"table_id\":\"pdf_p6_t3\",\"row\":18,\"column\":3,\"dataset\":\"Pubmed\",\"metric\":\"Accuracy\",\"argv\":[\"python\",\"citation.py\",\"--dataset\",\"pubmed\",\"--tuned\"],\"cwd\":\".\",\"output\":{\"kind\":\"regex\",\"pattern\":\"([0-9.]+)\"},\"seed\":null,\"deterministic\":false,\"timeout_s\":600}]}",
+  "source_hash": "4931c982755617dbfebec28c5172131eb205603d5f022ac063ee047ef54e62f6",
+  "usage": {
+    "completion_tokens": 261,
+    "cost": 0.0,
+    "prompt_tokens": 7420,
+    "total_tokens": 9079
+  }
+}

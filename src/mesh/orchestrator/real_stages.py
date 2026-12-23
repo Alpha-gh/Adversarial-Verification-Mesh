@@ -6,12 +6,18 @@ remains completely offline with zero dependency on live API keys.
 
 from __future__ import annotations
 
+import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from mesh.orchestrator.settings import ConfigError, MeshSettings, load_settings
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_SCRIPT_FILES = 5
+DEFAULT_MAX_SCRIPT_BYTES = 64 * 1024
 
 LLMMode = Literal["live", "record", "replay"]
 
@@ -64,11 +70,59 @@ def build_extractor(
     when ``llm_client`` is not supplied and ``mode`` is ``"live"`` or ``"record"``.
     """
     from mesh.extractor.extractor import ArxivClaimExtractor, ExtractorSettings
-    from mesh.ingest.fetcher import ArxivFetcher
-    from mesh.ingest.github_recon import GitHubReconClient
+    from mesh.ingest.fetcher import ArxivFetcher, FetchError
+    from mesh.ingest.github_recon import (
+        _README_PY_PATH_RE,
+        GitHubRateLimitError,
+        GitHubReconClient,
+    )
+    from mesh.ingest.models import ParsedGitHubRepo, ScriptFile
     from mesh.llm.errors import LLMConfigError
     from mesh.llm.gemini import GeminiLLMClient
     from mesh.llm.models import DEFAULT_GEMINI_API_KEY_ENV, DEFAULT_GEMINI_MODEL_ENV, LLMSettings
+
+    class _ScriptSafeGitHubReconClient(GitHubReconClient):
+        """GitHubReconClient that stops optional script fetching cleanly on rate limits."""
+
+        def _fetch_script_contents(
+            self,
+            parsed: ParsedGitHubRepo,
+            commit_sha: str,
+            script_paths: Sequence[str],
+            readme: str,
+        ) -> tuple[ScriptFile, ...]:
+            if not self._include_script_contents or self._max_script_files <= 0:
+                return ()
+            script_set = set(script_paths)
+            prioritized: list[str] = []
+            for match in _README_PY_PATH_RE.finditer(readme):
+                cand = match.group(1).lstrip("./")
+                if cand in script_set and cand not in prioritized:
+                    prioritized.append(cand)
+            for rel_path in script_paths:
+                if rel_path.endswith(".py") and rel_path not in prioritized:
+                    prioritized.append(rel_path)
+
+            fetched: list[ScriptFile] = []
+            for rel_path in prioritized[: self._max_script_files]:
+                try:
+                    content = self._fetch_requirement_file_content(
+                        parsed,
+                        rel_path,
+                        commit_sha,
+                        max_bytes=self._max_script_bytes,
+                    )
+                except (GitHubRateLimitError, FetchError) as exc:
+                    logger.warning(
+                        "Stopping optional script fetch for %s at %s: %s",
+                        parsed.slug,
+                        rel_path,
+                        exc,
+                    )
+                    break
+                if content:
+                    fetched.append(ScriptFile(path=rel_path, content=content))
+            return tuple(fetched)
 
     source_env = env if env is not None else os.environ
     active_settings = settings if settings is not None else load_settings(env=source_env)
@@ -111,7 +165,15 @@ def build_extractor(
             raise ConfigError(str(exc)) from exc
 
     active_fetcher = fetcher if fetcher is not None else ArxivFetcher(cache_dir / "arxiv")
-    active_recon = recon_client if recon_client is not None else GitHubReconClient()
+    active_recon = (
+        recon_client
+        if recon_client is not None
+        else _ScriptSafeGitHubReconClient(
+            fetch_script_contents=True,
+            max_script_files=DEFAULT_MAX_SCRIPT_FILES,
+            max_script_bytes=DEFAULT_MAX_SCRIPT_BYTES,
+        )
+    )
     extractor_settings = ExtractorSettings(max_claims=active_settings.budgets.max_claims)
 
     kwargs: dict[str, Any] = {

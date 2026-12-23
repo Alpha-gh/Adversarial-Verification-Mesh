@@ -1,0 +1,14 @@
+{
+  "model": "gemini-3.5-flash",
+  "prompt_hash": "e4ecc92c9efa52520ddd32f5ce5e17e2aaf652219f9f02ee3e3d47b6c075b8e0",
+  "prompt_name": "claim_extraction",
+  "prompt_version": "v1",
+  "raw_text": "{\n  \"proposals\": [\n    {\n      \"table_id\": \"Table 1\",\n      \"row\": 0,\n      \"column\": 1,\n      \"dataset\": \"cora\",\n      \"metric\": \"Accuracy\",\n      \"argv\": [\n        \"python\",\n        \"citation.py\",\n        \"--dataset\",\n        \"cora\",\n        \"--tuned\"\n      ],\n      \"cwd\": \".\",\n      \"output\": {\n        \"kind\": \"regex\",\n        \"pattern\": \"(?i)accuracy[:=]\\\\s*([0-9.]+)\"\n      },\n      \"timeout_s\": 300\n    },\n    {\n      \"table_id\": \"Table 1\",\n      \"row\": 1,\n      \"column\": 1,\n      \"dataset\": \"citeseer\",\n      \"metric\": \"Accuracy\",\n      \"argv\": [\n        \"python\",\n        \"citation.py\",\n        \"--dataset\",\n        \"citeseer\",\n        \"--tuned\",\n        \"--epochs\",\n        \"150\"\n      ],\n      \"cwd\": \".\",\n      \"output\": {\n        \"kind\": \"regex\",\n        \"pattern\": \"(?i)accuracy[:=]\\\\s*([0-9.]+)\"\n      },\n      \"timeout_s\": 300\n    },\n    {\n      \"table_id\": \"Table 1\",\n      \"row\": 2,\n      \"column\": 1,\n      \"dataset\": \"pubmed\",\n      \"metric\": \"Accuracy\",\n      \"argv\": [\n        \"python\",\n        \"citation.py\",\n        \"--dataset\",\n        \"pubmed\",\n        \"--tuned\"\n      ],\n      \"cwd\": \".\",\n      \"output\": {\n        \"kind\": \"regex\",\n        \"pattern\": \"(?i)accuracy[:=]\\\\s*([0-9.]+)\"\n      },\n      \"timeout_s\": 300\n    }\n  ]\n}",
+  "source_hash": "4931c982755617dbfebec28c5172131eb205603d5f022ac063ee047ef54e62f6",
+  "usage": {
+    "completion_tokens": 454,
+    "cost": 0.0,
+    "prompt_tokens": 2119,
+    "total_tokens": 3933
+  }
+}

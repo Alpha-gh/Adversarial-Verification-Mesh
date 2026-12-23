@@ -12,6 +12,11 @@ import { LiveRunPage } from "@/features/run";
 import { ResultsPage } from "@/features/results";
 import { BenchmarkPage } from "@/features/benchmark";
 import { MethodologyPage } from "@/features/methodology";
+import { ReportPage } from "@/features/report/ReportPage";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetchJson } from "@/api/client";
+import type { JobRecordView } from "@/api/jobs";
+import { runnerLabel } from "@/components/RunnerProvenanceBanner";
 import { useState } from "react";
 
 const LazyMeshHero = lazy(() => import("@/features/hero/MeshHero"));
@@ -66,13 +71,61 @@ export function HistoryRoute() {
 
 export function JobOverviewRoute() {
   const { jobId = "demo-mismatch-002" } = useParams();
+  const jobQuery = useQuery({
+    queryKey: ["job", jobId],
+    queryFn: () => apiFetchJson<JobRecordView>(`/jobs/${jobId}`),
+    retry: false,
+  });
+  const job = jobQuery.data;
+
   return (
-    <div>
+    <div className="flex flex-col gap-5">
       <PageHeader
         eyebrow={`Job · ${jobId}`}
         title="Job overview"
-        description="Placeholder overview for job lifecycle transitions, sandbox configuration, and pinned repository metadata."
+        description="Lifecycle state, pinned repository metadata, selected claims, and recorded runner provenance."
       />
+      {job && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm font-medium">Execution summary</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-[var(--ink-secondary)]">State</p>
+              <p className="mt-0.5 font-mono-tabular font-medium text-[var(--ink-primary)]">
+                {job.state}
+              </p>
+            </div>
+            <div>
+              <p className="text-[var(--ink-secondary)]">Recorded runner</p>
+              <p className="mt-0.5 font-mono-tabular font-medium text-[var(--ink-primary)]">
+                {runnerLabel(job.runner_kind)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[var(--ink-secondary)]">Selected claims</p>
+              <p className="mt-0.5 font-mono-tabular font-medium text-[var(--ink-primary)]">
+                {job.selected_claim_ids.length}
+              </p>
+            </div>
+            <div>
+              <p className="text-[var(--ink-secondary)]">Source</p>
+              <p className="mt-0.5 font-mono-tabular font-medium text-[var(--ink-primary)]">
+                {job.source_kind}
+              </p>
+            </div>
+            {job.failure_reason && (
+              <div className="sm:col-span-2 lg:col-span-4">
+                <p className="text-[var(--ink-secondary)]">Failure reason</p>
+                <p className="mt-0.5 font-mono-tabular text-[var(--verdict-build-fg)]">
+                  {job.failure_reason}
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button asChild size="sm" variant="outline">
           <Link to={`/jobs/${jobId}/review`}>Review claims</Link>
@@ -120,16 +173,7 @@ export function ClaimDetailRoute() {
 }
 
 export function ReportRoute() {
-  const { jobId = "demo-mismatch-002" } = useParams();
-  return (
-    <div>
-      <PageHeader
-        eyebrow={`Diff Report · ${jobId}`}
-        title="Reproducibility Diff"
-        description="Placeholder for constructive Markdown/HTML draft report rendered by Stage 3."
-      />
-    </div>
-  );
+  return <ReportPage />;
 }
 
 export function OverlaysRoute() {

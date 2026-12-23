@@ -6,6 +6,7 @@ import { apiFetchJson } from "@/api/client";
 import { isDemoModeEnabled } from "@/api/mode";
 import type { Verdict, VerdictsFile } from "@/api/generated";
 import { BackendDownState } from "@/components/BackendDownState";
+import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { AuthorFixDrawer } from "@/features/rebuttal";
 import { setBackendDownSimulated } from "@/mocks/handlers";
 import { VerdictCard } from "./VerdictCard";
@@ -23,7 +24,8 @@ export function ResultsPage() {
 
   const query = useQuery({
     queryKey: ["verdicts", jobId, refreshTick],
-    queryFn: () => apiFetchJson<VerdictsFile>(`/jobs/${jobId}/verdicts`),
+    queryFn: () =>
+      apiFetchJson<VerdictsFile & { runner_kind?: string }>(`/jobs/${jobId}/verdicts`),
     retry: false,
   });
 
@@ -101,6 +103,10 @@ export function ResultsPage() {
           Every verdict is decided by plain deterministic Python code — never an LLM.
         </p>
       </div>
+
+      {!isDemoModeEnabled() && query.data && (
+        <RunnerProvenanceBanner runnerKind={query.data.runner_kind} contextLabel="verdicts" />
+      )}
 
       {/* Verdict count summary strip */}
       <section aria-label="Verdict summary counts" className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">

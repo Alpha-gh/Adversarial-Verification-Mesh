@@ -100,6 +100,15 @@ describe("AppShell & Routes", () => {
     vi.stubEnv("VITE_API_BASE_URL", "http://127.0.0.1:8000");
     server.use(
       http.get("http://127.0.0.1:8000/jobs", () => HttpResponse.json({ jobs: [] })),
+      http.get("http://127.0.0.1:8000/config", () =>
+        HttpResponse.json({
+          execute_enabled: true,
+          upload_enabled: true,
+          max_upload_mb: 20,
+          retention_days: 30,
+          version: "0.1.0",
+        }),
+      ),
     );
 
     renderAt("/jobs");
@@ -116,9 +125,43 @@ describe("AppShell & Routes", () => {
     expect(status).not.toHaveTextContent(/Demo/i);
   });
 
+  it("shows stub runner status from /config in live mode", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    vi.stubEnv("VITE_API_BASE_URL", "http://127.0.0.1:8000");
+    server.use(
+      http.get("http://127.0.0.1:8000/jobs", () => HttpResponse.json({ jobs: [] })),
+      http.get("http://127.0.0.1:8000/config", () =>
+        HttpResponse.json({
+          execute_enabled: true,
+          upload_enabled: true,
+          max_upload_mb: 20,
+          retention_days: 30,
+          version: "0.1.0",
+          runner_kind: "stub",
+          runner_available: true,
+          runner_detail: null,
+        }),
+      ),
+    );
+
+    renderAt("/jobs");
+    expect(await screen.findByText("Runner · Stub (not real)")).toBeInTheDocument();
+  });
+
   it("renders same-origin /api label in live mode when VITE_API_BASE_URL is empty", () => {
     vi.stubEnv("VITE_DEMO_MODE", "false");
     vi.stubEnv("VITE_API_BASE_URL", "");
+    server.use(
+      http.get("/config", () =>
+        HttpResponse.json({
+          execute_enabled: true,
+          upload_enabled: true,
+          max_upload_mb: 20,
+          retention_days: 30,
+          version: "0.1.0",
+        }),
+      ),
+    );
 
     renderAt("/jobs");
     expect(screen.getByText("Live API")).toBeInTheDocument();

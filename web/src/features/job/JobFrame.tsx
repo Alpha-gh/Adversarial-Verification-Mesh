@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { apiFetchJson } from "@/api/client";
 import type { JobRecordView } from "@/api/jobs";
+import { isDemoModeEnabled } from "@/api/mode";
 import { BackendDownState } from "@/components/BackendDownState";
+import { runnerLabel } from "@/components/RunnerProvenanceBanner";
 import { Button } from "@/components/ui/button";
 import { setBackendDownSimulated } from "@/mocks/handlers";
 import { cn } from "@/lib/utils";
@@ -98,6 +100,10 @@ export function JobFrame() {
     queryKey: ["job", jobId, refreshTick],
     queryFn: () => apiFetchJson<JobRecordView>(`/jobs/${jobId}`),
     retry: false,
+    refetchInterval: (q) => {
+      const st = q.state.data?.state;
+      return st === "RUNNING" || st === "JUDGED" ? 2000 : false;
+    },
   });
 
   const cancelMutation = useMutation({
@@ -116,10 +122,14 @@ export function JobFrame() {
     return (
       <BackendDownState
         onRetry={() => void jobQuery.refetch()}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
+        onUseDemo={
+          isDemoModeEnabled()
+            ? () => {
+                setBackendDownSimulated(false);
+                window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
+              }
+            : undefined
+        }
       />
     );
   }
@@ -185,6 +195,11 @@ export function JobFrame() {
                     <span className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--verdict-match-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--verdict-match-fg)]">
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                       Approved
+                    </span>
+                  )}
+                  {!isDemoModeEnabled() && (
+                    <span className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
+                      {runnerLabel(job.runner_kind)}
                     </span>
                   )}
                 </div>

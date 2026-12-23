@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetchJson } from "@/api/client";
+import { getApiBaseUrl } from "@/api/mode";
 import type { RunEventRecord } from "@/api/runs";
+
+const NAMED_SSE_EVENTS = [
+  "phase_started",
+  "claim_started",
+  "resource_sample",
+  "log_line",
+  "verdict_ready",
+  "job_failed",
+] as const;
 
 export type StreamConnectionState = "connecting" | "live" | "reconnecting" | "polling" | "error";
 
@@ -109,14 +119,8 @@ export function useJobEventStream(jobId: string, refreshKey = 0): UseJobEventStr
       // Upgrade to Server-Sent Events when available; fall back to 2 s polling on error.
       if (typeof window !== "undefined" && typeof window.EventSource === "function") {
         try {
-          es = new window.EventSource(`/jobs/${jobId}/events/stream`);
-          es.onopen = () => {
-            if (!cancelled) {
-              setConnectionState("live");
-              setLastError(null);
-            }
-          };
-          es.onmessage = (msg) => {
+          es = new window.EventSource(`${getApiBaseUrl()}/jobs/${jobId}/events/stream?follow=true`);
+          const handleFrame = (msg: MessageEvent<string>) => {
             if (cancelled) {
               return;
             }
@@ -130,6 +134,16 @@ export function useJobEventStream(jobId: string, refreshKey = 0): UseJobEventStr
               // Ignore malformed event frames safely.
             }
           };
+          es.onopen = () => {
+            if (!cancelled) {
+              setConnectionState("live");
+              setLastError(null);
+            }
+          };
+          es.onmessage = handleFrame;
+          for (const eventName of NAMED_SSE_EVENTS) {
+            es.addEventListener(eventName, handleFrame as EventListener);
+          }
           es.onerror = () => {
             if (cancelled) {
               return;

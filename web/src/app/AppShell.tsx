@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   BarChart3,
@@ -12,8 +13,10 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { apiFetchJson } from "@/api/client";
+import type { ApiConfigView } from "@/api/jobs";
 import { getApiBaseUrl, isDemoModeEnabled } from "@/api/mode";
-import { SandboxStatusBar } from "@/components/SandboxStatusBar";
+import { SandboxStatusBar, type SandboxMode } from "@/components/SandboxStatusBar";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/design/theme";
 import { isBackendDownSimulated, setBackendDownSimulated } from "@/mocks/handlers";
@@ -36,6 +39,28 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [backendDown, setBackendDown] = useState(() =>
     demoMode ? isBackendDownSimulated() : false,
   );
+
+  const configQuery = useQuery({
+    queryKey: ["api-config"],
+    queryFn: () => apiFetchJson<ApiConfigView>("/config"),
+    enabled: !demoMode,
+    retry: false,
+    staleTime: 30_000,
+  });
+
+  let sandboxMode: SandboxMode = "offline";
+  let sandboxDetail: string | null = null;
+  if (!demoMode) {
+    const cfg = configQuery.data;
+    if (cfg?.runner_kind === "stub") {
+      sandboxMode = "stub_runner";
+    } else if (cfg?.runner_kind === "sandbox") {
+      sandboxMode = cfg.runner_available ? "sandbox_ready" : "sandbox_unavailable";
+      sandboxDetail = cfg.runner_detail ?? null;
+    } else {
+      sandboxMode = "live_unknown";
+    }
+  }
 
   const handleToggleBackendDown = () => {
     const next = !backendDown;
@@ -166,7 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 Mesh
               </Link>
-              <SandboxStatusBar mode={demoMode ? "offline" : "live_unknown"} />
+              <SandboxStatusBar mode={sandboxMode} detail={sandboxDetail} />
             </div>
 
             <div className="flex items-center gap-2">

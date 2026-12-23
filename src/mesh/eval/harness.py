@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mesh.contracts import Claim, ClaimRunner, RunConfig
+from mesh.contracts import Claim, ClaimRunner, RepoRef, RunConfig
 from mesh.eval.fixture_runner import SELF_TEST_DISCLAIMER, FixtureSelfTestRunner
 from mesh.eval.loader import load_benchmark_cases, resolve_case_claim
 from mesh.eval.metrics import (
@@ -19,6 +21,39 @@ from mesh.eval.metrics import (
     compute_eval_metrics,
     compute_stage1_precision_recall,
 )
+
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+def _resolve_local_repo_ref(raw_repo: str, *, repo_root: Path | None) -> RepoRef | None:
+    """Resolve a git HEAD commit SHA only when case.repo points to a local directory."""
+    if "://" in raw_repo:
+        return None
+    candidate = Path(raw_repo)
+    if not candidate.is_absolute():
+        base = repo_root if repo_root is not None else Path.cwd()
+        candidate = base / candidate
+    if not candidate.is_dir():
+        return None
+
+    resolved = candidate.resolve()
+    proc = subprocess.run(
+        ["git", "-C", str(resolved), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15.0,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or "not a git repository"
+        msg = f"Local benchmark repo {resolved} has no git commit (HEAD): {detail}"
+        raise RuntimeError(msg)
+
+    sha = proc.stdout.strip()
+    if not _SHA_RE.fullmatch(sha):
+        msg = f"Local benchmark repo {resolved} returned invalid git HEAD SHA: {sha!r}"
+        raise RuntimeError(msg)
+    return RepoRef(url=str(resolved), commit=sha.lower())
 
 
 def _fmt_ratio(value: RatioValue, *, as_percent: bool = False) -> str:
@@ -159,6 +194,7 @@ def run_evaluation(
     limit: int | None = None,
     repo_root: Path | None = None,
     output_dir: Path | None = None,
+    runs_dir: Path | None = None,
     extracted_claims: list[Claim] | None = None,
     gold_claims: list[Claim] | None = None,
 ) -> EvalReport:
@@ -166,6 +202,11 @@ def run_evaluation(
     cases = load_benchmark_cases(cases_dir, limit=limit)
     use_self_test = self_test or (runner is None and fixture_runner is not None)
     active_fixture = fixture_runner if fixture_runner is not None else FixtureSelfTestRunner()
+    effective_runs_root = (
+        runs_dir
+        if runs_dir is not None
+        else (output_dir if output_dir is not None else Path("runs"))
+    )
 
     results: list[CaseResult] = []
     for case in cases:
@@ -177,6 +218,19 @@ def run_evaluation(
                 if runner is None or run_config is None:
                     msg = "runner and run_config are required when self_test=False."
                     raise RuntimeError(msg)
+                configure_fn = getattr(runner, "configure_job", None)
+                if callable(configure_fn):
+                    repo_ref = (
+                        case.repo
+                        if isinstance(case.repo, RepoRef)
+                        else _resolve_local_repo_ref(case.repo, repo_root=repo_root)
+                    )
+                    if repo_ref is not None:
+                        configure_fn(
+                            repo_ref,
+                            job_id=f"eval-{case.case_id}",
+                            runs_root=effective_runs_root,
+                        )
                 started = time.monotonic()
                 verdict = runner.run(claim, run_config)
                 wall_s = (

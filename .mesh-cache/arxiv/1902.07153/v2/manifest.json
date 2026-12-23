@@ -1,0 +1,21 @@
+{
+  "arxiv_id": "1902.07153v2",
+  "base_id": "1902.07153",
+  "fetched_at": "2026-12-23T08:16:06.117863+00:00",
+  "source_kind": "latex",
+  "tex_files": [
+    "figures/analogy.tex",
+    "macro.tex",
+    "main.tex",
+    "math_commands.tex",
+    "sections/abstract.tex",
+    "sections/analysis.tex",
+    "sections/conclusion.tex",
+    "sections/experiments.tex",
+    "sections/gcn2sgr.tex",
+    "sections/intro2.tex",
+    "sections/related_works.tex",
+    "sections/supplementary.tex"
+  ],
+  "version": 2
+}

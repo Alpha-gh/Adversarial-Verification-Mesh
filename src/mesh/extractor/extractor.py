@@ -254,8 +254,11 @@ class ArxivClaimExtractor:
 
         for raw_prop in raw_proposals:
             if not isinstance(raw_prop, dict):
-                dropped_records.append(
-                    DroppedClaimRecord(reason="proposal is not an object", hint="non-dict proposal")
+                reason = "proposal is not an object"
+                hint = "non-dict proposal"
+                dropped_records.append(DroppedClaimRecord(reason=reason, hint=hint))
+                skipped_items.append(
+                    SkippedItem(hint=f"{hint}: {reason}", reason_code=ReasonCode.METRIC_NOT_FOUND)
                 )
                 continue
 
@@ -277,14 +280,19 @@ class ArxivClaimExtractor:
                     row_idx,
                     col_idx,
                 )
+                reason = f"grounding failed: {g_res.reason}"
+                hint = f"{table_id} r={row_idx} c={col_idx}"
                 dropped_records.append(
                     DroppedClaimRecord(
-                        reason=f"grounding failed: {g_res.reason}",
-                        hint=f"{table_id} r={row_idx} c={col_idx}",
+                        reason=reason,
+                        hint=hint,
                         table_id=table_id,
                         row=row_idx,
                         column=col_idx,
                     )
+                )
+                skipped_items.append(
+                    SkippedItem(hint=f"{hint}: {reason}", reason_code=ReasonCode.METRIC_NOT_FOUND)
                 )
                 continue
 
@@ -296,13 +304,19 @@ class ArxivClaimExtractor:
             argv_res = validate_argv_allowlist(argv_raw, cwd_raw, recon.file_tree)
             if not argv_res.ok:
                 logger.info("Dropping proposal with disallowed argv: %s", argv_res.reason)
+                reason = f"argv rejected: {argv_res.reason}"
                 dropped_records.append(
                     DroppedClaimRecord(
-                        reason=f"argv rejected: {argv_res.reason}",
+                        reason=reason,
                         hint=cell_hint,
                         table_id=table_id,
                         row=grounded.row,
                         column=grounded.column,
+                    )
+                )
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"{cell_hint}: {reason}", reason_code=ReasonCode.METRIC_NOT_FOUND
                     )
                 )
                 continue
@@ -318,13 +332,19 @@ class ArxivClaimExtractor:
             out_spec, out_res = validate_output_spec(output_raw)
             if not out_res.ok or out_spec is None:
                 logger.info("Dropping proposal with invalid output spec: %s", out_res.reason)
+                reason = f"output spec invalid: {out_res.reason}"
                 dropped_records.append(
                     DroppedClaimRecord(
-                        reason=f"output spec invalid: {out_res.reason}",
+                        reason=reason,
                         hint=cell_hint,
                         table_id=table_id,
                         row=grounded.row,
                         column=grounded.column,
+                    )
+                )
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"{cell_hint}: {reason}", reason_code=ReasonCode.METRIC_NOT_FOUND
                     )
                 )
                 continue
@@ -342,13 +362,19 @@ class ArxivClaimExtractor:
                 logger.info(
                     "Dropping proposal with ambiguous output pattern: %s", refine_res.reason
                 )
+                reason = f"output pattern ambiguous: {refine_res.reason}"
                 dropped_records.append(
                     DroppedClaimRecord(
-                        reason=f"output pattern ambiguous: {refine_res.reason}",
+                        reason=reason,
                         hint=cell_hint,
                         table_id=table_id,
                         row=grounded.row,
                         column=grounded.column,
+                    )
+                )
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"{cell_hint}: {reason}", reason_code=ReasonCode.METRIC_NOT_FOUND
                     )
                 )
                 continue
@@ -453,6 +479,23 @@ class ArxivClaimExtractor:
             valid_claims,
             max_claims=self._settings.max_claims,
         )
+        for rec in dedupe_dropped:
+            if rec.reason.startswith("duplicate claim cell"):
+                continue
+            if rec.reason.startswith("exceeded max_claims limit"):
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"Not selected (claim limit): {rec.hint} ({rec.reason})",
+                        reason_code=ReasonCode.METRIC_NOT_FOUND,
+                    )
+                )
+            else:
+                skipped_items.append(
+                    SkippedItem(
+                        hint=f"{rec.hint}: {rec.reason}",
+                        reason_code=ReasonCode.METRIC_NOT_FOUND,
+                    )
+                )
         dropped_records.extend(dedupe_dropped)
         self.last_dropped = dropped_records
 

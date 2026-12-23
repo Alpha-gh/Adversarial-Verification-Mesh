@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Clock, History, Send, X } from "lucide-react";
 import { apiFetchJson } from "@/api/client";
 import type { Verdict } from "@/api/generated";
+import { isDemoModeEnabled } from "@/api/mode";
 import type { JobOverlaysView, OverlayRecordView } from "@/api/runs";
+import { runnerLabel } from "@/components/RunnerProvenanceBanner";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
 import { validateAndBuildOverlay } from "./overlayValidation";
@@ -28,6 +30,7 @@ export function AuthorFixDrawer({ open, onClose, jobId, verdict }: AuthorFixDraw
   const [envVarsText, setEnvVarsText] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
 
   const overlaysQuery = useQuery({
     queryKey: ["overlays", jobId],
@@ -87,7 +90,29 @@ export function AuthorFixDrawer({ open, onClose, jobId, verdict }: AuthorFixDraw
         body: "actor: maintainer\n",
       }),
     onSuccess: () => {
+      setDecisionError(null);
       void queryClient.invalidateQueries({ queryKey: ["overlays", jobId] });
+      void queryClient.invalidateQueries({ queryKey: ["verdicts", jobId] });
+      void queryClient.invalidateQueries({ queryKey: ["report", jobId] });
+    },
+    onError: (err) => {
+      setDecisionError(err instanceof Error ? err.message : "Could not approve overlay.");
+    },
+  });
+
+  const rejectOverlayMutation = useMutation({
+    mutationFn: (overlayId: string) =>
+      apiFetchJson<OverlayRecordView>(`/overlays/${overlayId}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: "actor: maintainer\n",
+      }),
+    onSuccess: () => {
+      setDecisionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["overlays", jobId] });
+    },
+    onError: (err) => {
+      setDecisionError(err instanceof Error ? err.message : "Could not reject overlay.");
     },
   });
 
@@ -213,7 +238,7 @@ export function AuthorFixDrawer({ open, onClose, jobId, verdict }: AuthorFixDraw
             {/* Dependency pins */}
             <div className="flex flex-col gap-1">
               <label htmlFor={pinsId} className="text-xs font-medium text-[var(--ink-primary)]">
-                Dependency pins <span className="font-normal text-[var(--ink-secondary)]">(one per line)</span>
+                Dependency pins <span className="font-normal text-[var(--ink-secondary)]">(one per line, name==version)</span>
               </label>
               <textarea
                 id={pinsId}
@@ -224,6 +249,10 @@ export function AuthorFixDrawer({ open, onClose, jobId, verdict }: AuthorFixDraw
                 aria-invalid={Boolean(validation.errors.pins)}
                 className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono-tabular text-xs text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               />
+              <p className="text-[11px] text-[var(--ink-secondary)]">
+                Dependency pins and environment overrides are recorded only and are not applied
+                during re-runs (frozen Claim contract).
+              </p>
               {validation.errors.pins && (
                 <p
                   role="alert"
@@ -306,37 +335,86 @@ export function AuthorFixDrawer({ open, onClose, jobId, verdict }: AuthorFixDraw
               <h3 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-secondary)]">
                 Submitted overlays
               </h3>
+              {decisionError && (
+                <p
+                  role="alert"
+                  className="mt-2 rounded-[var(--radius-sm)] bg-[var(--verdict-mismatch-bg)] px-3 py-2 text-xs text-[var(--verdict-mismatch-fg)]"
+                >
+                  {decisionError}
+                </p>
+              )}
               <ul className="mt-2.5 flex flex-col gap-2">
-                {overlays.map((ovl) => (
-                  <li
-                    key={ovl.overlay_id}
-                    className="flex flex-col gap-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono-tabular font-medium text-[var(--ink-primary)]">
-                        {ovl.overlay_id}
-                      </span>
-                      <span className="rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--ink-primary)]">
-                        {ovl.state}
-                      </span>
-                    </div>
-                    <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
-                      <code>{ovl.raw_yaml}</code>
-                    </pre>
-                    {ovl.state === "PENDING_APPROVAL" && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="self-start text-xs"
-                        disabled={approveOverlayMutation.isPending}
-                        onClick={() => approveOverlayMutation.mutate(ovl.overlay_id)}
-                      >
-                        Approve &amp; queue re-run (demo)
-                      </Button>
-                    )}
-                  </li>
-                ))}
+                {overlays.map((ovl) => {
+                  const awaiting =
+                    ovl.state === "AWAITING_APPROVAL" || ovl.state === "PENDING_APPROVAL";
+                  const yamlPreview =
+                    ovl.raw_yaml ??
+                    JSON.stringify(
+                      {
+                        claim_id: ovl.claim_id,
+                        extra_flags: ovl.extra_flags,
+                        dependency_pins: ovl.dep_pins,
+                        env: ovl.env_vars,
+                      },
+                      null,
+                      2,
+                    );
+                  return (
+                    <li
+                      key={ovl.overlay_id}
+                      className="flex flex-col gap-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono-tabular font-medium text-[var(--ink-primary)]">
+                          {ovl.overlay_id}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(ovl.state === "RERUN_DONE" || ovl.state === "RERUN_FAILED") && (
+                            <span className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono-tabular text-[10px] text-[var(--ink-secondary)]">
+                              {runnerLabel(ovl.runner_kind)}
+                            </span>
+                          )}
+                          <span className="rounded-[var(--radius-sm)] bg-[var(--bg-subtle)] px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--ink-primary)]">
+                            {ovl.state}
+                          </span>
+                        </div>
+                      </div>
+                      <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all font-mono-tabular text-[11px] text-[var(--ink-secondary)]">
+                        <code>{yamlPreview}</code>
+                      </pre>
+                      {awaiting && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="self-start text-xs"
+                            disabled={
+                              approveOverlayMutation.isPending || rejectOverlayMutation.isPending
+                            }
+                            onClick={() => approveOverlayMutation.mutate(ovl.overlay_id)}
+                          >
+                            {isDemoModeEnabled()
+                              ? "Approve & queue re-run (demo)"
+                              : "Approve & re-run"}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="self-start text-xs"
+                            disabled={
+                              approveOverlayMutation.isPending || rejectOverlayMutation.isPending
+                            }
+                            onClick={() => rejectOverlayMutation.mutate(ovl.overlay_id)}
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

@@ -14,7 +14,7 @@ export interface OverlayValidationResult {
 
 const SHELL_META_RE = /[;|&`$<>]/;
 const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]*$/;
-const PIN_RE = /^[A-Za-z0-9_.-]+(?:==|>=|<=|~=)[A-Za-z0-9_.+-]+$/;
+const PIN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const BLOCKED_ENV_PREFIXES = ["GEMINI_", "GITHUB_", "AWS_", "SECRET", "TOKEN", "API_KEY", "PASSWORD"];
 
 export function validateAndBuildOverlay({
@@ -97,14 +97,18 @@ export function validateAndBuildOverlay({
 
   const yamlLines = [
     `claim_id: ${JSON.stringify(claimId)}`,
-    "extra_flags:",
-    ...(flags.length > 0 ? flags.map((f) => `  - ${JSON.stringify(f)}`) : ["  # none"]),
-    "dep_pins:",
-    ...(pins.length > 0 ? pins.map((p) => `  - ${JSON.stringify(p)}`) : ["  # none"]),
-    "env_vars:",
+    ...(flags.length > 0
+      ? ["extra_flags:", ...flags.map((f) => `  - ${JSON.stringify(f)}`)]
+      : ["extra_flags: []"]),
+    ...(pins.length > 0
+      ? ["dependency_pins:", ...pins.map((p) => `  - ${JSON.stringify(p)}`)]
+      : ["dependency_pins: []"]),
     ...(Object.keys(envVars).length > 0
-      ? Object.entries(envVars).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`)
-      : ["  # none"]),
+      ? [
+          "env:",
+          ...Object.entries(envVars).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`),
+        ]
+      : ["env: {}"]),
   ];
 
   return {

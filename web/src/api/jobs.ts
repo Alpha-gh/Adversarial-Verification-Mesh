@@ -40,6 +40,7 @@ export interface JobRecordView {
   cancelled: boolean;
   dropped_claims: number;
   primary_verdict: VerdictKind | null;
+  runner_kind?: string;
   created_at: string;
   updated_at: string;
   artifact_dir: string;
@@ -77,6 +78,17 @@ export interface RepoFilePreviewResponse {
   repo_url: string;
   content: string;
   truncated: boolean;
+}
+
+export interface ApiConfigView {
+  execute_enabled: boolean;
+  upload_enabled: boolean;
+  max_upload_mb: number;
+  retention_days: number;
+  version: string;
+  runner_kind?: string;
+  runner_available?: boolean;
+  runner_detail?: string | null;
 }
 
 export interface PdfCellHint {

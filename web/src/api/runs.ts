@@ -11,11 +11,20 @@ export interface OverlayRecordView {
   job_id: string;
   claim_id: string;
   overlay_hash: string;
-  state: "PENDING_APPROVAL" | "APPROVED" | "RERUN_QUEUED" | "REJECTED";
+  state:
+    | "SUBMITTED"
+    | "AWAITING_APPROVAL"
+    | "PENDING_APPROVAL"
+    | "APPROVED"
+    | "RERUN_QUEUED"
+    | "RERUN_DONE"
+    | "RERUN_FAILED"
+    | "REJECTED";
+  runner_kind?: string;
   extra_flags: string[];
   dep_pins: string[];
   env_vars: Record<string, string>;
-  raw_yaml: string;
+  raw_yaml?: string;
   submitted_by: string;
   decided_by: string | null;
   decision_reason: string | null;

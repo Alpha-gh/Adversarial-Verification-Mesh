@@ -79,6 +79,9 @@ def test_health_and_config_endpoints(tmp_path: Path) -> None:
         "max_upload_mb": 5.0,
         "retention_days": 14,
         "version": API_VERSION,
+        "runner_kind": "stub",
+        "runner_available": True,
+        "runner_detail": None,
     }
 
 

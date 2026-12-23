@@ -171,6 +171,16 @@ def resolve_runner_spec(spec_or_alias: str) -> str:
     return RUNNER_ALIASES.get(cleaned.lower(), cleaned)
 
 
+def classify_runner_kind(spec_or_alias: str) -> str:
+    """Classify a runner import spec or alias as 'stub', 'sandbox', or 'custom'."""
+    resolved = resolve_runner_spec(spec_or_alias)
+    if resolved == DEFAULT_RUNNER_SPEC:
+        return "stub"
+    if resolved == REAL_RUNNER_SPEC:
+        return "sandbox"
+    return "custom"
+
+
 def check_docker_available() -> None:
     """Verify the Docker daemon is reachable for the real SandboxClaimRunner."""
     try:

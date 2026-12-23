@@ -9,8 +9,11 @@ import {
   ShieldCheck,
   WifiOff,
 } from "lucide-react";
+import { apiFetchJson } from "@/api/client";
+import type { JobRecordView } from "@/api/jobs";
 import { isDemoModeEnabled } from "@/api/mode";
 import { BackendDownState } from "@/components/BackendDownState";
+import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -116,6 +119,31 @@ export function LiveRunPage() {
   }, []);
 
   const { events, connectionState, lastError, retry } = useJobEventStream(jobId, refreshKey);
+  const [runnerKind, setRunnerKind] = useState<string | null>(null);
+  const demoMode = isDemoModeEnabled();
+
+  useEffect(() => {
+    if (demoMode) {
+      setRunnerKind(null);
+      return;
+    }
+    let active = true;
+    void apiFetchJson<JobRecordView>(`/jobs/${jobId}`)
+      .then((rec) => {
+        if (active) {
+          setRunnerKind(rec.runner_kind ?? "unknown");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setRunnerKind("unknown");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [demoMode, jobId, refreshKey]);
+
   const lanes = useMemo(() => buildClaimLanes(events), [events]);
 
   // Throttled polite live region (at most 1 announcement every 1.5s).
@@ -158,6 +186,10 @@ export function LiveRunPage() {
       <p aria-live="polite" className="sr-only">
         {liveAnnouncement}
       </p>
+
+      {!demoMode && runnerKind !== null && (
+        <RunnerProvenanceBanner runnerKind={runnerKind} contextLabel="run events" />
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

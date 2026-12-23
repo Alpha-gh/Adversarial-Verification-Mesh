@@ -47,6 +47,7 @@ from mesh.orchestrator.settings import (
     REAL_RUNNER_SPEC,
     MeshSettings,
     check_docker_available,
+    classify_runner_kind,
     load_stage,
     resolve_runner_spec,
 )
@@ -404,6 +405,17 @@ class Orchestrator:
         selected_claim_ids: list[str] | None = None,
     ) -> JobRecord:
         """Record explicit execution approval on an AWAITING_APPROVAL job."""
+        if selected_claim_ids is not None:
+            job = self.store.require_job(job_id)
+            if job.artifacts.claims_path.is_file():
+                claims_file = ClaimsFile.model_validate_json(
+                    job.artifacts.claims_path.read_text(encoding="utf-8")
+                )
+                valid_ids = {c.claim_id for c in claims_file.claims}
+                unknown = [cid for cid in selected_claim_ids if cid not in valid_ids]
+                if unknown:
+                    msg = f"Unknown claim ID(s) for job {job_id}: {', '.join(unknown)}"
+                    raise ValueError(msg)
         return self.store.record_approval(
             job_id,
             approved_by=approved_by,
@@ -459,6 +471,17 @@ class Orchestrator:
             job.artifacts.claims_path.read_text(encoding="utf-8")
         )
 
+        selected_ids = job.selected_claim_ids
+        if selected_ids:
+            selected_set = set(selected_ids)
+            claims_to_run = [c for c in claims_file.claims if c.claim_id in selected_set]
+        else:
+            # CLI runs without an explicit selection keep existing behaviour (run all claims).
+            claims_to_run = list(claims_file.claims)
+
+        runner_kind = classify_runner_kind(self.settings.stages.runner)
+        self.store.record_job_runner(job_id, runner_kind=runner_kind)
+
         started = time.monotonic()
         verdicts: list[Verdict] = []
         job_runner = self.build_runner_for_job(job)
@@ -466,13 +489,26 @@ class Orchestrator:
             _maybe_configure_runner(
                 job_runner, claims_file.repo, job.job_id, self.settings.runs_dir
             )
-            for claim in claims_file.claims:
+            for claim in claims_to_run:
+                if self.store.require_job(job_id).cancelled:
+                    return VerdictsFile(
+                        schema_version=claims_file.schema_version,
+                        job_id=job_id,
+                        arxiv_id=claims_file.paper.arxiv_id
+                        if job.source_kind != "pdf_upload"
+                        else None,
+                        paper_id=None,
+                        created_at=utc_now_iso(),
+                        verdicts=verdicts,
+                    )
                 self._check_wall_budget(job_id, started)
                 verdicts.append(job_runner.run(claim, self.settings.run_config))
                 self._check_wall_budget(job_id, started)
         except BudgetExceededError:
             raise
         except Exception as exc:
+            if self.store.require_job(job_id).cancelled:
+                raise
             if _is_runner_not_configured_error(exc):
                 _emit_job_failed_event(
                     job,
@@ -483,6 +519,17 @@ class Orchestrator:
                 raise
             self._fail(job_id, "RUNNER_ERROR", str(exc))
             raise
+
+        # Re-check cancellation before writing verdicts.json or advancing to JUDGED.
+        if self.store.require_job(job_id).cancelled:
+            return VerdictsFile(
+                schema_version=claims_file.schema_version,
+                job_id=job_id,
+                arxiv_id=claims_file.paper.arxiv_id if job.source_kind != "pdf_upload" else None,
+                paper_id=None,
+                created_at=utc_now_iso(),
+                verdicts=verdicts,
+            )
 
         if job.source_kind == "pdf_upload":
             short_sha = (job.source_sha256 or claims_file.paper.source_sha256 or "")[:12]
@@ -721,6 +768,7 @@ class Orchestrator:
 
         verdict_path = job.artifacts.overlay_verdict_path(overlay_id)
         new_ref = f"overlays/{overlay_id}/{OVERLAY_VERDICT_FILENAME}#{spec.claim_id}"
+        overlay_runner_kind = classify_runner_kind(self.settings.stages.runner)
         job_runner = self.build_runner_for_job(job)
         try:
             _maybe_configure_runner(
@@ -742,6 +790,7 @@ class Orchestrator:
                 overlay_id,
                 OverlayState.RERUN_FAILED,
                 decision_reason=reason_text,
+                runner_kind=overlay_runner_kind,
             )
             append_status_event(
                 job.artifacts.status_log_path,
@@ -773,6 +822,7 @@ class Orchestrator:
             overlay_id,
             OverlayState.RERUN_DONE,
             verdict_path=verdict_path,
+            runner_kind=overlay_runner_kind,
         )
         detail_parts = [f"rerun completed with verdict {verdict.verdict.value}"]
         if spec.dependency_pins or spec.env:

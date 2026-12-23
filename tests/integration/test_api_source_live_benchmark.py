@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.request
+from http.client import HTTPMessage
 from pathlib import Path
 
 import jsonschema
@@ -17,7 +20,12 @@ from mesh.orchestrator import (
     ApiSettings,
     MeshSettings,
     Orchestrator,
+    RepoPreviewFetchError,
     read_status_events,
+)
+from mesh.orchestrator.source_views import (
+    _default_raw_github_get,
+    _SameHostRedirectHandler,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -389,3 +397,190 @@ def test_benchmark_endpoint_empty_and_populated_with_na(tmp_path: Path) -> None:
     assert body["cases"][0]["case_id"] == "case_01"
     assert body["ran_at"] is not None
     assert body["is_demo"] is False
+
+
+def test_repo_file_preview_pre_stage2_github_fallback(tmp_path: Path) -> None:
+    settings = MeshSettings(
+        runs_dir=tmp_path,
+        db_path=tmp_path / "mesh.db",
+        api=ApiSettings(max_repo_file_bytes=20),
+    )
+    orch = Orchestrator(settings)
+    app = create_app(settings, orchestrator=orch)
+    client = TestClient(app)
+
+    created = client.post("/api/jobs", json={"arxiv_url": "https://arxiv.org/abs/2401.01234"})
+    assert created.status_code == 201
+    job_id = created.json()["job_id"]
+    job = orch.store.require_job(job_id)
+    assert not job.artifacts.repo_checkout_dir.exists()
+
+    claims = json.loads(job.artifacts.claims_path.read_text(encoding="utf-8"))
+    pinned_sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+    claims["repo"] = {"url": "https://github.com/Tiiiger/SGC", "commit": pinned_sha}
+    job.artifacts.claims_path.write_text(json.dumps(claims), encoding="utf-8")
+
+    requested_urls: list[str] = []
+    responses: dict[str, tuple[int, bytes]] = {
+        "citation.py": (200, b"print('ok')\n"),
+        "long.py": (200, "x = 'éééééééééé'\n".encode()),
+        "weights.bin": (200, b"\x00\x01\x02\x03"),
+        "missing.py": (404, b""),
+        "limited.py": (429, b""),
+        "broken.py": (500, b""),
+    }
+
+    def fake_get(url: str, max_bytes: int) -> tuple[int, bytes]:
+        requested_urls.append(url)
+        filename = url.rsplit("/", 1)[-1]
+        status, payload = responses[filename]
+        return status, payload[: max_bytes + 1]
+
+    app.state.repo_file_http_get = fake_get
+
+    # Valid single-file fetch at the pinned commit.
+    ok = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "citation.py"})
+    assert ok.status_code == 200, ok.text
+    assert requested_urls == [
+        f"https://raw.githubusercontent.com/Tiiiger/SGC/{pinned_sha}/citation.py"
+    ]
+    assert ok.json()["content"] == "print('ok')\n"
+    assert ok.json()["truncated"] is False
+    assert ok.json()["commit"] == pinned_sha
+
+    # Truncates cleanly without corrupting split UTF-8 code points.
+    capped = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "long.py"})
+    assert capped.status_code == 200
+    assert capped.json()["truncated"] is True
+    assert len(capped.json()["content"].encode("utf-8")) <= 20
+
+    # Binary rejected.
+    binary = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "weights.bin"})
+    assert binary.status_code == 415
+    assert binary.json()["code"] == "BINARY_FILE"
+
+    # Missing, rate-limited, and upstream error mapping.
+    missing = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "missing.py"})
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "FILE_NOT_FOUND"
+
+    limited = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "limited.py"})
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "RATE_LIMITED"
+
+    broken = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "broken.py"})
+    assert broken.status_code == 502
+    assert broken.json()["code"] == "UPSTREAM_ERROR"
+
+    # Traversal rejected before any GitHub request is issued.
+    before_count = len(requested_urls)
+    bad = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "../secret.py"})
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "INVALID_PATH"
+    assert len(requested_urls) == before_count
+
+    # Invalid commit SHA rejected.
+    claims["repo"] = {"url": "https://github.com/Tiiiger/SGC", "commit": "main"}
+    job.artifacts.claims_path.write_text(json.dumps(claims), encoding="utf-8")
+    bad_sha = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "citation.py"})
+    assert bad_sha.status_code == 400
+    assert bad_sha.json()["code"] == "INVALID_COMMIT"
+
+    # Non-GitHub repository URL rejected.
+    claims["repo"] = {"url": "https://gitlab.com/org/repo", "commit": pinned_sha}
+    job.artifacts.claims_path.write_text(json.dumps(claims), encoding="utf-8")
+    bad_url = client.get(f"/api/jobs/{job_id}/repo/file", params={"path": "citation.py"})
+    assert bad_url.status_code == 400
+    assert bad_url.json()["code"] == "INVALID_URL"
+
+
+def test_raw_github_fetcher_sends_no_auth_and_blocks_cross_host_redirects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "should-never-be-sent")
+    captured_requests: list[urllib.request.Request] = []
+
+    class _FakeResp:
+        status = 200
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self, n: int) -> bytes:
+            assert n == 17
+            return b"hello"
+
+    class _FakeOpener:
+        def open(self, req: urllib.request.Request, timeout: float = 15.0) -> _FakeResp:
+            captured_requests.append(req)
+            return _FakeResp()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_handlers: _FakeOpener())
+
+    status, body = _default_raw_github_get(
+        "https://raw.githubusercontent.com/Tiiiger/SGC/abcdef1/citation.py",
+        16,
+    )
+    assert status == 200
+    assert body == b"hello"
+    assert len(captured_requests) == 1
+    sent_headers = {k.lower(): v for k, v in captured_requests[0].header_items()}
+    assert "authorization" not in sent_headers
+    assert "should-never-be-sent" not in json.dumps(sent_headers)
+
+    # Disallowed initial host rejected before opening.
+    with pytest.raises(RepoPreviewFetchError):
+        _default_raw_github_get("https://evil.example/file.py", 16)
+
+    # Cross-host and HTTP downgrade redirects rejected.
+    handler = _SameHostRedirectHandler()
+    origin_req = urllib.request.Request(
+        "https://raw.githubusercontent.com/Tiiiger/SGC/abcdef1/citation.py"
+    )
+    for bad_target in (
+        "https://evil.example/redirect.py",
+        "http://raw.githubusercontent.com/Tiiiger/SGC/abcdef1/citation.py",
+        "https://raw.githubusercontent.com.evil.example/file.py",
+    ):
+        with pytest.raises(RepoPreviewFetchError):
+            handler.redirect_request(
+                origin_req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                HTTPMessage(),
+                bad_target,
+            )
+
+
+def test_job_status_reports_tokens_strictly_from_claims_json(tmp_path: Path) -> None:
+    client, orch = _make_client(tmp_path)
+    created = client.post("/api/jobs", json={"arxiv_url": "https://arxiv.org/abs/2401.01234"})
+    assert created.status_code == 201
+    job_id = created.json()["job_id"]
+    job = orch.store.require_job(job_id)
+
+    # Stub claims.json records 1240 tokens -> reported directly.
+    assert created.json()["budget"]["llm_tokens_used"] == 1240
+
+    # Zero tokens in claims.json stays 0 (never reads any cache).
+    claims = json.loads(job.artifacts.claims_path.read_text(encoding="utf-8"))
+    claims["extraction_trace"]["tokens"] = 0
+    claims["extraction_trace"]["cost"] = 0.0
+    job.artifacts.claims_path.write_text(json.dumps(claims), encoding="utf-8")
+    zero_resp = client.get(f"/api/jobs/{job_id}")
+    assert zero_resp.status_code == 200
+    assert zero_resp.json()["budget"]["llm_tokens_used"] == 0
+    assert zero_resp.json()["budget"]["llm_cost_usd"] == 0.0
+
+    # Boolean values in malformed JSON are ignored rather than coerced to 1.
+    claims["extraction_trace"]["tokens"] = True
+    claims["extraction_trace"]["cost"] = False
+    job.artifacts.claims_path.write_text(json.dumps(claims), encoding="utf-8")
+    bool_resp = client.get(f"/api/jobs/{job_id}")
+    assert bool_resp.status_code == 200
+    assert bool_resp.json()["budget"]["llm_tokens_used"] == 0
+    assert bool_resp.json()["budget"]["llm_cost_usd"] == 0.0

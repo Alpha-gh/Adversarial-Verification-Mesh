@@ -25,6 +25,7 @@ from mesh.orchestrator import (
     EVAL_REPORT_FILENAME,
     OVERLAY_VERDICT_FILENAME,
     BinaryRepoFileError,
+    InvalidCommitShaError,
     InvalidRepoPathError,
     JobRecord,
     JobState,
@@ -32,7 +33,10 @@ from mesh.orchestrator import (
     Orchestrator,
     OverlayRecord,
     OverlayValidationError,
+    RepoPreviewFetchError,
+    RepoPreviewRateLimitError,
     build_source_tables,
+    fetch_github_repo_file_preview,
     load_benchmark_response,
     load_settings,
     parse_overlay_yaml,
@@ -351,9 +355,9 @@ def _to_status_response(job: JobRecord, settings: MeshSettings) -> JobStatusResp
         if isinstance(raw_trace, dict):
             tokens_val = raw_trace.get("tokens")
             cost_val = raw_trace.get("cost")
-            if isinstance(tokens_val, (int, float)):
+            if isinstance(tokens_val, (int, float)) and not isinstance(tokens_val, bool):
                 tokens_used = int(tokens_val)
-            if isinstance(cost_val, (int, float)):
+            if isinstance(cost_val, (int, float)) and not isinstance(cost_val, bool):
                 cost_used = float(cost_val)
 
     budget = JobBudgetResponse(
@@ -419,6 +423,7 @@ def create_app(
     orch = orchestrator if orchestrator is not None else Orchestrator(settings or load_settings())
     app = FastAPI(title="mesh API", version=API_VERSION)
     app.state.orchestrator = orch
+    app.state.repo_file_http_get = None
 
     register_exception_handlers(app)
 
@@ -661,17 +666,34 @@ def create_app(
             )
 
         try:
-            rel_posix, content, truncated = read_repo_file_preview(
-                job.artifacts.repo_checkout_dir,
-                path,
-                max_bytes=orch.settings.api.max_repo_file_bytes,
-            )
+            if job.artifacts.repo_checkout_dir.is_dir():
+                rel_posix, content, truncated = read_repo_file_preview(
+                    job.artifacts.repo_checkout_dir,
+                    path,
+                    max_bytes=orch.settings.api.max_repo_file_bytes,
+                )
+            else:
+                rel_posix, content, truncated = fetch_github_repo_file_preview(
+                    str(repo_data.get("url", "")),
+                    str(repo_data.get("commit", "")),
+                    path,
+                    max_bytes=orch.settings.api.max_repo_file_bytes,
+                    http_get=app.state.repo_file_http_get,
+                )
         except InvalidRepoPathError as exc:
             raise ApiError("INVALID_PATH", str(exc), status_code=400) from exc
+        except InvalidCommitShaError as exc:
+            raise ApiError("INVALID_COMMIT", str(exc), status_code=400) from exc
         except BinaryRepoFileError as exc:
             raise ApiError("BINARY_FILE", str(exc), status_code=415) from exc
         except FileNotFoundError as exc:
             raise ApiError("FILE_NOT_FOUND", str(exc), status_code=404) from exc
+        except RepoPreviewRateLimitError as exc:
+            raise ApiError(ApiErrorCode.RATE_LIMITED, str(exc), status_code=429) from exc
+        except RepoPreviewFetchError as exc:
+            raise ApiError("UPSTREAM_ERROR", str(exc), status_code=502) from exc
+        except Exception as exc:
+            raise map_exception_to_api_error(exc) from exc
 
         return RepoFilePreviewResponse(
             job_id=job_id,

@@ -7,6 +7,7 @@ import logging
 import posixpath
 import re
 import shlex
+import sre_parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -1050,6 +1051,50 @@ def tighten_redundant_label_alternations(out_spec: OutputSpec) -> OutputSpec:
         return out_spec
 
 
+def _ast_has_required_alpha_label(parsed: Any) -> bool:
+    """Return True if the regex AST requires an alphabetic literal outside capture groups."""
+    for opcode, av in parsed:
+        if opcode == sre_parse.LITERAL and chr(int(av)).isalpha():
+            return True
+        if opcode == sre_parse.SUBPATTERN:
+            group_id, _add_flags, _del_flags, subpattern = av
+            # Skip capturing groups (they match the metric number, not a label).
+            if group_id is None and _ast_has_required_alpha_label(subpattern):
+                return True
+        elif opcode in {
+            sre_parse.MAX_REPEAT,
+            sre_parse.MIN_REPEAT,
+            sre_parse.POSSESSIVE_REPEAT,
+        }:
+            min_count, _max_count, subpattern = av
+            if min_count > 0 and _ast_has_required_alpha_label(subpattern):
+                return True
+        elif opcode == sre_parse.BRANCH:
+            _none, branches = av
+            if branches and all(_ast_has_required_alpha_label(b) for b in branches):
+                return True
+    return False
+
+
+def pattern_has_text_label(pattern: str) -> bool:
+    """Return True if a regex pattern requires an alphabetic text label outside its capture."""
+    try:
+        parsed = sre_parse.parse(pattern)
+    except re.error:
+        return False
+    return _ast_has_required_alpha_label(parsed)
+
+
+def _reject_if_unlabeled(out_spec: OutputSpec) -> ValidationResult | None:
+    if pattern_has_text_label(out_spec.pattern):
+        return None
+    return ValidationResult(
+        False,
+        f"Output pattern {out_spec.pattern!r} has no required text label identifying the metric.",
+        ReasonCode.METRIC_NOT_FOUND,
+    )
+
+
 def validate_and_refine_output_pattern(
     out_spec: OutputSpec,
     *,
@@ -1063,8 +1108,9 @@ def validate_and_refine_output_pattern(
     """Tighten or reject a regex output pattern that can match multiple script values.
 
     Applies source-independent alternation tightening unconditionally first. When
-    script source is unavailable, logs that fact and leaves the resulting ``out_spec``
-    unchanged without guessing.
+    script source is available, attempts to tighten ambiguous/unlabeled patterns from
+    parsed print statements. A regex pattern with no required text label is never
+    accepted.
     """
     if out_spec.kind != OutputKind.REGEX:
         return out_spec, ValidationResult(True)
@@ -1078,6 +1124,9 @@ def validate_and_refine_output_pattern(
             "Script source unavailable for %s; cannot verify output pattern uniqueness.",
             target_name,
         )
+        unlabeled = _reject_if_unlabeled(out_spec)
+        if unlabeled is not None:
+            return None, unlabeled
         return out_spec, ValidationResult(True)
 
     selected_scripts, target_name = _select_target_scripts(script_contents, argv, cwd)
@@ -1090,6 +1139,9 @@ def validate_and_refine_output_pattern(
                 templates.append(tpl)
 
     if not templates:
+        unlabeled = _reject_if_unlabeled(out_spec)
+        if unlabeled is not None:
+            return None, unlabeled
         return out_spec, ValidationResult(True)
 
     try:
@@ -1113,7 +1165,8 @@ def validate_and_refine_output_pattern(
         and len(matched_labels) == 1
         and not split_pat.search(matched_labels[0])
     )
-    if not (is_ambiguous or wrong_split):
+    is_unlabeled = not pattern_has_text_label(out_spec.pattern)
+    if not (is_ambiguous or wrong_split or is_unlabeled):
         return out_spec, ValidationResult(True)
 
     terms = _metric_terms(metric)
@@ -1156,6 +1209,9 @@ def validate_and_refine_output_pattern(
             f"print statements (matched {len(hits)} values) and could not be uniquely tightened.",
             ReasonCode.METRIC_NOT_FOUND,
         )
+    unlabeled = _reject_if_unlabeled(out_spec)
+    if unlabeled is not None:
+        return None, unlabeled
     return out_spec, ValidationResult(True)
 
 

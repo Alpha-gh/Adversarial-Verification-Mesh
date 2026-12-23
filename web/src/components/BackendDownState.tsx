@@ -19,8 +19,9 @@ export function BackendDownState({
       </CardHeader>
       <CardContent className="flex flex-col gap-4 text-sm text-[var(--ink-secondary)]">
         <p>
-          Mesh could not reach the local orchestrator API. You can retry the connection or switch
-          back to the offline demo dataset to inspect sample verdicts.
+          {onUseDemo
+            ? "Mesh could not reach the local orchestrator API. You can retry the connection or switch back to the offline demo dataset to inspect sample verdicts."
+            : "Mesh could not reach the configured orchestrator API. Verify the server is running and retry the connection."}
         </p>
         <div className="flex flex-wrap gap-2">
           {onRetry && (

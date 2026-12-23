@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import { extractEntryScriptPath } from "./RepoFilePreview";
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
+  vi.unstubAllEnvs();
   server.resetHandlers();
   resetDemoJobOverrides();
   setBackendDownSimulated(false);
@@ -81,5 +83,122 @@ describe("ClaimsReviewPage", () => {
     await user.click(readyBtn);
     expect(await screen.findByText(/Approved for isolated offline execution/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approved" })).toBeDisabled();
+  });
+
+  it("omits doubled dot on empty row_label and wraps long commands cleanly", async () => {
+    const longArgv = [
+      "python",
+      "train.py",
+      "--dataset",
+      "cora",
+      "--tuning",
+      "--epochs",
+      "150",
+      "--checkpoint",
+      "very_long_unbroken_checkpoint_name_without_spaces_0123456789abcdef.pt",
+    ];
+    server.use(
+      http.get("/jobs/test-empty-row", () =>
+        HttpResponse.json({
+          job_id: "test-empty-row",
+          arxiv_url: "https://arxiv.org/abs/1902.07153",
+          arxiv_id: "1902.07153",
+          source_kind: "arxiv",
+          file_name: null,
+          repo: { url: "https://github.com/Tiiiger/SGC", commit: "deadbeef" },
+          state: "AWAITING_APPROVAL",
+          failure_reason: null,
+          approved: false,
+          approved_at: null,
+          approved_by: null,
+          selected_claim_ids: [],
+          cancelled: false,
+          dropped_claims: 0,
+          primary_verdict: null,
+          verdict_counts: {},
+          budget: {
+            llm_tokens_used: 100,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0.01,
+            llm_cost_cap_usd: 1.0,
+            wall_time_cap_s: 1800,
+            max_claims: 3,
+            dropped_claims: 0,
+          },
+          created_at: "2026-12-23T00:00:00Z",
+          updated_at: "2026-12-23T00:00:00Z",
+          artifact_dir: "/tmp/runs/test-empty-row",
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/test-empty-row/claims", () =>
+        HttpResponse.json({
+          schema_version: "1.0",
+          paper: { arxiv_id: "1902.07153", title: "SGC" },
+          repo: { url: "https://github.com/Tiiiger/SGC", commit: "deadbeef" },
+          claims: [
+            {
+              schema_version: "1.0",
+              claim_id: "arxiv:1902.07153#tab2.r1.c1",
+              paper_ref: {
+                table: "Table 2",
+                row_label: "",
+                column_label: "Test Acc",
+                cell_text: "81.0",
+                cell_unit: "percent",
+              },
+              dataset: "Cora",
+              metric: "accuracy",
+              reported: 0.81,
+              reported_resolution: 0.001,
+              tolerance: { mode: "abs", value: 0.005 },
+              entry: {
+                argv: longArgv,
+                cwd: ".",
+                timeout_s: 600,
+                seed: 42,
+                deterministic: true,
+                output: { kind: "regex", pattern: "Test Accuracy:\\s*([0-9.]+)" },
+              },
+              needs: { gpu: false, artifacts: [] },
+              provenance: { model: "gemini", prompt_hash: "abc", confidence: 0.9 },
+            },
+          ],
+          skipped: [],
+          extraction_trace: { model: "gemini", prompt_hash: "abc", tokens: 100, cost: 0.01 },
+        }),
+      ),
+    );
+
+    renderReview("test-empty-row");
+
+    expect(await screen.findByText("Table 2 · Test Acc")).toBeInTheDocument();
+    expect(screen.queryByText(/·\s*·/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select claim Cora accuracy" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Expand source for Table 2" }),
+    ).toBeInTheDocument();
+
+    const codeEl = screen.getByText(longArgv.join(" "));
+    expect(codeEl.className).toContain("whitespace-normal");
+    expect(codeEl.className).toContain("[overflow-wrap:anywhere]");
+    expect(codeEl.className).not.toContain("whitespace-nowrap");
+  });
+
+  it("hides demo fallback button on backend error in live mode", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    server.use(
+      http.get("/jobs/test-live-err", () => HttpResponse.error()),
+      http.get("/jobs/test-live-err/claims", () => HttpResponse.error()),
+    );
+
+    renderReview("test-live-err");
+    expect(await screen.findByText("Backend API unreachable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry connection" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Return to offline demo" }),
+    ).not.toBeInTheDocument();
   });
 });

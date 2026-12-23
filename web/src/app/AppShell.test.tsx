@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/design/theme";
@@ -16,6 +17,7 @@ import {
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
+  vi.unstubAllEnvs();
   server.resetHandlers();
   setBackendDownSimulated(false);
   window.localStorage.clear();
@@ -84,12 +86,43 @@ describe("AppShell & Routes", () => {
   it("shows demo banner, sandbox status, theme toggle, and MSW jobs list", async () => {
     renderAt("/jobs");
     expect(screen.getByText("Demo Mode")).toBeInTheDocument();
-    expect(screen.getByTestId("sandbox-status")).toHaveTextContent(/Offline/i);
+    expect(screen.getByRole("button", { name: /Simulate backend down/i })).toBeInTheDocument();
+    expect(screen.getByTestId("sandbox-status")).toHaveTextContent("Sandbox · Offline (Demo)");
     expect(await screen.findByText("Mismatch (91.2 vs 86.4)")).toBeInTheDocument();
 
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /Switch to dark theme/i }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  });
+
+  it("switches banner, hides mock toggle, and shows neutral sandbox state in live mode", () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    vi.stubEnv("VITE_API_BASE_URL", "http://127.0.0.1:8000");
+    server.use(
+      http.get("http://127.0.0.1:8000/jobs", () => HttpResponse.json({ jobs: [] })),
+    );
+
+    renderAt("/jobs");
+    expect(screen.queryByText("Demo Mode")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No live backend/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Simulate backend down/i })).not.toBeInTheDocument();
+
+    expect(screen.getByText("Live API")).toBeInTheDocument();
+    expect(screen.getByText(/http:\/\/127\.0\.0\.1:8000/)).toBeInTheDocument();
+
+    const status = screen.getByTestId("sandbox-status");
+    expect(status).toHaveTextContent("Sandbox · Status not reported");
+    expect(status).not.toHaveTextContent(/Offline/i);
+    expect(status).not.toHaveTextContent(/Demo/i);
+  });
+
+  it("renders same-origin /api label in live mode when VITE_API_BASE_URL is empty", () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    vi.stubEnv("VITE_API_BASE_URL", "");
+
+    renderAt("/jobs");
+    expect(screen.getByText("Live API")).toBeInTheDocument();
+    expect(screen.getByText(/same-origin \/api/i)).toBeInTheDocument();
   });
 
   it("renders 404 route cleanly", () => {

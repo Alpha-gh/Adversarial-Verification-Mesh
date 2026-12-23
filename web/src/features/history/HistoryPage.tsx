@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, FileText, Globe, RotateCcw } from "lucide-react";
 import { apiFetchJson } from "@/api/client";
+import { isDemoModeEnabled } from "@/api/mode";
 import type { Verdict } from "@/api/generated";
 import type { JobRecordView } from "@/api/jobs";
 import { BackendDownState } from "@/components/BackendDownState";
@@ -68,10 +69,14 @@ export function HistoryPage() {
     return (
       <BackendDownState
         onRetry={() => void query.refetch()}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
+        onUseDemo={
+          isDemoModeEnabled()
+            ? () => {
+                setBackendDownSimulated(false);
+                window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
+              }
+            : undefined
+        }
       />
     );
   }

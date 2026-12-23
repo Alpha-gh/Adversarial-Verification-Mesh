@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { apiFetchJson } from "@/api/client";
+import { isDemoModeEnabled } from "@/api/mode";
 import type { Claim, ClaimsFile } from "@/api/generated";
 import type { JobRecordView, PdfCellHint } from "@/api/jobs";
 import { BackendDownState } from "@/components/BackendDownState";
@@ -44,6 +45,13 @@ function formatTolerance(claim: Claim): string {
     return `±${(claim.tolerance.value * 100).toFixed(1)} pp`;
   }
   return `${claim.tolerance.mode} ${claim.tolerance.value}`;
+}
+
+function formatPaperRefLocation(paperRef: Claim["paper_ref"]): string {
+  return [paperRef.table, paperRef.row_label, paperRef.column_label]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function ClaimsReviewPage() {
@@ -116,10 +124,14 @@ export function ClaimsReviewPage() {
           void claimsQuery.refetch();
           void jobQuery.refetch();
         }}
-        onUseDemo={() => {
-          setBackendDownSimulated(false);
-          window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
-        }}
+        onUseDemo={
+          isDemoModeEnabled()
+            ? () => {
+                setBackendDownSimulated(false);
+                window.dispatchEvent(new CustomEvent("mesh:demo-state-change"));
+              }
+            : undefined
+        }
       />
     );
   }
@@ -273,13 +285,22 @@ export function ClaimsReviewPage() {
                       match_text: claim.paper_ref.cell_text,
                     };
 
+                    const trimmedRowLabel = claim.paper_ref.row_label.trim();
+                    const selectLabel = trimmedRowLabel
+                      ? `Select claim ${claim.dataset} ${claim.metric} (${trimmedRowLabel})`
+                      : `Select claim ${claim.dataset} ${claim.metric}`;
+                    const expandTarget = [claim.paper_ref.table, claim.paper_ref.row_label]
+                      .map((part) => part.trim())
+                      .filter(Boolean)
+                      .join(" ");
+
                     return (
                       <Fragment key={claim.claim_id}>
                         <tr className="border-b border-[var(--border-hairline)] align-top last:border-b-0">
                           <td className="px-3 py-3.5">
                             <input
                               type="checkbox"
-                              aria-label={`Select claim ${claim.dataset} ${claim.metric} (${claim.paper_ref.row_label})`}
+                              aria-label={selectLabel}
                               checked={isSelected}
                               disabled={isApproved || isCancelled}
                               onChange={() => toggleSelect(claim.claim_id)}
@@ -291,7 +312,7 @@ export function ClaimsReviewPage() {
                               type="button"
                               aria-expanded={isExpanded}
                               aria-controls={panelId}
-                              aria-label={`${isExpanded ? "Collapse" : "Expand"} source for ${claim.paper_ref.table} ${claim.paper_ref.row_label}`}
+                              aria-label={`${isExpanded ? "Collapse" : "Expand"} source for ${expandTarget}`}
                               onClick={() =>
                                 setExpandedId((prev) =>
                                   prev === claim.claim_id ? null : claim.claim_id,
@@ -311,8 +332,7 @@ export function ClaimsReviewPage() {
                               {claim.dataset} · {claim.metric}
                             </p>
                             <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                              {claim.paper_ref.table} · {claim.paper_ref.row_label} ·{" "}
-                              {claim.paper_ref.column_label}
+                              {formatPaperRefLocation(claim.paper_ref)}
                             </p>
                           </td>
                           <td className="whitespace-nowrap px-3 py-3 font-mono-tabular">
@@ -327,7 +347,7 @@ export function ClaimsReviewPage() {
                             {formatTolerance(claim)}
                           </td>
                           <td className="px-3 py-3">
-                            <code className="block max-w-[280px] whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ink-primary)]">
+                            <code className="block min-w-[180px] max-w-[280px] whitespace-normal break-words [overflow-wrap:anywhere] rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 font-mono-tabular text-[11px] text-[var(--ink-primary)]">
                               {claim.entry.argv.join(" ")}
                             </code>
                           </td>

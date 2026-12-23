@@ -13,6 +13,7 @@ import { ResultsPage } from "@/features/results";
 import { BenchmarkPage } from "@/features/benchmark";
 import { MethodologyPage } from "@/features/methodology";
 import { ReportPage } from "@/features/report/ReportPage";
+import { OverlaysPage } from "@/features/rebuttal/OverlaysPage";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetchJson } from "@/api/client";
 import type { JobRecordView } from "@/api/jobs";
@@ -177,16 +178,7 @@ export function ReportRoute() {
 }
 
 export function OverlaysRoute() {
-  const { jobId = "demo-mismatch-002" } = useParams();
-  return (
-    <div>
-      <PageHeader
-        eyebrow={`Rebuttal · ${jobId}`}
-        title="Author overlays"
-        description="Placeholder for YAML overlay submission, maintainer approval, and re-verification status."
-      />
-    </div>
-  );
+  return <OverlaysPage />;
 }
 
 export function BenchmarkRoute() {

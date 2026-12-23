@@ -19,7 +19,7 @@ export function getLikelyCauses(verdict: Verdict): string[] {
     if (verdict.reason_code === "IMPORT_ERROR") {
       return [
         "A dependency imported by the script may be missing from the repository requirements file.",
-        "Pinning the missing package version via an author overlay can unblock re-verification.",
+        "The authors could add the missing dependency to the repository's requirements file; overlay dependency pins are recorded only and are not applied yet.",
       ];
     }
     return [

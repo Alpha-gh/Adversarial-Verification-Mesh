@@ -49,6 +49,16 @@ describe("constructive wording & local fallback label", () => {
     const md = buildLocalFallbackReportMarkdown("job-1", ALL_DEMO_VERDICTS);
     expect(md.startsWith(`> ${LOCAL_REPORT_LABEL}`)).toBe(true);
   });
+
+  it("suggests updating the requirements file for IMPORT_ERROR and notes overlay pins are not applied", () => {
+    const baseBuild = ALL_DEMO_VERDICTS.find((v) => v.verdict === "BUILD_FAILED")!;
+    const importError = { ...baseBuild, reason_code: "IMPORT_ERROR" as const };
+    const causes = getLikelyCauses(importError).join(" ");
+    expect(causes).toMatch(/requirements file/i);
+    expect(causes).toMatch(/not applied yet/i);
+    expect(causes).not.toMatch(/unblock re-verification/i);
+    expect(causes).not.toMatch(FORBIDDEN_RE);
+  });
 });
 
 describe("ResultsPage & VerdictCard", () => {

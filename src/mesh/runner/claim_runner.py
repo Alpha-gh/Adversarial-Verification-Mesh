@@ -237,13 +237,20 @@ class SandboxClaimRunner:
         run_config: RunConfig,
         runs_root: Path,
         seed: int,
+        *,
+        claim_timeout_s: int | None = None,
     ) -> SandboxConfig:
         base = self._sandbox_config or SandboxConfig()
         mem_bytes = run_config.max_mem_mb * 1024 * 1024
         nano_cpus = max(1, round(run_config.max_cpus * 1_000_000_000))
+        effective_timeout_s = float(
+            run_config.timeout_s
+            if claim_timeout_s is None
+            else min(claim_timeout_s, run_config.timeout_s)
+        )
         return SandboxConfig(
             runs_root=runs_root,
-            timeout_seconds=float(run_config.timeout_s),
+            timeout_seconds=effective_timeout_s,
             phase_a_timeout_seconds=base.phase_a_timeout_seconds,
             max_output_bytes=base.max_output_bytes,
             resources=ResourceLimits(
@@ -356,7 +363,12 @@ class SandboxClaimRunner:
         safe_claim = _sanitize_segment(claim.claim_id, "claim")
         base_seed = self._sandbox_config.seed if self._sandbox_config is not None else 42
         effective_seed = claim.entry.seed if claim.entry.seed is not None else base_seed
-        sandbox_cfg = self._build_sandbox_config(run_config, runs_root, effective_seed)
+        sandbox_cfg = self._build_sandbox_config(
+            run_config,
+            runs_root,
+            effective_seed,
+            claim_timeout_s=claim.entry.timeout_s,
+        )
 
         n_runs = (
             1

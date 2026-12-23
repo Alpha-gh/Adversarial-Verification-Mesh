@@ -228,9 +228,7 @@ def _group_words_into_rows(words: list[dict[str, Any]]) -> list[list[dict[str, A
             ref_mid = sum(
                 (float(item["top"]) + float(item["bottom"])) / 2.0 for item in rows[-1]
             ) / len(rows[-1])
-            ref_h = max(
-                float(item["bottom"]) - float(item["top"]) for item in rows[-1]
-            )
+            ref_h = max(float(item["bottom"]) - float(item["top"]) for item in rows[-1])
             if abs(w_mid - ref_mid) <= max(3.0, ref_h * 0.55):
                 rows[-1].append(word)
                 continue
@@ -320,11 +318,7 @@ def _extract_booktabs_grid(
     except (AttributeError, ValueError, RuntimeError):
         return None
     # Keep only words whose vertical center lies strictly between toprule and bottomrule.
-    words = [
-        w
-        for w in raw_words
-        if top_y <= (float(w["top"]) + float(w["bottom"])) / 2.0 <= bot_y
-    ]
+    words = [w for w in raw_words if top_y <= (float(w["top"]) + float(w["bottom"])) / 2.0 <= bot_y]
     if not words:
         return None
 

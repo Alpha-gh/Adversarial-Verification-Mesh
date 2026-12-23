@@ -39,8 +39,7 @@ def _build_minimal_pdf(content_stream: str, *, width: int = 612, height: int = 7
 
     buf.extend(
         (
-            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-            f"startxref\n{xref_pos}\n%%EOF\n"
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
         ).encode("latin-1")
     )
     return bytes(buf)

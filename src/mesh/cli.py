@@ -397,6 +397,7 @@ def cmd_eval(
             self_test=self_test,
             limit=limit,
             output_dir=output_dir,
+            runs_dir=orch.settings.runs_dir,
         )
     except (BenchmarkLoadError, ConfigError, RuntimeError) as exc:
         typer.echo(f"Error: {exc}", err=True)

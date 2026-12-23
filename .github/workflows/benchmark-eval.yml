@@ -1,0 +1,276 @@
+name: Seeded-Error Benchmark Eval
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Verify Docker daemon is reachable
+        run: docker info
+
+      - name: Build sandbox and egress proxy images
+        run: |
+          docker build -f docker/Dockerfile.py310 -t mesh/sandbox-py310:latest docker
+          docker build -f docker/Dockerfile.py311 -t mesh/sandbox-py311:latest docker
+          docker build -f docker/Dockerfile.py312 -t mesh/sandbox-py312:latest docker
+          docker build -f docker/egress-proxy/Dockerfile -t mesh/egress-proxy:latest docker/egress-proxy
+
+      - name: Generate 8 benchmark cases and initialize local git repos
+        shell: bash
+        env:
+          BENCH_ROOT: /tmp/mesh-bench
+        run: |
+          set -euo pipefail
+          rm -rf "$BENCH_ROOT"
+          mkdir -p "$BENCH_ROOT/cases" "$BENCH_ROOT/repos" "$BENCH_ROOT/out" "$BENCH_ROOT/runs"
+
+          uv run --no-sync python benchmark/mutations/run_all.py \
+            --config benchmark/mutations/config.yaml \
+            --cases-dir "$BENCH_ROOT/cases" \
+            --repos-dir "$BENCH_ROOT/repos"
+
+          case_count="$(find "$BENCH_ROOT/cases" -maxdepth 1 -type f -name '*.yaml' | wc -l)"
+          echo "Generated $case_count benchmark case YAML file(s)."
+          if [[ "$case_count" -ne 8 ]]; then
+            echo "::error::Expected 8 generated benchmark cases, found $case_count." >&2
+            exit 1
+          fi
+
+          # Initialize local git repositories so SandboxClaimRunner.checkout_repo
+          # can safely checkout each generated repo at a pinned 40-char commit SHA.
+          # No repo files, claims, tolerances, or expected verdicts are altered.
+          for repo_dir in "$BENCH_ROOT/repos"/*; do
+            [[ -d "$repo_dir" ]] || continue
+            git -C "$repo_dir" init -q
+            git -C "$repo_dir" config user.name "mesh-benchmark"
+            git -C "$repo_dir" config user.email "benchmark@example.invalid"
+            git -C "$repo_dir" add -A
+            git -C "$repo_dir" commit -qm "Initial seeded benchmark fixture"
+          done
+
+      - name: Run mesh eval with real sandbox runner
+        id: run-eval
+        continue-on-error: true
+        shell: bash
+        env:
+          BENCH_ROOT: /tmp/mesh-bench
+        run: |
+          set -o pipefail
+          uv run --no-sync mesh eval \
+            --cases-dir "$BENCH_ROOT/cases" \
+            --output-dir "$BENCH_ROOT/out" \
+            --use-registry-runner \
+            --runner sandbox \
+            --runs-dir "$BENCH_ROOT/runs" 2>&1 | tee "$BENCH_ROOT/out/ci_eval.log"
+
+      - name: Upload benchmark reports, verdicts, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-eval-reports
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            /tmp/mesh-bench/out/
+            /tmp/mesh-bench/runs/
+            /tmp/mesh-bench/cases/
+
+      - name: Summarize benchmark results and enforce workflow gate
+        if: always()
+        shell: bash
+        env:
+          BENCH_ROOT: /tmp/mesh-bench
+          EVAL_OUTCOME: ${{ steps.run-eval.outcome }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          bench_root = Path(os.environ["BENCH_ROOT"])
+          eval_outcome = os.environ.get("EVAL_OUTCOME", "")
+          report_path = bench_root / "out" / "eval_report.json"
+
+          def fmt_ratio(value: object, *, as_percent: bool = False) -> str:
+              if value == "n/a" or value is None:
+                  return "n/a"
+              if isinstance(value, (int, float)):
+                  return f"{value * 100.0:.1f}%" if as_percent else f"{value:.4f}"
+              return str(value)
+
+          lines = ["## Seeded-Error Benchmark Evaluation Summary", ""]
+          lines.append(f"- **Eval step outcome**: `{eval_outcome}`")
+
+          failed_gate = False
+          errors: list[str] = []
+
+          if eval_outcome != "success":
+              failed_gate = True
+              errors.append(f"`mesh eval` failed with step outcome `{eval_outcome}`.")
+
+          if not report_path.is_file():
+              failed_gate = True
+              errors.append(f"Missing `{report_path}`.")
+              data = None
+          else:
+              data = json.loads(report_path.read_text(encoding="utf-8"))
+
+          if data is not None:
+              mode = data.get("mode", "")
+              cases = data.get("cases") or []
+              metrics = data.get("metrics") or {}
+              counts = metrics.get("counts") or {}
+              matrix = metrics.get("confusion_matrix") or {}
+
+              lines.append(f"- **Runner mode**: `{mode}`")
+              lines.append(f"- **Cases attempted**: {len(cases)}")
+              lines.append(
+                  "- **Note on Build Recovery Rate**: 2 of the 8 generated cases are seeded "
+                  "`BUILD_FAILED` (`mut_04_dep_pin_removed` and `mut_05_flag_renamed`), so "
+                  "Build Recovery Rate can be at most `6/8` (75.0%) if those are judged correctly."
+              )
+              lines.append(
+                  "- **Note on Cost**: Mean Cost / Claim (USD) is reported as `not measured` "
+                  "because Stage 2-only `registry_runner` mode hardcodes `cost_usd = 0.0`."
+              )
+              lines.append("")
+
+              if mode != "registry_runner":
+                  failed_gate = True
+                  errors.append(
+                      f"Expected mode `registry_runner`, got `{mode}` (self-test runner is disallowed)."
+                  )
+              if len(cases) == 0:
+                  failed_gate = True
+                  errors.append("Zero benchmark cases were executed.")
+
+              infra_failed_cases = [c for c in cases if c.get("infra_failed")]
+              if infra_failed_cases:
+                  failed_gate = True
+                  for c in infra_failed_cases:
+                      errors.append(
+                          f"Sandbox/infrastructure failure in `{c.get('case_id')}`: "
+                          f"{c.get('detail') or 'unknown error'}"
+                      )
+
+              verdict_hits = sum(1 for c in cases if c.get("verdict_match"))
+              reason_hits = sum(1 for c in cases if c.get("reason_match"))
+              total = len(cases)
+              wall_count = sum(1 for c in cases if c.get("wall_s") is not None)
+
+              lines.extend([
+                  "### Headline Metrics",
+                  "",
+                  "| Metric | Value | Numerator / Denominator |",
+                  "| --- | --- | --- |",
+                  (
+                      f"| True Mismatch Recall "
+                      f"| {fmt_ratio(metrics.get('true_mismatch_recall'), as_percent=True)} "
+                      f"| {counts.get('expected_mismatch_hit', 0)}/{counts.get('expected_mismatch_total', 0)} |"
+                  ),
+                  (
+                      f"| False Alarm Rate "
+                      f"| {fmt_ratio(metrics.get('false_alarm_rate'), as_percent=True)} "
+                      f"| {counts.get('valid_control_false_alarm', 0)}/{counts.get('valid_control_total', 0)} |"
+                  ),
+                  (
+                      f"| Build Recovery Rate (max 6/8 on seeded set) "
+                      f"| {fmt_ratio(metrics.get('build_recovery_rate'), as_percent=True)} "
+                      f"| {counts.get('clean_executed', 0)}/{counts.get('attempted_total', 0)} |"
+                  ),
+                  "| Mean Cost / Claim (USD) | not measured | n/a (hardcoded 0.0 in Stage 2-only mode) |",
+                  (
+                      f"| Mean Runtime / Claim (s) "
+                      f"| {fmt_ratio(metrics.get('mean_wall_s'))} "
+                      f"| averaged over {wall_count}/{total} case(s) |"
+                  ),
+                  (
+                      f"| Verdict Matches "
+                      f"| {fmt_ratio(verdict_hits / total if total else 'n/a', as_percent=True)} "
+                      f"| {verdict_hits}/{total} |"
+                  ),
+                  (
+                      f"| Reason Code Matches "
+                      f"| {fmt_ratio(reason_hits / total if total else 'n/a', as_percent=True)} "
+                      f"| {reason_hits}/{total} |"
+                  ),
+                  "",
+                  "### Per-Case Results",
+                  "",
+                  "| Case ID | Category | Expected Verdict | Expected Reason | Actual Verdict | Actual Reason | Verdict Match | Reason Match | Infra Failed | Wall (s) |",
+                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+              ])
+
+              for c in cases:
+                  wall = f"{c['wall_s']:.2f}" if isinstance(c.get("wall_s"), (int, float)) else "n/a"
+                  actual_v = c.get("actual_verdict") or "INFRA_FAILED"
+                  actual_r = c.get("actual_reason_code") or "—"
+                  lines.append(
+                      f"| `{c.get('case_id')}` | `{c.get('category')}` | "
+                      f"`{c.get('expected_verdict')}` | `{c.get('expected_reason_code')}` | "
+                      f"`{actual_v}` | `{actual_r}` | {c.get('verdict_match')} | "
+                      f"{c.get('reason_match')} | {c.get('infra_failed')} | {wall} |"
+                  )
+
+              verdict_order = [
+                  "MATCH_WITHIN_TOLERANCE",
+                  "MISMATCH",
+                  "BUILD_FAILED",
+                  "UNVERIFIABLE_NO_ARTIFACTS",
+              ]
+              if matrix:
+                  lines.extend([
+                      "",
+                      "### 4x4 Confusion Matrix (rows=expected, cols=actual)",
+                      "",
+                      "| Expected \\ Actual | " + " | ".join(verdict_order) + " |",
+                      "| --- | " + " | ".join("---" for _ in verdict_order) + " |",
+                  ])
+                  for exp_v in verdict_order:
+                      row = matrix.get(exp_v) or {}
+                      vals = [str(row.get(act_v, 0)) for act_v in verdict_order]
+                      lines.append(f"| `{exp_v}` | " + " | ".join(vals) + " |")
+
+          if errors:
+              lines.extend(["", "### Workflow Gate Failures", ""])
+              for err in errors:
+                  lines.append(f"- {err}")
+
+          log_path = bench_root / "out" / "ci_eval.log"
+          if failed_gate and log_path.is_file():
+              tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+              if tail:
+                  lines.extend(["", "### `ci_eval.log` (tail)", "", "```text", *tail, "```"])
+
+          report = "\n".join(lines) + "\n"
+          print(report)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(report)
+
+          if failed_gate:
+              sys.exit(1)
+          PY

@@ -297,3 +297,136 @@ def test_eval_uses_canonical_contract_verdict_names() -> None:
     assert set(metrics.confusion_matrix.keys()) == set(names)
     for row in metrics.confusion_matrix.values():
         assert set(row.keys()) == set(names)
+
+
+def test_registry_runner_configures_local_git_repo_and_errors_without_commit(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    import yaml
+
+    from mesh.contracts import (
+        EnvSnapshot,
+        ReasonCode,
+        RepoRef,
+        RunConfig,
+        Verdict,
+        VerdictKind,
+    )
+    from mesh.judge import JUDGE_VERSION
+
+    # 1) Create a local git repo with one real commit.
+    git_repo = tmp_path / "repos" / "mut_git_ok"
+    git_repo.mkdir(parents=True)
+    (git_repo / "eval.py").write_text("print('Test acc: 0.912')\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=git_repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=git_repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=git_repo, check=True)
+    subprocess.run(["git", "add", "eval.py"], cwd=git_repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=git_repo, check=True)
+    expected_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=git_repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    # 2) Create a plain local directory with NO git commit.
+    plain_repo = tmp_path / "repos" / "mut_no_git"
+    plain_repo.mkdir(parents=True)
+    (plain_repo / "eval.py").write_text("print('Test acc: 0.912')\n", encoding="utf-8")
+
+    # 3) Write three cases: git repo, plain dir without commit, and remote URL string.
+    cases_dir = tmp_path / "cases"
+    cases_dir.mkdir()
+    base_claim = yaml.safe_load(
+        (CASES_DIR / "case_01_valid_control_match.yaml").read_text(encoding="utf-8")
+    )["claim"]
+
+    def _write_case(case_id: str, repo_value: str) -> None:
+        payload = {
+            "schema_version": "1.0",
+            "case_id": case_id,
+            "description": case_id,
+            "category": "valid_control",
+            "repo": repo_value,
+            "claim": base_claim,
+            "mutation": None,
+            "expected_verdict": "MATCH_WITHIN_TOLERANCE",
+            "expected_reason_code": "IN_BAND",
+        }
+        (cases_dir / f"{case_id}.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    _write_case("01_git_ok", str(git_repo))
+    _write_case("02_no_git", str(plain_repo))
+    _write_case("03_remote_url", "https://github.com/example-org/repo")
+
+    configured: list[tuple[RepoRef, str, Path]] = []
+
+    class _ConfigurableRunner:
+        def configure_job(self, repo: RepoRef | None, job_id: str, runs_root: Path) -> None:
+            assert repo is not None
+            configured.append((repo, job_id, runs_root))
+
+        def run(self, claim: object, run_config: RunConfig) -> Verdict:
+            return Verdict(
+                schema_version="1.0",
+                claim_id=base_claim["claim_id"],
+                verdict=VerdictKind.MATCH_WITHIN_TOLERANCE,
+                reason_code=ReasonCode.IN_BAND,
+                reported=0.885,
+                measured_runs=[0.885],
+                measured_agg=0.885,
+                delta=0.0,
+                tolerance_applied=None,
+                commands_run=[],
+                runs=[],
+                env=EnvSnapshot(
+                    image_digest="none",
+                    python="3.11",
+                    packages={},
+                    commit=expected_sha,
+                ),
+                seed=42,
+                traceback=None,
+                judge_version=JUDGE_VERSION,
+            )
+
+    runs_dir = tmp_path / "runs"
+    run_cfg = RunConfig(
+        timeout_s=60,
+        n_runs=1,
+        cache_dir=str(tmp_path / "cache"),
+        max_cpus=1.0,
+        max_mem_mb=512,
+        pids_limit=64,
+        allowlist_hosts=[],
+        offline_phase_b=True,
+    )
+    report = run_evaluation(
+        cases_dir,
+        runner=_ConfigurableRunner(),  # type: ignore[arg-type]
+        run_config=run_cfg,
+        self_test=False,
+        runs_dir=runs_dir,
+        output_dir=tmp_path / "out",
+    )
+
+    assert report.mode == "registry_runner"
+    # Only the local git directory triggered configure_job.
+    assert len(configured) == 1
+    repo_ref, job_id, root = configured[0]
+    assert repo_ref == RepoRef(url=str(git_repo.resolve()), commit=expected_sha.lower())
+    assert job_id == "eval-01_git_ok"
+    assert root == runs_dir
+
+    by_id = {c.case_id: c for c in report.cases}
+    assert by_id["01_git_ok"].infra_failed is False
+    assert by_id["01_git_ok"].actual_verdict == "MATCH_WITHIN_TOLERANCE"
+    # Local dir with no git commit yields clear per-case infra failure.
+    assert by_id["02_no_git"].infra_failed is True
+    assert "no git commit" in by_id["02_no_git"].detail
+    # Remote URL skipped SHA resolution cleanly (behaviour unchanged).
+    assert by_id["03_remote_url"].infra_failed is False

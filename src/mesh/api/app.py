@@ -27,7 +27,7 @@ from mesh.api.errors import (
     map_exception_to_api_error,
     register_exception_handlers,
 )
-from mesh.contracts import VerdictKind
+from mesh.contracts import ClaimsFile, VerdictKind
 from mesh.orchestrator import (
     EVAL_REPORT_FILENAME,
     OVERLAY_VERDICT_FILENAME,
@@ -48,6 +48,7 @@ from mesh.orchestrator import (
     check_docker_available,
     classify_runner_kind,
     fetch_github_repo_file_preview,
+    inspect_job_missing_deps,
     load_benchmark_response,
     load_settings,
     parse_overlay_yaml,
@@ -110,6 +111,28 @@ class ApproveJobRequest(BaseModel):
 
     selected_claim_ids: list[str] = Field(default_factory=list)
     approved_by: str = "api"
+    install_missing_deps: bool = False
+
+
+class MissingDepItemResponse(BaseModel):
+    import_name: str
+    package_spec: str | None = None
+    package_name: str | None = None
+    installable: bool
+    reason: str | None = None
+    referenced_in: list[str] = Field(default_factory=list)
+    claim_ids: list[str] = Field(default_factory=list)
+
+
+class MissingDepsResponse(BaseModel):
+    job_id: str
+    status: str
+    error: str | None = None
+    manifests_found: list[str] = Field(default_factory=list)
+    inspected_files: list[str] = Field(default_factory=list)
+    items: list[MissingDepItemResponse] = Field(default_factory=list)
+    installable_specs: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class JobBudgetResponse(BaseModel):
@@ -140,6 +163,9 @@ class JobStatusResponse(BaseModel):
     primary_verdict: str | None
     verdict_counts: dict[str, int]
     runner_kind: str = "unknown"
+    install_missing_deps: bool = False
+    added_dependencies: list[str] = Field(default_factory=list)
+    added_versions: dict[str, str] = Field(default_factory=dict)
     budget: JobBudgetResponse
     created_at: str
     updated_at: str
@@ -407,6 +433,9 @@ def _to_status_response(job: JobRecord, settings: MeshSettings) -> JobStatusResp
         primary_verdict=primary_verdict,
         verdict_counts=verdict_counts,
         runner_kind=job.runner_kind or "unknown",
+        install_missing_deps=job.install_missing_deps,
+        added_dependencies=job.added_dependencies,
+        added_versions=job.added_versions,
         budget=budget,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -791,8 +820,34 @@ def create_app(
             )
         payload = dict(verdicts_data)
         payload["runner_kind"] = job.runner_kind or "unknown"
+        payload["install_missing_deps"] = job.install_missing_deps
+        payload["added_dependencies"] = job.added_dependencies
+        payload["added_versions"] = job.added_versions
         payload["overlay_verdicts"] = overlay_verdicts
         return payload
+
+    @router.get("/jobs/{job_id}/missing-deps", response_model=MissingDepsResponse)
+    def get_job_missing_deps(job_id: str) -> MissingDepsResponse:
+        job = _require_job_or_404(orch, job_id)
+        if not job.artifacts.claims_path.is_file():
+            raise ApiError(
+                ApiErrorCode.BAD_STATE,
+                f"Claims not available yet for job {job_id} (state={job.state})",
+            )
+        claims_file = ClaimsFile.model_validate_json(
+            job.artifacts.claims_path.read_text(encoding="utf-8")
+        )
+        checkout_dir = (
+            job.artifacts.repo_checkout_dir if job.artifacts.repo_checkout_dir.is_dir() else None
+        )
+        report = inspect_job_missing_deps(
+            claims_file.repo,
+            claims_file.claims,
+            checkout_dir=checkout_dir,
+            max_bytes=orch.settings.api.max_repo_file_bytes,
+        )
+        data = report.to_dict()
+        return MissingDepsResponse(job_id=job_id, **data)  # type: ignore[arg-type]
 
     @router.get("/jobs/{job_id}/source/pdf")
     def get_job_source_pdf(job_id: str) -> FileResponse:
@@ -921,6 +976,7 @@ def create_app(
                 job_id,
                 approved_by=request.approved_by.strip() or "api",
                 selected_claim_ids=selected,
+                install_missing_deps=request.install_missing_deps,
             )
         except ValueError as exc:
             raise ApiError("INVALID_CLAIM_ID", str(exc), status_code=400) from exc

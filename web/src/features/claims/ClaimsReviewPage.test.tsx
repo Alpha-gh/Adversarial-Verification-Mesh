@@ -201,4 +201,143 @@ describe("ClaimsReviewPage", () => {
       screen.queryByRole("button", { name: "Return to offline demo" }),
     ).not.toBeInTheDocument();
   });
+
+  it("shows missing imports, marks torch/unknown not installable, keeps opt-in unticked, and sends boolean only", async () => {
+    const user = userEvent.setup();
+    let capturedBody: Record<string, unknown> | null = null;
+    let isApproved = false;
+    const makeJobResponse = () => ({
+      job_id: "demo-pdf-ok-005",
+      title: "PDF Demo",
+      arxiv_url: "",
+      arxiv_id: "",
+      file_name: "paper.pdf",
+      source_kind: "pdf_upload",
+      repo: { url: "https://github.com/example/repo", commit: "deadbeef" },
+      state: "AWAITING_APPROVAL",
+      failure_reason: null,
+      approved: isApproved,
+      approved_at: isApproved ? "2026-12-24T00:00:00Z" : null,
+      approved_by: isApproved ? "reviewer" : null,
+      selected_claim_ids: (capturedBody?.selected_claim_ids as string[]) ?? [],
+      cancelled: false,
+      dropped_claims: 0,
+      primary_verdict: null,
+      install_missing_deps: Boolean(capturedBody?.install_missing_deps),
+      added_dependencies: capturedBody?.install_missing_deps ? ["scipy==1.15.3"] : [],
+      added_versions: {},
+      created_at: "2026-12-24T00:00:00Z",
+      updated_at: "2026-12-24T00:00:00Z",
+      artifact_dir: "/tmp/demo-pdf-ok-005",
+      budget: {
+        llm_tokens_used: 0,
+        llm_tokens_cap: 100000,
+        llm_cost_usd: 0,
+        llm_cost_cap_usd: 1,
+        wall_time_cap_s: 600,
+      },
+      trace: [],
+    });
+    server.use(
+      http.get("/jobs/demo-pdf-ok-005", () => HttpResponse.json(makeJobResponse())),
+      http.get("/jobs/demo-pdf-ok-005/missing-deps", () =>
+        HttpResponse.json({
+          job_id: "demo-pdf-ok-005",
+          status: "ok",
+          error: null,
+          manifests_found: ["requirements.txt"],
+          inspected_files: ["eval.py"],
+          items: [
+            {
+              import_name: "scipy",
+              package_spec: "scipy==1.15.3",
+              package_name: "scipy",
+              installable: true,
+              reason: null,
+              referenced_in: ["eval.py"],
+              claim_ids: ["c1"],
+            },
+            {
+              import_name: "torch",
+              package_spec: null,
+              package_name: "torch",
+              installable: false,
+              reason:
+                "Not installable: CPU-only torch wheels require download.pytorch.org, which is not in the sandbox allowlist.",
+              referenced_in: ["eval.py"],
+              claim_ids: ["c1"],
+            },
+            {
+              import_name: "mysterypkg",
+              package_spec: null,
+              package_name: null,
+              installable: false,
+              reason: "Not in reviewed dependency allowlist.",
+              referenced_in: ["eval.py"],
+              claim_ids: ["c1"],
+            },
+          ],
+          installable_specs: ["scipy==1.15.3"],
+          warnings: [],
+        }),
+      ),
+      http.post("/jobs/demo-pdf-ok-005/approve", async ({ request }) => {
+        capturedBody = (await request.json()) as Record<string, unknown>;
+        isApproved = true;
+        return HttpResponse.json(makeJobResponse());
+      }),
+    );
+
+    renderReview("demo-pdf-ok-005");
+    expect(await screen.findByText(/→ scipy==1\.15\.3/)).toBeInTheDocument();
+    expect(screen.getByText(/download\.pytorch\.org/)).toBeInTheDocument();
+    expect(screen.getAllByText("Not installable")).toHaveLength(2);
+
+    const optInCheckbox = screen.getByRole("checkbox", {
+      name: /Install allowlisted missing dependencies/i,
+    });
+    expect(optInCheckbox).not.toBeChecked();
+
+    await user.click(optInCheckbox);
+    await user.click(screen.getByRole("checkbox", { name: /Select claim CIFAR-10 accuracy/i }));
+    await user.click(screen.getByRole("button", { name: "Approve and run 1 claim" }));
+
+    expect(await screen.findByText(/Approved for isolated offline execution/i)).toBeInTheDocument();
+    expect(capturedBody).not.toBeNull();
+    expect(capturedBody!["install_missing_deps"]).toBe(true);
+    expect(Object.keys(capturedBody!).sort()).toEqual([
+      "install_missing_deps",
+      "selected_claim_ids",
+    ]);
+  });
+
+  it("shows 'Could not check' on missing-deps error and does not block normal approval", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/jobs/demo-pdf-ok-005/missing-deps", () =>
+        HttpResponse.json({
+          job_id: "demo-pdf-ok-005",
+          status: "error",
+          error: "HTTP 429 rate limited",
+          manifests_found: [],
+          inspected_files: [],
+          items: [],
+          installable_specs: [],
+          warnings: [],
+        }),
+      ),
+    );
+
+    renderReview("demo-pdf-ok-005");
+    expect(await screen.findByTestId("missing-deps-error")).toHaveTextContent(
+      /Could not check missing dependencies/i,
+    );
+    expect(screen.queryByText(/No missing third-party imports/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: /Select claim CIFAR-10 accuracy/i }));
+    const approveBtn = screen.getByRole("button", { name: "Approve and run 1 claim" });
+    expect(approveBtn).toBeEnabled();
+    await user.click(approveBtn);
+    expect(await screen.findByText(/Approved for isolated offline execution/i)).toBeInTheDocument();
+  });
 });

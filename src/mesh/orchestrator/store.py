@@ -137,6 +137,29 @@ class JobRecord(SQLModel, table=True):
     cancelled: bool = Field(default=False)
     runner_kind: str | None = Field(default=None)
     runner_owner: str | None = Field(default=None)
+    install_missing_deps: bool = Field(default=False)
+    added_dependencies_json: str = Field(default="[]")
+    added_versions_json: str = Field(default="{}")
+
+    @property
+    def added_dependencies(self) -> list[str]:
+        try:
+            raw = json.loads(self.added_dependencies_json)
+        except (TypeError, json.JSONDecodeError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [str(item) for item in raw if isinstance(item, str) and item.strip()]
+
+    @property
+    def added_versions(self) -> dict[str, str]:
+        try:
+            raw = json.loads(self.added_versions_json)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {str(k): str(v) for k, v in raw.items()}
 
     @property
     def selected_claim_ids(self) -> list[str]:
@@ -332,6 +355,8 @@ class JobStore:
         *,
         approved_by: str = "cli",
         selected_claim_ids: list[str] | None = None,
+        install_missing_deps: bool = False,
+        added_dependencies: list[str] | None = None,
     ) -> JobRecord:
         with self._write_lock, Session(self._engine) as session:
             record = session.get(JobRecord, job_id)
@@ -353,6 +378,9 @@ class JobStore:
             record.approved_by = approved_by
             if selected_claim_ids is not None:
                 record.selected_claim_ids_json = json.dumps(selected_claim_ids)
+            record.install_missing_deps = bool(install_missing_deps)
+            if added_dependencies is not None:
+                record.added_dependencies_json = json.dumps(list(added_dependencies))
             record.updated_at = now
             session.add(record)
             session.commit()
@@ -361,12 +389,34 @@ class JobStore:
         count_note = (
             f" ({len(selected_claim_ids)} claim(s))" if selected_claim_ids is not None else ""
         )
+        deps_note = (
+            f"; added deps: {', '.join(added_dependencies)}"
+            if install_missing_deps and added_dependencies
+            else ""
+        )
         append_trace_event(
             record.artifacts.trace_path,
             from_state=JobState.AWAITING_APPROVAL,
             to_state=JobState.AWAITING_APPROVAL,
-            detail=f"approved by {approved_by}{count_note}",
+            detail=f"approved by {approved_by}{count_note}{deps_note}",
         )
+        return record
+
+    def record_added_versions(
+        self,
+        job_id: str,
+        versions: dict[str, str],
+    ) -> JobRecord:
+        with self._write_lock, Session(self._engine) as session:
+            record = session.get(JobRecord, job_id)
+            if record is None:
+                msg = f"Job not found: {job_id}"
+                raise KeyError(msg)
+            record.added_versions_json = json.dumps(dict(sorted(versions.items())))
+            record.updated_at = utc_now_iso()
+            session.add(record)
+            session.commit()
+            session.refresh(record)
         return record
 
     def cancel_job(self, job_id: str, *, detail: str = "Job cancelled by user.") -> JobRecord:

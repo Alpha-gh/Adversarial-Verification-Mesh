@@ -5,6 +5,7 @@ import { FileCode2, FileText } from "lucide-react";
 import { apiFetchJson } from "@/api/client";
 import type { JobRecordView } from "@/api/jobs";
 import { getApiBaseUrl, isDemoModeEnabled } from "@/api/mode";
+import { AddedDepsBanner } from "@/components/AddedDepsBanner";
 import { BackendDownState } from "@/components/BackendDownState";
 import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { Button } from "@/components/ui/button";
@@ -90,6 +91,14 @@ export function ReportPage() {
 
       {!isDemoModeEnabled() && jobQuery.data && (
         <RunnerProvenanceBanner runnerKind={jobQuery.data.runner_kind} contextLabel="report" />
+      )}
+
+      {jobQuery.data && (
+        <AddedDepsBanner
+          installMissingDeps={jobQuery.data.install_missing_deps}
+          addedDependencies={jobQuery.data.added_dependencies}
+          addedVersions={jobQuery.data.added_versions}
+        />
       )}
 
       <Card>

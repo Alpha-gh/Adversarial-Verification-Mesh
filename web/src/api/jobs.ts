@@ -41,6 +41,9 @@ export interface JobRecordView {
   dropped_claims: number;
   primary_verdict: VerdictKind | null;
   runner_kind?: string;
+  install_missing_deps?: boolean;
+  added_dependencies?: string[];
+  added_versions?: Record<string, string>;
   created_at: string;
   updated_at: string;
   artifact_dir: string;
@@ -97,4 +100,25 @@ export interface PdfCellHint {
   /** Exact PDF coordinates [x0, y0, x1, y1] in PDF user-space points when supplied by backend. */
   bbox?: [number, number, number, number] | null;
   match_text: string;
+}
+
+export interface MissingDepItemView {
+  import_name: string;
+  package_spec: string | null;
+  package_name: string | null;
+  installable: boolean;
+  reason: string | null;
+  referenced_in: string[];
+  claim_ids: string[];
+}
+
+export interface MissingDepsResponse {
+  job_id: string;
+  status: "ok" | "error" | string;
+  error: string | null;
+  manifests_found: string[];
+  inspected_files: string[];
+  items: MissingDepItemView[];
+  installable_specs: string[];
+  warnings: string[];
 }

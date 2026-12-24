@@ -14,7 +14,7 @@ import {
 import { apiFetchJson } from "@/api/client";
 import { isDemoModeEnabled } from "@/api/mode";
 import type { Claim, ClaimsFile } from "@/api/generated";
-import type { JobRecordView, PdfCellHint } from "@/api/jobs";
+import type { JobRecordView, MissingDepsResponse, PdfCellHint } from "@/api/jobs";
 import { BackendDownState } from "@/components/BackendDownState";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,6 +60,7 @@ export function ClaimsReviewPage() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [installMissingDeps, setInstallMissingDeps] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -80,12 +81,22 @@ export function ClaimsReviewPage() {
     retry: false,
   });
 
+  const missingDepsQuery = useQuery({
+    queryKey: ["missing-deps", jobId, refreshTick],
+    queryFn: () => apiFetchJson<MissingDepsResponse>(`/jobs/${jobId}/missing-deps`),
+    enabled: claimsQuery.isSuccess && claimsQuery.data.repo !== null,
+    retry: false,
+  });
+
   const approveMutation = useMutation({
-    mutationFn: (claimIds: string[]) =>
+    mutationFn: (payload: { claimIds: string[]; installMissingDeps: boolean }) =>
       apiFetchJson<JobRecordView>(`/jobs/${jobId}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ selected_claim_ids: claimIds }),
+        body: JSON.stringify({
+          selected_claim_ids: payload.claimIds,
+          install_missing_deps: payload.installMissingDeps,
+        }),
       }),
     onSuccess: (updated) => {
       setApprovalError(null);
@@ -165,6 +176,13 @@ export function ClaimsReviewPage() {
     !isCancelled &&
     !hasNoRepo &&
     !approveMutation.isPending;
+
+  const missingDeps = missingDepsQuery.data;
+  const missingDepsFailed = missingDepsQuery.isError || missingDeps?.status === "error";
+  const missingItems = missingDeps?.status === "ok" ? missingDeps.items : [];
+  const installableSpecs = missingDeps?.status === "ok" ? missingDeps.installable_specs : [];
+  const canOptInMissingDeps =
+    !isApproved && !isCancelled && !missingDepsFailed && installableSpecs.length > 0;
 
   return (
     <div className="flex flex-col gap-5 pb-6 md:pb-10">
@@ -416,6 +434,104 @@ export function ClaimsReviewPage() {
         </CardContent>
       </Card>
 
+      {/* Undeclared imports check (static AST, never executes repo code) */}
+      {!hasNoRepo && (
+        <Card data-testid="missing-deps-card">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Package className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+              Missing declared dependencies
+            </CardTitle>
+            <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+              Statically inspects entry scripts and local imports at the pinned commit without
+              executing repository code.
+            </p>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            {missingDepsQuery.isLoading ? (
+              <p className="text-sm text-[var(--ink-secondary)]">
+                Checking entry scripts for undeclared imports…
+              </p>
+            ) : missingDepsFailed ? (
+              <div
+                role="status"
+                data-testid="missing-deps-error"
+                className="flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--verdict-mismatch-border)] bg-[var(--verdict-mismatch-bg)] px-3.5 py-2.5 text-xs text-[var(--verdict-mismatch-fg)]"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  <strong className="font-medium">Could not check missing dependencies.</strong>{" "}
+                  {missingDeps?.error ??
+                    "Repository lookup failed. Normal runs using declared dependencies are not blocked."}
+                </span>
+              </div>
+            ) : missingItems.length === 0 ? (
+              <p className="text-sm text-[var(--ink-secondary)]">
+                No missing third-party imports detected in the inspected entry scripts.
+              </p>
+            ) : (
+              <>
+                <ul className="flex flex-col gap-2">
+                  {missingItems.map((item) => (
+                    <li
+                      key={item.import_name}
+                      className="flex flex-wrap items-start justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono-tabular font-medium text-[var(--ink-primary)]">
+                          {item.import_name}
+                          {item.installable && item.package_spec ? (
+                            <span className="ml-2 font-normal text-[var(--ink-secondary)]">
+                              → {item.package_spec}
+                            </span>
+                          ) : null}
+                        </p>
+                        {item.referenced_in.length > 0 && (
+                          <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                            Imported in: {item.referenced_in.join(", ")}
+                          </p>
+                        )}
+                        {!item.installable && item.reason && (
+                          <p className="mt-0.5 text-[11px] text-[var(--verdict-mismatch-fg)]">
+                            {item.reason}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-[var(--radius-sm)] px-2 py-0.5 font-mono-tabular text-[11px] font-medium ${
+                          item.installable
+                            ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                            : "bg-[var(--verdict-unverifiable-bg)] text-[var(--verdict-unverifiable-fg)]"
+                        }`}
+                      >
+                        {item.installable ? "Allowlisted" : "Not installable"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {installableSpecs.length > 0 && (
+                  <label className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--ink-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={installMissingDeps}
+                      disabled={!canOptInMissingDeps}
+                      onChange={(e) => setInstallMissingDeps(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed"
+                    />
+                    <span>
+                      Install allowlisted missing dependencies in Phase A (exact Python 3.10 pins:{" "}
+                      <span className="font-mono-tabular">{installableSpecs.join(", ")}</span>).
+                      Declared package versions are never modified; conflicts fail Phase A.
+                    </span>
+                  </label>
+                )}
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Neutral "Not verifiable, and why" list */}
       <Card>
         <CardHeader>
@@ -479,7 +595,12 @@ export function ClaimsReviewPage() {
         <Button
           type="button"
           disabled={!canApprove}
-          onClick={() => approveMutation.mutate(selectedIds)}
+          onClick={() =>
+            approveMutation.mutate({
+              claimIds: selectedIds,
+              installMissingDeps: installMissingDeps && canOptInMissingDeps,
+            })
+          }
           className="shrink-0"
         >
           {isApproved

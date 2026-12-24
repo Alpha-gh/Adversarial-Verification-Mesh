@@ -1,5 +1,13 @@
 """Orchestrator package public surface."""
 
+from mesh.orchestrator.dep_inspector import (
+    DISALLOWED_HOST_PACKAGES,
+    REVIEWED_MISSING_DEP_ALLOWLIST,
+    MissingDepItem,
+    MissingDepsReport,
+    analyze_missing_deps,
+    inspect_job_missing_deps,
+)
 from mesh.orchestrator.engine import (
     ERROR_CODE_RUNNER_NOT_CONFIGURED,
     ApprovalRequiredError,
@@ -116,6 +124,7 @@ __all__ = [
     "DEFAULT_CORS_ORIGINS",
     "DEFAULT_MAX_REPO_FILE_BYTES",
     "DEFAULT_RUNNER_SPEC",
+    "DISALLOWED_HOST_PACKAGES",
     "ERROR_CODE_RUNNER_NOT_CONFIGURED",
     "EVAL_REPORT_FILENAME",
     "EVENTS_FILENAME",
@@ -125,6 +134,7 @@ __all__ = [
     "OVERLAY_VERDICT_FILENAME",
     "REAL_RUNNER_SPEC",
     "REPO_CHECKOUT_DIRNAME",
+    "REVIEWED_MISSING_DEP_ALLOWLIST",
     "RUNNER_ALIASES",
     "SOURCE_TABLES_FILENAME",
     "STATUS_LOG_FILENAME",
@@ -148,6 +158,8 @@ __all__ = [
     "JobStore",
     "JsonlRunEventSink",
     "MeshSettings",
+    "MissingDepItem",
+    "MissingDepsReport",
     "Orchestrator",
     "OverlayRecord",
     "OverlaySpec",
@@ -167,6 +179,7 @@ __all__ = [
     "SchemaVersionMismatchError",
     "StageRegistry",
     "WorkerSettings",
+    "analyze_missing_deps",
     "append_status_event",
     "append_trace_event",
     "arxiv_id_to_abs_url",
@@ -182,6 +195,7 @@ __all__ = [
     "fetch_github_repo_file_preview",
     "format_approval_summary",
     "get_schema_version",
+    "inspect_job_missing_deps",
     "load_benchmark_response",
     "load_settings",
     "load_stage",

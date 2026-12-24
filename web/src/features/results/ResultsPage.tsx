@@ -5,6 +5,7 @@ import { ArrowLeftRight, CheckCircle2, CircleSlash, Terminal } from "lucide-reac
 import { apiFetchJson } from "@/api/client";
 import { isDemoModeEnabled } from "@/api/mode";
 import type { Verdict, VerdictsFile } from "@/api/generated";
+import { AddedDepsBanner } from "@/components/AddedDepsBanner";
 import { BackendDownState } from "@/components/BackendDownState";
 import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { AuthorFixDrawer } from "@/features/rebuttal";
@@ -25,7 +26,14 @@ export function ResultsPage() {
   const query = useQuery({
     queryKey: ["verdicts", jobId, refreshTick],
     queryFn: () =>
-      apiFetchJson<VerdictsFile & { runner_kind?: string }>(`/jobs/${jobId}/verdicts`),
+      apiFetchJson<
+        VerdictsFile & {
+          runner_kind?: string;
+          install_missing_deps?: boolean;
+          added_dependencies?: string[];
+          added_versions?: Record<string, string>;
+        }
+      >(`/jobs/${jobId}/verdicts`),
     retry: false,
   });
 
@@ -106,6 +114,14 @@ export function ResultsPage() {
 
       {!isDemoModeEnabled() && query.data && (
         <RunnerProvenanceBanner runnerKind={query.data.runner_kind} contextLabel="verdicts" />
+      )}
+
+      {query.data && (
+        <AddedDepsBanner
+          installMissingDeps={query.data.install_missing_deps}
+          addedDependencies={query.data.added_dependencies}
+          addedVersions={query.data.added_versions}
+        />
       )}
 
       {/* Verdict count summary strip */}

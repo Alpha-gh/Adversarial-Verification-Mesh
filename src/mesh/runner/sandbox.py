@@ -499,12 +499,94 @@ def _build_phase_a_script(
     for spec in artifacts:
         url, relpath = validate_artifact_spec(spec)
         artifact_entries.append({"url": url, "relpath": relpath, "sha256": spec.sha256})
-    payload = json.dumps(
-        {
-            "strategy": install_plan.strategy,
-            "dependencies": list(install_plan.dependencies),
-            "artifacts": artifact_entries,
-        }
+    payload_dict: dict[str, Any] = {
+        "strategy": install_plan.strategy,
+        "dependencies": list(install_plan.dependencies),
+        "artifacts": artifact_entries,
+    }
+    if install_plan.added_dependencies:
+        payload_dict["added_dependencies"] = list(install_plan.added_dependencies)
+    payload = json.dumps(payload_dict)
+    added_deps_block = (
+        """
+added_deps = PAYLOAD.get('added_dependencies') or []
+if added_deps:
+    import re as _re
+
+    def _norm_pkg(name):
+        return _re.sub(r'[-_.]+', '-', name).lower().strip()
+
+    def _freeze_map():
+        out = None
+        for cmd in (['uv', 'pip', 'freeze', '--python', VENV_PY], [VENV_PY, '-m', 'pip', 'freeze']):
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if proc.returncode == 0:
+                    out = proc.stdout
+                    break
+            except FileNotFoundError:
+                continue
+        if out is None:
+            raise SystemExit(1)
+        mapping = {}
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith('#') or '==' not in line:
+                continue
+            pkg, ver = line.split('==', 1)
+            mapping[_norm_pkg(pkg)] = ver.strip()
+        return mapping
+
+    before_freeze = _freeze_map()
+    for spec in added_deps:
+        match = _re.match(r'^\\s*([A-Za-z0-9][A-Za-z0-9._-]*)', spec)
+        if not match:
+            print(
+                f'[phase_a] conflict: invalid added dependency spec {spec!r}',
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(1)
+        norm_name = _norm_pkg(match.group(1))
+        if norm_name in before_freeze:
+            print(
+                f'[phase_a] conflict: added dependency {spec!r} conflicts with already-installed '
+                f'package {norm_name}=={before_freeze[norm_name]}',
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(1)
+
+    constraints_path = pathlib.Path('/tmp/.mesh_declared_constraints.txt')
+    constraints_lines = [f'{pkg}=={ver}' for pkg, ver in sorted(before_freeze.items())]
+    constraints_text = '\\n'.join(constraints_lines) + ('\\n' if constraints_lines else '')
+    constraints_path.write_text(constraints_text, encoding='utf-8')
+    try:
+        uv_add = [
+            'uv', 'pip', 'install', '--python', VENV_PY, '-c', str(constraints_path), *added_deps
+        ]
+        pip_add = [
+            VENV_PY, '-m', 'pip', 'install', '--no-cache-dir',
+            '-c', str(constraints_path), *added_deps
+        ]
+        _install_with_fallback(uv_add, pip_add)
+    finally:
+        constraints_path.unlink(missing_ok=True)
+
+    after_freeze = _freeze_map()
+    for pkg, old_ver in sorted(before_freeze.items()):
+        new_ver = after_freeze.get(pkg)
+        if new_ver != old_ver:
+            print(
+                f'[phase_a] conflict: declared package {pkg!r} version changed '
+                f'from {old_ver!r} to {new_ver!r} while installing added dependencies',
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(1)
+"""
+        if install_plan.added_dependencies
+        else ""
     )
     return f"""import hashlib
 import json
@@ -561,6 +643,7 @@ elif strategy == 'conda':
             [VENV_PY, '-m', 'pip', 'install', '--no-cache-dir', *deps],
         )
 
+{added_deps_block}
 freeze_out = None
 for freeze_cmd in (['uv', 'pip', 'freeze', '--python', VENV_PY], [VENV_PY, '-m', 'pip', 'freeze']):
     try:
@@ -1551,7 +1634,11 @@ def run_in_sandbox(
         cache_eligible = (
             cfg.cache_enabled
             and cfg.cache_dir is not None
-            and (plan.install_plan.strategy != "none" or bool(plan.artifacts))
+            and (
+                plan.install_plan.strategy != "none"
+                or bool(plan.artifacts)
+                or bool(plan.install_plan.added_dependencies)
+            )
         )
         cache_mgr: DependencyCache | None = None
         cache_key: str | None = None

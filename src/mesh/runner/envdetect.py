@@ -43,6 +43,7 @@ class InstallPlan:
     install_commands: tuple[tuple[str, ...], ...]
     ignored_dockerfile: bool = False
     warnings: tuple[str, ...] = ()
+    added_dependencies: tuple[str, ...] = ()
 
 
 def _parse_version_tuple(raw: str) -> tuple[tuple[int, ...], bool] | None:

@@ -160,10 +160,11 @@ class CacheKeyInputs:
     base_image_digest: str
     artifacts: tuple[tuple[str, str, str | None], ...]
     allowlist_hosts: tuple[str, ...]
+    added_dependencies: tuple[str, ...] = ()
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Serialize deterministically for JSON hashing and metadata inspection."""
-        return {
+        data: dict[str, Any] = {
             "cache_schema_version": self.cache_schema_version,
             "repo_source": self.repo_source,
             "repo_revision": self.repo_revision,
@@ -178,6 +179,9 @@ class CacheKeyInputs:
             "artifacts": [[url, relpath, sha256] for url, relpath, sha256 in self.artifacts],
             "allowlist_hosts": list(self.allowlist_hosts),
         }
+        if self.added_dependencies:
+            data["added_dependencies"] = list(self.added_dependencies)
+        return data
 
 
 @dataclass(frozen=True)
@@ -475,6 +479,10 @@ def compute_cache_key(
     )
     normalized_hosts = tuple(sorted({h.strip().lower() for h in allowlist_hosts if h.strip()}))
 
+    normalized_added = tuple(
+        sorted({dep.strip() for dep in install_plan.added_dependencies if dep.strip()})
+    )
+
     inputs = CacheKeyInputs(
         cache_schema_version=CACHE_SCHEMA_VERSION,
         repo_source=normalized_source,
@@ -489,6 +497,7 @@ def compute_cache_key(
         base_image_digest=base_image_digest,
         artifacts=sorted_artifacts,
         allowlist_hosts=normalized_hosts,
+        added_dependencies=normalized_added,
     )
     canonical_json = json.dumps(
         inputs.to_canonical_dict(),

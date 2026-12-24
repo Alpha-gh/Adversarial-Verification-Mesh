@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { http, HttpResponse } from "msw";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -92,5 +93,29 @@ describe("ResultsPage & VerdictCard", () => {
     expect(screen.getByText(hostileTraceback)).toBeInTheDocument();
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("displays 'Run with added dependencies' banner with recorded versions when opted in", async () => {
+    server.use(
+      http.get("/jobs/job-added-1/verdicts", () =>
+        HttpResponse.json({
+          schema_version: "1.0",
+          job_id: "job-added-1",
+          arxiv_id: "2401.01234v2",
+          paper_id: null,
+          created_at: "2026-12-24T00:00:00Z",
+          runner_kind: "sandbox",
+          install_missing_deps: true,
+          added_dependencies: ["scipy==1.15.3"],
+          added_versions: { scipy: "1.15.3" },
+          verdicts: [ALL_DEMO_VERDICTS[0]],
+        }),
+      ),
+    );
+
+    renderResults("job-added-1");
+    expect(await screen.findByTestId("added-deps-banner")).toHaveTextContent(
+      /Run with added dependencies:\s*scipy==1\.15\.3/i,
+    );
   });
 });

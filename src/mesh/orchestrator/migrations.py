@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import Connection, Engine, text
 from sqlmodel import SQLModel
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 _JOBS_V2_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_kind", "TEXT NOT NULL DEFAULT 'arxiv'"),
@@ -31,6 +31,12 @@ _JOBS_V4_COLUMNS: tuple[tuple[str, str], ...] = (
 )
 
 _OVERLAYS_V4_COLUMNS: tuple[tuple[str, str], ...] = (("runner_kind", "TEXT DEFAULT NULL"),)
+
+_JOBS_V5_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("install_missing_deps", "INTEGER NOT NULL DEFAULT 0"),
+    ("added_dependencies_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ("added_versions_json", "TEXT NOT NULL DEFAULT '{}'"),
+)
 
 
 class SchemaVersionMismatchError(RuntimeError):
@@ -134,11 +140,24 @@ def _migrate_v4_runner_provenance_columns(conn: Connection) -> None:
                 conn.execute(text(f"ALTER TABLE overlays ADD COLUMN {col_name} {col_def}"))
 
 
+def _migrate_v5_added_deps_columns(conn: Connection) -> None:
+    """Idempotently add opt-in added-dependency provenance columns to jobs."""
+    if not _table_exists(conn, "jobs"):
+        SQLModel.metadata.create_all(bind=conn)
+        return
+
+    existing_jobs = _table_columns(conn, "jobs")
+    for col_name, col_def in _JOBS_V5_COLUMNS:
+        if col_name not in existing_jobs:
+            conn.execute(text(f"ALTER TABLE jobs ADD COLUMN {col_name} {col_def}"))
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _migrate_v1_baseline),
     (2, _migrate_v2_pdf_upload_columns),
     (3, _migrate_v3_api_ui_columns),
     (4, _migrate_v4_runner_provenance_columns),
+    (5, _migrate_v5_added_deps_columns),
 )
 
 

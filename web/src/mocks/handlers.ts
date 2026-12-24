@@ -401,6 +401,37 @@ export const handlers = [
     return HttpResponse.json(getStoryClaims(story));
   }),
 
+  http.get("/jobs/:jobId/missing-deps", ({ params }) => {
+    if (isBackendDownSimulated()) {
+      return HttpResponse.error();
+    }
+    const jobId = String(params.jobId);
+    const story = resolveStoryByJobId(jobId);
+    const claims = getStoryClaims(story);
+    if (!claims.repo) {
+      return HttpResponse.json({
+        job_id: jobId,
+        status: "error",
+        error: "No repository URL or pinned commit is attached to this job.",
+        manifests_found: [],
+        inspected_files: [],
+        items: [],
+        installable_specs: [],
+        warnings: [],
+      });
+    }
+    return HttpResponse.json({
+      job_id: jobId,
+      status: "ok",
+      error: null,
+      manifests_found: ["requirements.txt"],
+      inspected_files: [],
+      items: [],
+      installable_specs: [],
+      warnings: [],
+    });
+  }),
+
   http.get("/jobs/:jobId/verdicts", ({ params }) => {
     if (isBackendDownSimulated()) {
       return HttpResponse.error();

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import logging
 import platform
@@ -185,6 +186,7 @@ class SandboxClaimRunner:
         self._sandbox_fn = sandbox_fn
         self._regex_timeout_seconds = regex_timeout_seconds
         self._sample_interval_seconds = sample_interval_seconds
+        self._added_dependencies: tuple[str, ...] = ()
         self._seq = 0
         self._seq_lock = threading.Lock()
 
@@ -193,8 +195,10 @@ class SandboxClaimRunner:
         repo: RepoRef | None,
         job_id: str,
         runs_root: Path | str,
+        *,
+        added_dependencies: Sequence[str] = (),
     ) -> None:
-        """Bind repository metadata, job_id, and runs_root after runner construction."""
+        """Bind repository metadata, job_id, runs_root, and optional added dependencies."""
         if not isinstance(job_id, str) or not job_id.strip():
             raise ValueError("job_id must be a non-empty string")
         if not str(runs_root).strip():
@@ -202,6 +206,9 @@ class SandboxClaimRunner:
         self._repo = repo
         self._job_id = job_id
         self._runs_root = Path(runs_root)
+        self._added_dependencies = tuple(
+            dep.strip() for dep in added_dependencies if isinstance(dep, str) and dep.strip()
+        )
 
     def _emit_event(self, event_type: str, claim_id: str, payload: dict[str, Any]) -> None:
         if self._event_sink is None:
@@ -442,6 +449,50 @@ class SandboxClaimRunner:
                 )
 
             install_plan = self._detect_env_fn(checkout_res.repo_dir)
+            if self._added_dependencies:
+                declared_names = {
+                    re.sub(r"[-_.]+", "-", m.group(1)).lower()
+                    for dep in install_plan.dependencies
+                    if (m := re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", dep))
+                }
+                conflicts = [
+                    spec
+                    for spec in self._added_dependencies
+                    if (m := re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec))
+                    and re.sub(r"[-_.]+", "-", m.group(1)).lower() in declared_names
+                ]
+                if conflicts:
+                    return self._emit_verdict_ready(
+                        Verdict(
+                            schema_version=claim.schema_version,
+                            claim_id=claim.claim_id,
+                            verdict=VerdictKind.BUILD_FAILED,
+                            reason_code=ReasonCode.DEP_INSTALL_FAILED,
+                            reported=claim.reported,
+                            measured_runs=[],
+                            measured_agg=None,
+                            delta=None,
+                            tolerance_applied=None,
+                            commands_run=[list(cmd) for cmd in install_plan.install_commands],
+                            runs=[],
+                            env=EnvSnapshot(
+                                image_digest=install_plan.base_image or "none",
+                                python=install_plan.python_version or platform.python_version(),
+                                packages={},
+                                commit=checkout_res.commit_sha,
+                            ),
+                            seed=effective_seed,
+                            traceback=(
+                                "Added dependency conflicts with declared package(s): "
+                                + ", ".join(conflicts)
+                            ),
+                            judge_version=JUDGE_VERSION,
+                        )
+                    )
+                install_plan = dataclasses.replace(
+                    install_plan,
+                    added_dependencies=self._added_dependencies,
+                )
 
             try:
                 artifact_specs = tuple(_artifact_url_to_spec(u) for u in claim.needs.artifacts)

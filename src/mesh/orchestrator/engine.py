@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import platform
 import shlex
 import time
@@ -21,6 +22,11 @@ from mesh.contracts import (
     Verdict,
     VerdictKind,
     VerdictsFile,
+)
+from mesh.orchestrator.dep_inspector import (
+    inspect_job_missing_deps,
+    normalize_dist_name,
+    package_name_from_spec,
 )
 from mesh.orchestrator.events import JsonlRunEventSink, read_run_events
 from mesh.orchestrator.guard import (
@@ -59,7 +65,12 @@ from mesh.orchestrator.states import (
     utc_now_iso,
 )
 from mesh.orchestrator.store import JobRecord, JobStore, OverlayRecord
-from mesh.reporter import format_source_line, inject_history_section, inject_source_header
+from mesh.reporter import (
+    format_source_line,
+    inject_added_deps_header,
+    inject_history_section,
+    inject_source_header,
+)
 
 JUDGE_VERSION = "0.1.0"
 ERROR_CODE_RUNNER_NOT_CONFIGURED = "RUNNER_NOT_CONFIGURED"
@@ -69,15 +80,36 @@ def _is_runner_not_configured_error(exc: Exception) -> bool:
     return any(cls.__name__ == "RunnerNotConfiguredError" for cls in type(exc).__mro__)
 
 
+def _configure_accepts_added_deps(configure_fn: object) -> bool:
+    try:
+        sig = inspect.signature(configure_fn)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == "added_dependencies" and param.kind in {
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        }:
+            return True
+    return False
+
+
 def _maybe_configure_runner(
     runner: ClaimRunner,
     repo: RepoRef | None,
     job_id: str,
     runs_root: Path,
+    *,
+    added_dependencies: list[str] | None = None,
 ) -> None:
     configure = getattr(runner, "configure_job", None)
     if callable(configure):
-        configure(repo, job_id, runs_root)
+        if added_dependencies and _configure_accepts_added_deps(configure):
+            configure(repo, job_id, runs_root, added_dependencies=added_dependencies)
+        else:
+            configure(repo, job_id, runs_root)
 
 
 def _emit_job_failed_event(job: JobRecord, *, error_code: str, detail: str) -> None:
@@ -403,23 +435,54 @@ class Orchestrator:
         *,
         approved_by: str = "cli",
         selected_claim_ids: list[str] | None = None,
+        install_missing_deps: bool = False,
     ) -> JobRecord:
         """Record explicit execution approval on an AWAITING_APPROVAL job."""
-        if selected_claim_ids is not None:
-            job = self.store.require_job(job_id)
-            if job.artifacts.claims_path.is_file():
-                claims_file = ClaimsFile.model_validate_json(
-                    job.artifacts.claims_path.read_text(encoding="utf-8")
-                )
+        job = self.store.require_job(job_id)
+        claims_file: ClaimsFile | None = None
+        if job.artifacts.claims_path.is_file():
+            claims_file = ClaimsFile.model_validate_json(
+                job.artifacts.claims_path.read_text(encoding="utf-8")
+            )
+            if selected_claim_ids is not None:
                 valid_ids = {c.claim_id for c in claims_file.claims}
                 unknown = [cid for cid in selected_claim_ids if cid not in valid_ids]
                 if unknown:
                     msg = f"Unknown claim ID(s) for job {job_id}: {', '.join(unknown)}"
                     raise ValueError(msg)
+
+        added_deps: list[str] = []
+        if install_missing_deps:
+            if claims_file is None:
+                msg = f"Missing claims.json for job {job_id}"
+                raise ValueError(msg)
+            target_claims = (
+                [c for c in claims_file.claims if c.claim_id in set(selected_claim_ids)]
+                if selected_claim_ids
+                else list(claims_file.claims)
+            )
+            checkout_dir_path = job.artifacts.repo_checkout_dir
+            checkout_dir = checkout_dir_path if checkout_dir_path.is_dir() else None
+            dep_report = inspect_job_missing_deps(
+                claims_file.repo,
+                target_claims,
+                checkout_dir=checkout_dir,
+            )
+            if dep_report.status != "ok":
+                msg = (
+                    "Could not check missing dependencies: "
+                    f"{dep_report.error or 'unknown error'}. "
+                    "Uncheck the option to run with declared dependencies only."
+                )
+                raise ValueError(msg)
+            added_deps = list(dep_report.installable_specs)
+
         return self.store.record_approval(
             job_id,
             approved_by=approved_by,
             selected_claim_ids=selected_claim_ids,
+            install_missing_deps=bool(install_missing_deps and added_deps),
+            added_dependencies=added_deps,
         )
 
     def cancel_job(self, job_id: str, *, detail: str = "Job cancelled by user.") -> JobRecord:
@@ -484,10 +547,15 @@ class Orchestrator:
 
         started = time.monotonic()
         verdicts: list[Verdict] = []
+        added_deps = job.added_dependencies if job.install_missing_deps else []
         job_runner = self.build_runner_for_job(job)
         try:
             _maybe_configure_runner(
-                job_runner, claims_file.repo, job.job_id, self.settings.runs_dir
+                job_runner,
+                claims_file.repo,
+                job.job_id,
+                self.settings.runs_dir,
+                added_dependencies=added_deps or None,
             )
             for claim in claims_to_run:
                 if self.store.require_job(job_id).cancelled:
@@ -559,6 +627,17 @@ class Orchestrator:
             created_at=utc_now_iso(),
             verdicts=verdicts,
         )
+        if added_deps:
+            requested_names = {package_name_from_spec(spec) for spec in added_deps}
+            recorded_versions: dict[str, str] = {}
+            for verdict in verdicts:
+                for pkg_name, pkg_ver in verdict.env.packages.items():
+                    norm = normalize_dist_name(pkg_name)
+                    if norm in requested_names:
+                        recorded_versions[norm] = pkg_ver
+            if recorded_versions:
+                self.store.record_added_versions(job_id, recorded_versions)
+
         job.artifacts.ensure_dirs()
         job.artifacts.verdicts_path.write_text(
             verdicts_file.model_dump_json(indent=2) + "\n",
@@ -601,6 +680,12 @@ class Orchestrator:
                 trace_events=read_trace_events(job.artifacts.trace_path),
             )
         rendered = inject_source_header(rendered, source_line)
+        if job.install_missing_deps and job.added_dependencies:
+            rendered = inject_added_deps_header(
+                rendered,
+                job.added_dependencies,
+                job.added_versions,
+            )
         history = self.load_overlay_history(job.job_id)
         if history:
             rendered = inject_history_section(rendered, history)

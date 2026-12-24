@@ -28,6 +28,11 @@
             "title": "Approved By",
             "type": "string"
           },
+          "install_missing_deps": {
+            "default": false,
+            "title": "Install Missing Deps",
+            "type": "boolean"
+          },
           "selected_claim_ids": {
             "items": {
               "type": "string"
@@ -480,6 +485,20 @@
       },
       "JobStatusResponse": {
         "properties": {
+          "added_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added Dependencies",
+            "type": "array"
+          },
+          "added_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Added Versions",
+            "type": "object"
+          },
           "approved": {
             "title": "Approved",
             "type": "boolean"
@@ -554,6 +573,11 @@
               }
             ],
             "title": "File Name"
+          },
+          "install_missing_deps": {
+            "default": false,
+            "title": "Install Missing Deps",
+            "type": "boolean"
           },
           "job_id": {
             "title": "Job Id",
@@ -655,6 +679,135 @@
           "trace"
         ],
         "title": "JobStatusResponse",
+        "type": "object"
+      },
+      "MissingDepItemResponse": {
+        "properties": {
+          "claim_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Claim Ids",
+            "type": "array"
+          },
+          "import_name": {
+            "title": "Import Name",
+            "type": "string"
+          },
+          "installable": {
+            "title": "Installable",
+            "type": "boolean"
+          },
+          "package_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Name"
+          },
+          "package_spec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Spec"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "referenced_in": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Referenced In",
+            "type": "array"
+          }
+        },
+        "required": [
+          "import_name",
+          "installable"
+        ],
+        "title": "MissingDepItemResponse",
+        "type": "object"
+      },
+      "MissingDepsResponse": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "inspected_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Inspected Files",
+            "type": "array"
+          },
+          "installable_specs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Installable Specs",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MissingDepItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "manifests_found": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manifests Found",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "MissingDepsResponse",
         "type": "object"
       },
       "OverlayStatusResponse": {
@@ -2205,6 +2358,105 @@
           }
         },
         "summary": "Stream Job Events"
+      }
+    },
+    "/api/jobs/{job_id}/missing-deps": {
+      "get": {
+        "operationId": "get_job_missing_deps_api_jobs__job_id__missing_deps_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingDepsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Get Job Missing Deps"
       }
     },
     "/api/jobs/{job_id}/overlays": {

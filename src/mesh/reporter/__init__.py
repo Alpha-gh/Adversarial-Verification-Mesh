@@ -5,6 +5,7 @@ from mesh.reporter.engine import (
     MeshReporter,
     extract_claim_sections,
     format_source_line,
+    inject_added_deps_header,
     inject_history_section,
     inject_source_header,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "find_banned_words",
     "format_github_issue_draft",
     "format_source_line",
+    "inject_added_deps_header",
     "inject_history_section",
     "inject_source_header",
     "lint_reporter_assets",

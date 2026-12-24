@@ -172,6 +172,50 @@ def format_source_line(
     return f"Source: arXiv URL {arxiv_url}, identified as arXiv {arxiv_id}"
 
 
+def inject_added_deps_header(
+    rendered: dict[str, str],
+    added_dependencies: list[str],
+    added_versions: dict[str, str],
+) -> dict[str, str]:
+    """Insert a 'run with added dependencies' provenance line into report.md and report.html."""
+    if not added_dependencies:
+        return rendered
+
+    entries: list[str] = []
+    for spec in added_dependencies:
+        pkg_key = re.sub(r"[-_.]+", "-", spec.split("==", 1)[0]).lower().strip()
+        ver = added_versions.get(pkg_key) or added_versions.get(spec.split("==", 1)[0])
+        if ver:
+            entries.append(f"{spec.split('==', 1)[0]}=={ver}")
+        else:
+            entries.append(f"{spec} (requested; installed version not recorded)")
+    joined = ", ".join(entries)
+    label = f"Run with added dependencies: {joined}"
+
+    out = dict(rendered)
+    if "report.md" in out:
+        md = out["report.md"]
+        marker = "\n- **Verdict summary**:"
+        if marker in md:
+            out["report.md"] = md.replace(marker, f"\n- **{label}**{marker}", 1)
+        else:
+            out["report.md"] = f"- **{label}**\n\n" + md
+
+    if "report.html" in out:
+        escaped = html.escape(joined)
+        block = (
+            f'  <p class="meta"><strong>Run with added dependencies:</strong> '
+            f"<code>{escaped}</code></p>\n"
+        )
+        page = out["report.html"]
+        anchor = '  <div class="summary">'
+        if anchor in page:
+            out["report.html"] = page.replace(anchor, f"{block}{anchor}", 1)
+        else:
+            out["report.html"] = page.replace("<body>\n", f"<body>\n{block}", 1)
+    return out
+
+
 def inject_source_header(rendered: dict[str, str], source_line: str) -> dict[str, str]:
     """Insert a one-line Source header into rendered report.md and report.html."""
     updated = dict(rendered)

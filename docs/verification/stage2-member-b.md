@@ -1,6 +1,6 @@
 # Stage 2 Verification Evidence Ledger (Member B)
 
-**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · Development Repository: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
+**Member B — Primary Contributor — Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · Development Repository: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · **Branch**: `b/cache-lock-hardening` (follow-up on `origin/main` `45e40fb` / PR `#28`) · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
 
 This document records the verification evidence across two distinct environments (offline WSL development and live rootless Docker execution on Ubuntu) and separates verified results from remaining pending integration work.
 
@@ -10,27 +10,30 @@ This document records the verification evidence across two distinct environments
 
 | Environment | Purpose | Network / Docker | Notes |
 | --- | --- | --- | --- |
-| **Lenovo WSL2 (Ubuntu)** | Offline development, mocked SDK tests, property tests, Ruff, Mypy, Import Linter, schema check, automation dry-run self-tests | Offline only (`not docker and not network`) | Primary development host |
-| **HP Victus — Native Persistent Ubuntu 24.04.5 LTS** | Real rootless Docker image builds, 14-test isolated containment suite, live Phase A Squid proxy + dependency cache test | Rootless Docker 29.10.2, cgroup v2 (`systemd`), opt-in live network | **Deviation**: Native persistent Ubuntu 24.04.5 on a separate machine was used instead of the originally specified Windows VirtualBox VM due to host Hyper-V/NEM soft-lockup freezes in VirtualBox. |
+| **Lenovo WSL2 (Ubuntu)** | Offline development, integrated pytest suite, Ruff, cross-platform Mypy (`win32` & `linux`), Import Linter, schema checks, automation dry-run self-tests | Offline only (`not docker and not network`) | Primary development host |
+| **Windows 11 Host Python 3.12.10 (Targeted Checks)** | Direct runtime verification of `cache.py` `msvcrt.locking` cross-process contention, `clear()` staging protection, bounded wait `TimeoutError`, `r+b` `FileNotFoundError`, and non-transient `winerror=5` handling (`envdetect` stubbed) | Offline targeted host checks only | **Limitation**: Full native Windows `pytest` was not run because third-party packages reside in WSL `.venv` |
+| **HP Victus — Native Persistent Ubuntu 24.04.5 LTS** | Historical real rootless Docker image builds, 14-test isolated containment suite, live Phase A Squid proxy + dependency cache test | Rootless Docker 29.10.2, cgroup v2 (`systemd`), opt-in live network | **Deviation**: Native persistent Ubuntu 24.04.5 on a separate machine was used instead of the originally specified Windows VirtualBox VM due to host Hyper-V/NEM soft-lockup freezes in VirtualBox. |
 
 ---
 
-## 2. Offline Verification Results (Lenovo WSL)
+## 2. Offline Verification Results (`b/cache-lock-hardening`, `uv sync --frozen` on `45e40fb`)
 
-Executed on Lenovo WSL with the project Python 3.11 environment across all code, cache, Squid configuration, attribution, and documentation updates:
+Executed on Lenovo WSL across `origin/main` (`45e40fb`, PR `#28` by `@Alpha-gh`) plus Member B's post-PR-`#28` cache-lock hardening and regression tests:
 
 | Check | Command | Outcome | Notes |
 | --- | --- | --- | --- |
-| Full offline suite | `uv run pytest -q` | **331 passed, 15 deselected** | Deselects `14` `docker` + `1` `network` tests by default |
-| Stage 2 & security offline suite | `uv run pytest tests/stage2 tests/security -q` | **240 passed, 15 deselected** | Covers runner, cache, judge, checkout, envdetect, mutations, static security |
-| Linter | `uv run ruff check src/ tests/` | **Passed (0 errors)** | Covers `src/` and `tests/` |
-| Type checker | `uv run mypy src/` | **Passed (47 source files, 0 issues)** | Includes strict contracts checks |
-| Architecture boundary | `uv run lint-imports` | **1 kept, 0 broken** | `mesh.runner` and `mesh.judge` never import `mesh.llm` |
-| Schema export drift | `uv run python -m mesh.contracts.export_schema --check` | **Passed** | Frozen contracts v0.1 / v1.1 unchanged |
+| Lock hardening tests | `uv run --frozen pytest tests/stage2/test_cache_locking.py -v` | **5 passed** | Cross-process contention, fail-closed `OSError`, `FileNotFoundError`, POSIX & simulated `win32` error/timeout guards |
+| Full offline suite | `uv run --frozen pytest -q` | **589 passed, 15 deselected, 1 warning** | Deselects `14` `docker` + `1` `network` tests by default |
+| Stage 2 & security offline suite | `uv run --frozen pytest tests/stage2 tests/security -q` | **253 passed, 15 deselected** | Covers runner, cache, lock hardening, judge, checkout, envdetect, mutations, static security |
+| Integration offline suite | `uv run --frozen pytest tests/integration -q` | **124 passed, 1 warning** | Verifies contracts, runner wiring, API, CLI, reporter integration |
+| Linter & formatting | `uv run --frozen ruff check .` & `uv run --frozen ruff format --check .` | **Passed (0 errors)** | Clean lint and formatting across full repo |
+| Type checker (host / Windows / Linux) | `uv run --frozen mypy src/`, `--platform win32 src/`, `--platform linux src/` | **Passed (0 issues)** | Verified across all `src/` modules on both platforms |
+| Architecture boundary | `uv run --frozen lint-imports` | **1 kept, 0 broken** | `mesh.runner` and `mesh.judge` never import `mesh.llm` |
+| Schema export drift | `uv run --frozen python -m mesh.contracts.export_schema --check` & `scripts/export_api_schemas.py --check` | **Passed** | Frozen contracts & API/events schemas unchanged |
 | VM automation self-tests | `bash docker/vm/test-dry-run.sh` | **103 passed, 0 failed** | Dry-run, kernel parsing, JUnit check, redaction, cleanup checks |
-| Python AST / docstring invariance | Automated `ast.dump` & `ast.get_docstring` diff vs `HEAD` | **Passed (0 behavior changes)** | Confirms attribution edits added comments only |
-| Docker test inventory | `uv run pytest --collect-only -m docker -q tests/stage2 tests/security` | **14 collected (241 deselected)** | Exact 14-test offline-network Docker suite |
-| Live proxy test inventory | `uv run pytest --collect-only -m network -q` | **1 collected (345 deselected)** | Opt-in `test_live_phase_a_proxy_install_verdict_cleanup_and_cache` |
+| Native Windows targeted runtime check | Windows 11 Python `3.12.10` (`WIN32_NATIVE_HARDENING_OK`) | **Passed (targeted)** | Verified real `msvcrt.locking` cross-process lock & error guards (`mesh.runner.envdetect` stubbed) |
+| Git whitespace check | `git diff --check` | **Passed (`0` errors)** | Clean diff |
+| Docker & network test inventory | `uv run --frozen pytest --collect-only -m docker -q tests/stage2 tests/security` & `-m network -q` | **14 `docker` + 1 `network` collected** | Deselected in offline runs |
 
 ---
 
@@ -90,8 +93,8 @@ The raw HP Victus test logs, JUnit XML, and generated report remain outside the 
 
 The following items are **not yet executed** and are explicitly left open:
 
-1. **Full Live Docker Revalidation After `059fcd7`**: Optional fresh run of `mesh-vm.sh` (`build` + `smoke` + 14/14 `-m docker`) together with `-m network` on the exact final commit in a rootless Docker environment.
-2. **Five-Repository Public Pilot Evaluation**: Execute the 5-repository pilot plan defined in [`stage2.md`](../stage2.md#five-repository-pilot-verification-plan-pending-real-repo-execution-in-vm).
-3. **Live Mutated-Pilot Benchmark Validation**: Apply the 8 seeded mutation scenarios against real pilot repository clones in an isolated Docker environment.
-4. **Member A Coordination**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file semantics once `src/mesh/extractor` is implemented.
-5. **Member C Coordination**: Wire `SandboxClaimRunner.configure_job(...)` into `mesh.orchestrator` and `mesh.eval.harness.run_evaluation` and run full integrated team CI.
+1. **Full Native Windows `pytest` Run**: Execute `uv sync --frozen && uv run pytest tests/stage2 tests/security -q` in a native Windows Python environment with project dependencies installed.
+2. **Full Live Docker Revalidation After PR `#24` & PR `#28`**: Optional fresh run of `mesh-vm.sh` (`build` + `smoke` + 14/14 `-m docker`) together with `-m network` in a rootless Docker environment.
+3. **Five-Repository Public Pilot Evaluation**: Execute the 5-repository pilot plan defined in [`stage2.md`](../stage2.md#five-repository-pilot-verification-plan-pending-real-repo-execution-in-vm).
+4. **Live Mutated-Pilot Benchmark Validation**: Apply the 8 seeded mutation scenarios against real pilot repository clones in an isolated Docker environment.
+5. **Member A Coordination**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file semantics (`src/mesh/extractor` is merged on `origin/main`).

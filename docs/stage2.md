@@ -1,6 +1,6 @@
 # Stage 2 Documentation (Sandbox Runner, Judge, Red-Team & Mutations)
 
-**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · [Contribution record](contributions/arnab-patra.md) · [Verification ledger](verification/stage2-member-b.md) · [Team contributors](../CONTRIBUTORS.md#stage-2-contributions--member-b)
+**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [Contribution record](contributions/arnab-patra.md) · [Verification ledger](verification/stage2-member-b.md) · [Team contributors](../CONTRIBUTORS.md#stage-2-contributions--member-b)
 
 Stage 2 (`mesh.runner` and `mesh.judge`) executes pinned public repositories inside a hardened two-phase rootless Docker sandbox and evaluates extracted numeric claims deterministically with zero LLM calls.
 
@@ -296,7 +296,7 @@ All containers run as non-root `10001:10001` with `cap_drop=["ALL"]`, `security_
 - **CSV pattern formats unconfirmed**: `OutputKind.CSV_CELL` in `src/mesh/judge/parsers.py` (`_parse_csv_pattern`) uses assumed formats (JSON object, `<row>:<column>`, or `<column>`) and reads from stdout/stderr; both require confirmation with Stage 1 (Member A).
 - **CPU-only sandbox**: Claims with `needs.gpu=True` short-circuit immediately to `UNVERIFIABLE_NO_ARTIFACTS / GPU_REQUIRED`.
 - **Repository Dockerfiles ignored**: `detect_env` ignores any `Dockerfile*` inside checked-out repositories and maps solely to Stage 2 base images (`3.10`, `3.11`, `3.12`).
-- **Member C runner-binding gap in `mesh.eval.harness` / `mesh.orchestrator`**: Neither `mesh.eval.harness.run_evaluation` nor `mesh.orchestrator` calls `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` before `runner.run(claim, run_config)` yet; end-to-end automated CLI evaluation with `--use-registry-runner` depends on Member C wiring that call (or invoking `SandboxClaimRunner` directly per case).
+- **Runner-binding status (resolved on `main`)**: Both `src/mesh/orchestrator/engine.py` and `src/mesh/eval/harness.py` now invoke `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` before `runner.run(claim, run_config)`.
 
 ---
 
@@ -486,7 +486,7 @@ Because `benchmark/mutations/run_all.py` targets `toy_honest` and `fixtures/clai
      --cases-dir /tmp/pilot-mutated-cases \
      --repos-dir /tmp/pilot-mutated-repos
    ```
-4. Commit each generated `/tmp/pilot-mutated-repos/<case_id>` tree as a local git repo and execute `SandboxClaimRunner` (configured with `configure_job(repo=RepoRef(...), job_id=..., runs_root=...)` until Member C wires `configure_job` into `mesh.eval.harness`), then inspect `verdict`, `reason_code`, `delta`, `traceback`, and Docker cleanup.
+4. Commit each generated `/tmp/pilot-mutated-repos/<case_id>` tree as a local git repo and execute `SandboxClaimRunner` (both `mesh.orchestrator.engine` and `mesh.eval.harness` invoke `configure_job(repo=RepoRef(...), job_id=..., runs_root=...)` on `main`), then inspect `verdict`, `reason_code`, `delta`, `traceback`, and Docker cleanup.
 
 ### Five-Repository Pilot Verification Plan (Pending Real-Repo Execution in VM)
 Select 5 small/medium CPU-feasible public arXiv ML/CS repositories (no GPU-only workloads) covering distinct Stage 2 paths:
@@ -502,7 +502,7 @@ Select 5 small/medium CPU-feasible public arXiv ML/CS repositories (no GPU-only 
 
 ## 13. Stage 2 Ownership & Attribution References
 
-- **Primary Contributor (Stage 2)**: [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) — Role: Member B (`Sandbox Runner and Deterministic Judge Lead`).
+- **Primary Contributor (Stage 2)**: [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) — Role: Member B (`Sandbox Runner and Deterministic Judge Lead`).
 - **Scope**: `src/mesh/runner/`, `src/mesh/judge/`, `docker/`, `tests/stage2/`, `tests/security/`, `benchmark/mutations/`, and `fixtures/repos/`.
 - **Full File Inventory & Design Record**: [docs/contributions/arnab-patra.md](contributions/arnab-patra.md) · [docs/verification/stage2-member-b.md](verification/stage2-member-b.md).
 - **Files Excluded from Inline Comments**: `docker/egress-proxy/allowlist.txt` and `docker/egress-proxy/squid.conf` (to preserve live-verified checksums and exact Squid ACL inputs), fixture manifests (`toy_honest/requirements.txt`, `toy_phase_a_proxy/requirements.txt`, `toy_pyproject/pyproject.toml`), `src/mesh/*/py.typed` PEP 561 markers, and `.gitkeep` placeholders.

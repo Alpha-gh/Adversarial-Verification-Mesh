@@ -36,8 +36,8 @@ Original `verdicts.json` and any uploaded PDF under `runs/<job_id>/input/` remai
 - `mesh reject <overlay_id> [--actor <name>] [--reason <text>]`
 
 ## FastAPI (YAML-only)
-Overlay endpoints accept only `application/yaml`, `text/yaml`, or `application/x-yaml` (multipart file uploads and JSON are rejected with HTTP `415`):
-- `POST /jobs/{job_id}/overlays`
-- `GET /jobs/{job_id}/overlays`
-- `POST /overlays/{overlay_id}/approve`
-- `POST /overlays/{overlay_id}/reject`
+Overlay endpoints accept only `application/yaml`, `text/yaml`, or `application/x-yaml` (multipart file uploads and JSON are rejected with HTTP `415`), mounted under `/api`:
+- `POST /api/jobs/{job_id}/overlays`
+- `GET /api/jobs/{job_id}/overlays`
+- `POST /api/overlays/{overlay_id}/approve`
+- `POST /api/overlays/{overlay_id}/reject`

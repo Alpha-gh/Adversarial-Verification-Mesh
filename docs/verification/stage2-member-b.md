@@ -1,6 +1,6 @@
 # Stage 2 Verification Evidence Ledger (Member B)
 
-**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · Development Repository: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
+**Member B — Primary Contributor, Stage 2** (`Sandbox Runner and Deterministic Judge Lead`) · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · **Branch**: `b/fix-docker` · **Contribution Record**: [arnab-patra.md](../contributions/arnab-patra.md)
 
 This document records the verification evidence across two distinct environments (offline WSL development and live rootless Docker execution on Ubuntu) and separates verified results from remaining pending integration work.
 
@@ -94,4 +94,4 @@ The following items are **not yet executed** and are explicitly left open:
 2. **Five-Repository Public Pilot Evaluation**: Execute the 5-repository pilot plan defined in [`stage2.md`](../stage2.md#five-repository-pilot-verification-plan-pending-real-repo-execution-in-vm).
 3. **Live Mutated-Pilot Benchmark Validation**: Apply the 8 seeded mutation scenarios against real pilot repository clones in an isolated Docker environment.
 4. **Member A Coordination**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file semantics once `src/mesh/extractor` is implemented.
-5. **Member C Coordination**: Wire `SandboxClaimRunner.configure_job(...)` into `mesh.orchestrator` and `mesh.eval.harness.run_evaluation` and run full integrated team CI.
+5. **Member C Coordination**: Wire `SandboxClaimRunner.configure_job(...)` into `mesh.orchestrator` and `mesh.eval.harness.run_evaluation` *(resolved on `main`: both `src/mesh/orchestrator/engine.py` and `src/mesh/eval/harness.py` now invoke `configure_job`)* and run full integrated team CI.

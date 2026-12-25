@@ -57,7 +57,7 @@ Requires explicit approval from **all three members** via an RFC PR to `src/mesh
 
 ## RFC Implemented on Branch `c/non-arxiv-pdf`: Additive Non-arXiv PDF Support (`schema_version` `"1.1"`)
 
-**Status**: Proposed on branch `c/non-arxiv-pdf` — **AWAITING APPROVAL FROM MEMBER A AND MEMBER B BEFORE MERGE TO `main`.**
+**Status**: Proposed on branch `c/non-arxiv-pdf` and now **merged on `main`** (`SchemaVersion = Literal["1.0", "1.1"]`, `PaperSourceKind`, and `PdfClaimExtractor` are present in `src/mesh/contracts/`). Original RFC proposal text preserved below.
 
 ### 1. Locked Decision Amended
 - `project_context.md` **Section 4, Decision 7**: *"Public arXiv papers and public GitHub repos only. Anything else is rejected before any LLM call."*

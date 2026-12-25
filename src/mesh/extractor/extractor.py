@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -57,8 +58,10 @@ logger = logging.getLogger(__name__)
 
 _MAX_NO_REPO_TABLE_SKIPPED = 20
 _MAX_SKIPPED_HINT_CHARS = 300
+_MAX_NO_REPO_CAPTION_CHARS = 200
 _MAX_NO_REPO_SAMPLE_CELLS = 3
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_PAGE_TABLE_CAPTION_RE = re.compile(r"^\s*(Table\s*\d+(?:[:.\s].*)?)$", re.IGNORECASE)
 
 
 def _clean_hint_fragment(raw: str) -> str:
@@ -72,14 +75,114 @@ def _truncate_skipped_hint(text: str, *, max_chars: int = _MAX_SKIPPED_HINT_CHAR
     return text[: max_chars - 3].rstrip() + "..."
 
 
+def _extract_uri_from_annot(entry: Any) -> str | None:
+    if not isinstance(entry, dict):
+        return None
+    raw_uri: Any = entry.get("uri") or entry.get("URI")
+    if raw_uri is None:
+        data = entry.get("data")
+        if isinstance(data, dict):
+            raw_uri = data.get("uri") or data.get("URI")
+    if raw_uri is None:
+        action = entry.get("A")
+        if isinstance(action, dict):
+            raw_uri = action.get("URI") or action.get("uri")
+    if isinstance(raw_uri, bytes):
+        raw_uri = raw_uri.decode("latin-1", errors="ignore")
+    if isinstance(raw_uri, str):
+        cleaned = _clean_hint_fragment(raw_uri)
+        return cleaned or None
+    return None
+
+
+def _scan_pdf_links_and_captions(
+    pdf_path: Path,
+    *,
+    read_links: bool,
+    caption_pages: set[int],
+) -> tuple[list[str], dict[int, list[str]], list[str]]:
+    """Safely read link annotations/hyperlinks and table captions per page.
+
+    Any per-page failure reading ``page.annots`` or ``page.hyperlinks`` (such as
+    ``MalformedPDFException`` or ``RecursionError``) is caught per page, recorded as
+    a trace note ``"link annotations unreadable on page N"``, and never aborts
+    text-based repository discovery.
+    """
+    urls: list[str] = []
+    seen_urls: set[str] = set()
+    captions_by_page: dict[int, list[str]] = {}
+    trace_notes: list[str] = []
+
+    if not read_links and not caption_pages:
+        return urls, captions_by_page, trace_notes
+
+    try:
+        pdfplumber = importlib.import_module("pdfplumber")
+    except ImportError:
+        return urls, captions_by_page, trace_notes
+
+    try:
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            for page_idx, page in enumerate(pdf.pages, start=1):
+                if read_links:
+                    page_failed = False
+                    for attr_name in ("annots", "hyperlinks"):
+                        try:
+                            entries = getattr(page, attr_name, None) or []
+                            for entry in entries:
+                                uri = _extract_uri_from_annot(entry)
+                                if uri and uri not in seen_urls:
+                                    seen_urls.add(uri)
+                                    urls.append(uri)
+                        except Exception as exc:
+                            page_failed = True
+                            logger.warning(
+                                "Could not read %s on page %d (%s).",
+                                attr_name,
+                                page_idx,
+                                type(exc).__name__,
+                            )
+                    if page_failed:
+                        trace_notes.append(f"link annotations unreadable on page {page_idx}")
+
+                if page_idx in caption_pages:
+                    try:
+                        text = page.extract_text() or ""
+                    except Exception:
+                        text = ""
+                    found = [
+                        _truncate_skipped_hint(
+                            _clean_hint_fragment(line),
+                            max_chars=_MAX_NO_REPO_CAPTION_CHARS,
+                        )
+                        for line in text.splitlines()
+                        if _PAGE_TABLE_CAPTION_RE.match(line) is not None
+                    ]
+                    if found:
+                        captions_by_page[page_idx] = found
+    except Exception as exc:
+        logger.warning("Could not open PDF for link/caption scan (%s).", type(exc).__name__)
+        if read_links and not trace_notes:
+            trace_notes.append("link annotations unreadable on page 1")
+
+    return urls, captions_by_page, trace_notes
+
+
 def _build_no_repo_skipped_items(
     tables: Sequence[ParsedTable],
     repo_detail: str | None,
+    *,
+    page_captions: dict[int, list[str]] | None = None,
+    trace_notes: Sequence[str] = (),
 ) -> list[SkippedItem]:
     """Build bounded NO_REPO SkippedItem entries describing parsed tables without LLM calls."""
     repo_hint = _clean_hint_fragment(
         repo_detail or "No public GitHub repository link found in PDF."
     )
+    if trace_notes:
+        notes_text = "; ".join(_clean_hint_fragment(n) for n in trace_notes if n.strip())
+        if notes_text:
+            repo_hint = f"{repo_hint} ({notes_text})"
     items: list[SkippedItem] = [
         SkippedItem(
             hint=_truncate_skipped_hint(repo_hint),
@@ -96,13 +199,12 @@ def _build_no_repo_skipped_items(
         )
         return items
 
-    for idx, table in enumerate(tables[:_MAX_NO_REPO_TABLE_SKIPPED], start=1):
-        heading = (
-            _clean_hint_fragment(table.caption or "")
-            or _clean_hint_fragment(table.label or "")
-            or f"Table {idx}"
-        )
-        page_text = f"page {table.page}" if table.page is not None else "page ?"
+    numeric_entries: list[tuple[str, str, int, list[str]]] = []
+    zero_numeric_count = 0
+    caption_cursor: dict[int, int] = {}
+
+    for idx, table in enumerate(tables, start=1):
+        page_num = table.page
         col_headers = table.column_headers[-1] if table.column_headers else []
 
         numeric_count = 0
@@ -118,10 +220,32 @@ def _build_no_repo_skipped_items(
                 numeric_count += 1
                 if len(samples) < _MAX_NO_REPO_SAMPLE_CELLS:
                     col_raw = col_headers[col_idx] if col_idx < len(col_headers) else ""
-                    col_label = _clean_hint_fragment(col_raw) or f"col {col_idx}"
+                    col_label = (
+                        _clean_hint_fragment(col_raw) or f"column {col_idx} (header not parsed)"
+                    )
                     val_label = _clean_hint_fragment(cell.text) or str(cell.value)
                     samples.append(f"{row_label} | {col_label}: {val_label}")
 
+        if numeric_count == 0:
+            zero_numeric_count += 1
+            continue
+
+        raw_caption = _clean_hint_fragment(table.caption or "")
+        if not raw_caption and page_captions and page_num is not None:
+            candidates = page_captions.get(page_num) or []
+            if candidates:
+                cursor = caption_cursor.get(page_num, 0)
+                raw_caption = candidates[cursor] if cursor < len(candidates) else candidates[0]
+                caption_cursor[page_num] = cursor + 1
+
+        if raw_caption:
+            heading = _truncate_skipped_hint(raw_caption, max_chars=_MAX_NO_REPO_CAPTION_CHARS)
+        else:
+            heading = _clean_hint_fragment(table.label or "") or f"Table {idx}"
+        page_text = f"page {page_num}" if page_num is not None else "page ?"
+        numeric_entries.append((heading, page_text, numeric_count, samples))
+
+    for heading, page_text, numeric_count, samples in numeric_entries[:_MAX_NO_REPO_TABLE_SKIPPED]:
         base = (
             f"{heading} ({page_text}): {numeric_count} numeric cells; not checked, no public repo."
         )
@@ -133,7 +257,7 @@ def _build_no_repo_skipped_items(
             )
         )
 
-    omitted = len(tables) - _MAX_NO_REPO_TABLE_SKIPPED
+    omitted = len(numeric_entries) - _MAX_NO_REPO_TABLE_SKIPPED
     if omitted > 0:
         items.append(
             SkippedItem(
@@ -141,6 +265,13 @@ def _build_no_repo_skipped_items(
                     f"{omitted} additional table(s) omitted "
                     f"(showing first {_MAX_NO_REPO_TABLE_SKIPPED})."
                 ),
+                reason_code=ReasonCode.NO_REPO,
+            )
+        )
+    if zero_numeric_count > 0:
+        items.append(
+            SkippedItem(
+                hint=f"{zero_numeric_count} other table(s) had no numeric cells.",
                 reason_code=ReasonCode.NO_REPO,
             )
         )
@@ -234,6 +365,7 @@ class ArxivClaimExtractor:
         self._settings = settings or ExtractorSettings()
         self._pdf_inspector: PdfInspectFn = pdf_inspector or inspect_pdf
         self.last_dropped: list[DroppedClaimRecord] = []
+        self.last_trace_notes: list[str] = []
 
     def _trace_from_usage(self) -> ExtractionTrace:
         summary = self._llm_client.usage_summary()
@@ -665,6 +797,7 @@ class ArxivClaimExtractor:
     ) -> ClaimsFile:
         """Extract validated v1.1 claims from an uploaded PDF (``PdfClaimExtractor``)."""
         self.last_dropped = []
+        self.last_trace_notes = []
 
         # 1. Validate explicit repo_url immediately (before parsing or any LLM call).
         validated_repo_url: str | None = None
@@ -680,6 +813,18 @@ class ArxivClaimExtractor:
             extract_tables=True,
         )
 
+        caption_pages = {
+            tbl.page
+            for tbl in inspected.tables
+            if tbl.page is not None and not _clean_hint_fragment(tbl.caption or "")
+        }
+        annotation_urls, page_captions, trace_notes = _scan_pdf_links_and_captions(
+            Path(pdf_path),
+            read_links=validated_repo_url is None,
+            caption_pages=caption_pages,
+        )
+        self.last_trace_notes = trace_notes
+
         paper_info = PaperInfo(
             arxiv_id=None,
             title=inspected.title,
@@ -688,7 +833,7 @@ class ArxivClaimExtractor:
             doi=None,
         )
 
-        # 3. GitHub recon: explicit validated URL or link discovery from PDF text.
+        # 3. GitHub recon: explicit validated URL or link discovery from PDF text + annotations.
         if validated_repo_url is not None:
             recon_repo_fn = getattr(self._recon_client, "recon_repo", None)
             if callable(recon_repo_fn):
@@ -701,6 +846,7 @@ class ArxivClaimExtractor:
         else:
             recon = self._recon_client.recon_from_paper_text(
                 abstract=inspected.first_page_text,
+                footnotes=annotation_urls,
                 body=inspected.full_text,
                 paper_title=inspected.title,
             )
@@ -711,7 +857,12 @@ class ArxivClaimExtractor:
                 paper=paper_info,
                 repo=None,
                 claims=[],
-                skipped=_build_no_repo_skipped_items(inspected.tables, recon.detail),
+                skipped=_build_no_repo_skipped_items(
+                    inspected.tables,
+                    recon.detail,
+                    page_captions=page_captions,
+                    trace_notes=trace_notes,
+                ),
                 extraction_trace=self._trace_from_usage(),
             )
 

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { AlertCircle, FileText, MapPin } from "lucide-react";
+import { getApiBaseUrl } from "@/api/mode";
 import type { PdfCellHint } from "@/api/jobs";
+import { LatexTablePreview } from "./LatexTablePreview";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -42,11 +44,15 @@ export default function PdfSourceViewer({ jobId, hint }: PdfSourceViewerProps) {
       setUsedFallback(!hint.bbox);
 
       try {
-        const res = await fetch(`/jobs/${jobId}/source/pdf`, {
+        const res = await fetch(`${getApiBaseUrl()}/jobs/${jobId}/source/pdf`, {
           headers: { Accept: "application/pdf" },
         });
         if (!res.ok) {
-          throw new Error(`Could not load PDF source (HTTP ${res.status}).`);
+          throw new Error(
+            res.status === 404
+              ? "PDF preview unavailable for this job (no stored PDF returned by API)."
+              : `PDF preview unavailable (HTTP ${res.status}).`,
+          );
         }
         const buffer = await res.arrayBuffer();
         if (cancelled) {
@@ -173,11 +179,15 @@ export default function PdfSourceViewer({ jobId, hint }: PdfSourceViewerProps) {
       </div>
 
       {status === "error" ? (
-        <div
-          role="alert"
-          className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--verdict-build-bg)] px-3 py-4 text-xs text-[var(--verdict-build-fg)]"
-        >
-          {errorMsg ?? "Unable to render PDF preview."}
+        <div className="flex flex-col gap-3">
+          <div
+            role="status"
+            data-testid="pdf-preview-unavailable"
+            className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2.5 text-xs text-[var(--ink-secondary)]"
+          >
+            {errorMsg ?? "PDF preview unavailable."}
+          </div>
+          <LatexTablePreview jobId={jobId} claimId={hint.claim_id} tableLabel="" />
         </div>
       ) : (
         <div className="relative overflow-auto rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2">

@@ -8,6 +8,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { Verdict } from "@/api/generated";
+import { getApiBaseUrl } from "@/api/mode";
 import { ToleranceNumberLine } from "@/components/ToleranceNumberLine";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
@@ -69,7 +70,7 @@ export function VerdictCard({
   const handleDownloadReport = async () => {
     setReportNotice(null);
     try {
-      const res = await fetch(`/jobs/${jobId}/report?format=md`);
+      const res = await fetch(`${getApiBaseUrl()}/jobs/${jobId}/report?format=md`);
       if (res.ok) {
         const text = await res.text();
         triggerDownload(`mesh-report-${jobId}.md`, text, "text/markdown");
@@ -94,7 +95,7 @@ export function VerdictCard({
           </CardTitle>
         </div>
 
-        <div className="grid shrink-0 grid-cols-3 gap-4 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs">
+        <div className="grid shrink-0 grid-cols-3 gap-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs sm:gap-4">
           <div className="whitespace-nowrap">
             <p className="text-[10px] uppercase tracking-wider text-[var(--ink-secondary)]">
               Reported
@@ -158,10 +159,13 @@ export function VerdictCard({
         </section>
 
         {/* Collapsible "What we ran" panel */}
-        <details className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+        <details className="group rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
           <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-medium text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
             <span>What we ran</span>
-            <ChevronDown className="h-4 w-4 text-[var(--ink-secondary)]" aria-hidden="true" />
+            <ChevronDown
+              className="h-4 w-4 text-[var(--ink-secondary)] transition-transform group-open:rotate-180"
+              aria-hidden="true"
+            />
           </summary>
 
           <div className="mt-3 flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-3 text-xs">

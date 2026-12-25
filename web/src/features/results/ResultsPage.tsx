@@ -7,6 +7,7 @@ import { isDemoModeEnabled } from "@/api/mode";
 import type { Verdict, VerdictsFile } from "@/api/generated";
 import { AddedDepsBanner } from "@/components/AddedDepsBanner";
 import { BackendDownState } from "@/components/BackendDownState";
+import { DataModeBanner } from "@/components/DataModeBanner";
 import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { AuthorFixDrawer } from "@/features/rebuttal";
 import { setBackendDownSimulated } from "@/mocks/handlers";
@@ -111,6 +112,8 @@ export function ResultsPage() {
           Every verdict is decided by plain deterministic Python code — never an LLM.
         </p>
       </div>
+
+      <DataModeBanner context="verdicts" />
 
       {!isDemoModeEnabled() && query.data && (
         <RunnerProvenanceBanner runnerKind={query.data.runner_kind} contextLabel="verdicts" />

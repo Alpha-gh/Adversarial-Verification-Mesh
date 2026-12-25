@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { server } from "@/mocks/server";
@@ -16,6 +17,7 @@ import { VerdictCard } from "./VerdictCard";
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
+  vi.unstubAllEnvs();
   server.resetHandlers();
   window.localStorage.clear();
 });
@@ -117,5 +119,67 @@ describe("ResultsPage & VerdictCard", () => {
     expect(await screen.findByTestId("added-deps-banner")).toHaveTextContent(
       /Run with added dependencies:\s*scipy==1\.15\.3/i,
     );
+    expect(screen.getByTestId("data-mode-banner")).toHaveAttribute("data-mode", "demo");
+  });
+
+  it("shows Live API mode banner and downloads report using VITE_API_BASE_URL", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    vi.stubEnv("VITE_API_BASE_URL", "http://api.example.test/api");
+    let reportUrl = "";
+
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => "blob:test"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    server.use(
+      http.get("http://api.example.test/api/jobs/job-live-dl/verdicts", () =>
+        HttpResponse.json({
+          schema_version: "1.0",
+          job_id: "job-live-dl",
+          arxiv_id: "2401.01234v2",
+          paper_id: null,
+          created_at: "2026-12-25T00:00:00Z",
+          runner_kind: "sandbox",
+          verdicts: [ALL_DEMO_VERDICTS[0]],
+        }),
+      ),
+      http.get("http://api.example.test/api/jobs/job-live-dl/report", ({ request }) => {
+        reportUrl = request.url;
+        return new HttpResponse("# Server Report\n", {
+          headers: { "Content-Type": "text/markdown" },
+        });
+      }),
+    );
+
+    try {
+      const user = userEvent.setup();
+      renderResults("job-live-dl");
+      expect(await screen.findByTestId("data-mode-banner")).toHaveAttribute("data-mode", "live");
+      await user.click(await screen.findByRole("button", { name: /Download report/i }));
+      expect(await screen.findByText("Downloaded server report.")).toBeInTheDocument();
+      expect(reportUrl).toBe("http://api.example.test/api/jobs/job-live-dl/report?format=md");
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        writable: true,
+        value: origCreate,
+      });
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        writable: true,
+        value: origRevoke,
+      });
+      clickSpy.mockRestore();
+    }
   });
 });

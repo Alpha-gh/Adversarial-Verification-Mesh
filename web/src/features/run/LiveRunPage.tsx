@@ -13,6 +13,7 @@ import { apiFetchJson } from "@/api/client";
 import type { JobRecordView } from "@/api/jobs";
 import { isDemoModeEnabled } from "@/api/mode";
 import { BackendDownState } from "@/components/BackendDownState";
+import { DataModeBanner } from "@/components/DataModeBanner";
 import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,10 @@ interface ClaimLaneState {
   argv: string[];
   cpuSamples: number[];
   memSamples: number[];
-  elapsedS: number;
+  elapsedS: number | null;
+  elapsedFromTimestamps: boolean;
+  firstEventMs: number | null;
+  lastEventMs: number | null;
   timeoutS: number | null;
   logs: LogLineEntry[];
   verdict: Verdict["verdict"] | null;
@@ -78,7 +82,10 @@ function buildRunState(events: RunEventRecord[]): {
         argv: [],
         cpuSamples: [],
         memSamples: [],
-        elapsedS: 0,
+        elapsedS: null,
+        elapsedFromTimestamps: false,
+        firstEventMs: null,
+        lastEventMs: null,
         timeoutS: null,
         logs: [],
         verdict: null,
@@ -110,6 +117,14 @@ function buildRunState(events: RunEventRecord[]): {
 
     const cid = typeof evt.claim_id === "string" && evt.claim_id.length > 0 ? evt.claim_id : "job";
     const lane = ensureLane(cid);
+
+    const parsedMs = eventTs ? Date.parse(eventTs) : Number.NaN;
+    if (Number.isFinite(parsedMs)) {
+      lane.firstEventMs =
+        lane.firstEventMs === null ? parsedMs : Math.min(lane.firstEventMs, parsedMs);
+      lane.lastEventMs =
+        lane.lastEventMs === null ? parsedMs : Math.max(lane.lastEventMs, parsedMs);
+    }
 
     if (evt.type === "phase_started") {
       const phase = typeof payload.phase === "string" ? payload.phase : "";
@@ -144,7 +159,7 @@ function buildRunState(events: RunEventRecord[]): {
         lane.memSamples.push(mem);
       }
       if (elapsed !== null) {
-        lane.elapsedS = Math.max(lane.elapsedS, elapsed);
+        lane.elapsedS = lane.elapsedS === null ? elapsed : Math.max(lane.elapsedS, elapsed);
       }
       if (timeout !== null && timeout > 0) {
         lane.timeoutS = timeout;
@@ -167,7 +182,21 @@ function buildRunState(events: RunEventRecord[]): {
     }
   }
 
-  return { lanes: Array.from(lanes.values()), failures };
+  const laneList = Array.from(lanes.values());
+  for (const lane of laneList) {
+    if (
+      lane.elapsedS === null &&
+      lane.firstEventMs !== null &&
+      lane.lastEventMs !== null &&
+      lane.lastEventMs >= lane.firstEventMs &&
+      lane.lastEventMs > lane.firstEventMs
+    ) {
+      lane.elapsedS = (lane.lastEventMs - lane.firstEventMs) / 1000;
+      lane.elapsedFromTimestamps = true;
+    }
+  }
+
+  return { lanes: laneList, failures };
 }
 
 export function LiveRunPage() {
@@ -250,6 +279,8 @@ export function LiveRunPage() {
       <p aria-live="polite" className="sr-only">
         {liveAnnouncement}
       </p>
+
+      <DataModeBanner context="run events" />
 
       {!demoMode && runnerKind !== null && (
         <RunnerProvenanceBanner runnerKind={runnerKind} contextLabel="run events" />
@@ -354,9 +385,15 @@ export function LiveRunPage() {
       ) : (
         lanes.map((lane) => {
           const hasTimeout = lane.timeoutS !== null && lane.timeoutS > 0;
-          const elapsedPct = hasTimeout
-            ? Math.min(100, Math.round((lane.elapsedS / lane.timeoutS!) * 100))
-            : 0;
+          const hasElapsed = lane.elapsedS !== null;
+          const elapsedPct =
+            hasTimeout && hasElapsed
+              ? Math.min(100, Math.round((lane.elapsedS! / lane.timeoutS!) * 100))
+              : 0;
+          const elapsedLabel = hasElapsed
+            ? `${lane.elapsedS!.toFixed(1)} s${lane.elapsedFromTimestamps ? " (from timestamps)" : ""}`
+            : "not recorded";
+          const hasAnyMetrics = lane.cpuSamples.length > 0 || lane.memSamples.length > 0;
           const phaseANetLabel =
             lane.phaseANetwork === "none"
               ? "network: none"
@@ -418,31 +455,40 @@ export function LiveRunPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-[var(--ink-secondary)]">Elapsed vs timeout</span>
                     <span className="font-mono-tabular text-[var(--ink-primary)]">
-                      {lane.elapsedS.toFixed(1)} s / {hasTimeout ? `${lane.timeoutS} s` : "—"}
+                      {elapsedLabel} / {hasTimeout ? `${lane.timeoutS} s` : "—"}
                     </span>
                   </div>
-                  {hasTimeout && (
+                  {hasTimeout && hasElapsed && (
                     <div
                       role="progressbar"
                       aria-label="Elapsed runtime against timeout"
                       aria-valuemin={0}
                       aria-valuemax={lane.timeoutS!}
-                      aria-valuenow={Math.round(lane.elapsedS)}
+                      aria-valuenow={Math.round(lane.elapsedS!)}
                       className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
                     >
                       <div
                         className="h-full bg-[var(--accent)]"
-                        style={{ width: `${Math.max(lane.elapsedS > 0 ? 2 : 0, elapsedPct)}%` }}
+                        style={{ width: `${Math.max(lane.elapsedS! > 0 ? 2 : 0, elapsedPct)}%` }}
                       />
                     </div>
                   )}
                 </div>
 
                 {/* CPU & Memory sparklines */}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Sparkline label="CPU usage" values={lane.cpuSamples} unit="%" maxHint={100} />
-                  <Sparkline label="Memory usage" values={lane.memSamples} unit="MB" />
-                </div>
+                {hasAnyMetrics ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Sparkline label="CPU usage" values={lane.cpuSamples} unit="%" maxHint={100} />
+                    <Sparkline label="Memory usage" values={lane.memSamples} unit="MB" />
+                  </div>
+                ) : (
+                  <p
+                    data-testid="resource-samples-empty"
+                    className="rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs text-[var(--ink-secondary)]"
+                  >
+                    CPU and memory usage: <span className="font-mono-tabular">not recorded for this run</span>.
+                  </p>
+                )}
 
                 {/* Virtualised log viewer */}
                 <VirtualLogViewer

@@ -6,6 +6,7 @@ import { apiFetchJson } from "@/api/client";
 import { isDemoModeEnabled } from "@/api/mode";
 import type { JobOverlaysView, OverlayRecordView } from "@/api/runs";
 import { BackendDownState } from "@/components/BackendDownState";
+import { DataModeBanner } from "@/components/DataModeBanner";
 import { runnerLabel } from "@/components/RunnerProvenanceBanner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,6 +74,8 @@ export function OverlaysPage() {
           overwritten.
         </p>
       </div>
+
+      <DataModeBanner context="overlays" />
 
       <div
         role="note"

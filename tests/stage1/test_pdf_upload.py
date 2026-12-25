@@ -977,13 +977,38 @@ def test_pdf_annotation_read_errors_fall_back_to_text_links(
 def test_table_label_rules_and_collapsed_annotation_count() -> None:
     from mesh.extractor.extractor import _build_no_repo_skipped_items, _format_table_label
 
+    # Strict rule: caption text accepted only when "Table <n>" starts the line
+    # and is followed by "." or ":".
     assert (
         _format_table_label(
             "Table 8 Table 8. Benchmark scores. The results show huge gains.",
             "pdf_p8_t1",
         )
+        == "Table 8"
+    )
+    assert (
+        _format_table_label(
+            "Table 8: Benchmark scores. The results show huge gains.",
+            "pdf_p8_t1",
+        )
         == "Table 8: Benchmark scores"
     )
+    assert (
+        _format_table_label(
+            "Table 8. Benchmark scores.",
+            "pdf_p8_t1",
+        )
+        == "Table 8: Benchmark scores"
+    )
+    assert (
+        _format_table_label(
+            "Table 8: Table 8: Benchmark scores.",
+            "pdf_p8_t1",
+        )
+        == "Table 8: Benchmark scores"
+    )
+    assert _format_table_label("Table 8 accuracy comparison", "pdf_p8_t1") == "Table 8"
+    assert _format_table_label("Table 8 - accuracy comparison", "pdf_p8_t1") == "Table 8"
     assert (
         _format_table_label(
             "Table 4. The results show our method improves over baselines.",
@@ -991,15 +1016,25 @@ def test_table_label_rules_and_collapsed_annotation_count() -> None:
         )
         == "Table 4"
     )
+
+    # Word-boundary truncation never cuts a word in half.
+    mid_word_caption = (
+        "Table 2: Accuracy comparison across datasets and splits with extralongword here"
+    )
+    mid_word_formatted = _format_table_label(mid_word_caption, "pdf_p2_t1")
+    assert mid_word_formatted == "Table 2: Accuracy comparison across datasets and splits with..."
+    assert len(mid_word_formatted.removeprefix("Table 2: ")) <= 60
+
     long_caption = (
         "Table 2: Accuracy comparison across datasets and splits "
         "with extra long trailing words here"
     )
     long_formatted = _format_table_label(long_caption, "pdf_p2_t1")
-    assert long_formatted.startswith("Table 2: ")
+    assert long_formatted == "Table 2: Accuracy comparison across datasets and splits with extra..."
     assert len(long_formatted.removeprefix("Table 2: ")) <= 60
-    assert long_formatted.endswith("...")
+
     assert _format_table_label("Not a caption", "pdf_p5_t1") == "pdf_p5_t1"
+    assert _format_table_label("See Table 8: Benchmark scores.", "pdf_p5_t1") == "pdf_p5_t1"
 
     # Collapsed repo note reports total page count once within 300 chars.
     skipped = _build_no_repo_skipped_items(

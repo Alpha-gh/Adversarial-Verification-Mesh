@@ -23,11 +23,48 @@
 <body>
 {% set no_code_run = (not repo) and summary.MATCH_WITHIN_TOLERANCE == 0 and summary.MISMATCH == 0 and summary.BUILD_FAILED == 0 and summary.UNVERIFIABLE_NO_ARTIFACTS > 0 %}
   {% if no_code_run %}
+  {% set ns = namespace(tables=[], notes=[], numeric_total=0) %}
+  {% for item in entries %}
+    {% set hint = item.skipped_hint or "" %}
+    {% if "numeric cells; not checked, no public repo" in hint %}
+      {% set prefix = hint.split(" numeric cells; not checked, no public repo", 1)[0] %}
+      {% set count_str = prefix.rsplit(": ", 1)[-1] %}
+      {% set ns.numeric_total = ns.numeric_total + (count_str | int(0)) %}
+      {% set ns.tables = ns.tables + [item] %}
+    {% else %}
+      {% set ns.notes = ns.notes + [item] %}
+    {% endif %}
+  {% endfor %}
   <h1>Reproducibility report: no code was run</h1>
-  <p class="meta"><strong>Paper:</strong> {{ paper.title }}{% if paper.arxiv_id %} (arXiv:{{ paper.arxiv_id }}){% endif %}</p>
+  <p class="meta"><strong>Paper:</strong> {{ paper.title }}{{ " (arXiv:" ~ paper.arxiv_id ~ ")" if paper.arxiv_id else "" }}</p>
   <p class="meta"><strong>Repository:</strong> none provided</p>
-  <div class="summary"><strong>Verdict summary:</strong> 0 match, 0 mismatch, 0 build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} not verifiable (skipped, not a penalty)</div>
-  <p class="meta"><strong>Next step:</strong> Provide the public repository link and re-run to check these values.</p>
+  <div class="summary"><strong>Verdict summary:</strong> {{ ns.tables | length }} {{ "table" if (ns.tables | length) == 1 else "tables" }} with {{ ns.numeric_total }} numeric {{ "value" if ns.numeric_total == 1 else "values" }} found; none checked (no public repository)</div>
+  <p class="meta"><strong>Next step:</strong> Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field to check these values.</p>
+
+  <section class="card UNVERIFIABLE_NO_ARTIFACTS">
+    <h2>Tables found (not checked)</h2>
+    {% if ns.tables %}
+    <ul>
+      {% for item in ns.tables %}
+      <li>{{ item.skipped_hint }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p>None.</p>
+    {% endif %}
+  </section>
+
+  <section class="card UNVERIFIABLE_NO_ARTIFACTS">
+    <h2>Why nothing was checked</h2>
+    <p>No public repository was linked for this paper, so no code was executed and no table values were checked. These skipped items are not a penalty and make no statement about the paper's correctness.</p>
+    {% if ns.notes %}
+    <ul>
+      {% for item in ns.notes %}
+      <li>{{ item.skipped_hint or item.verdict.reason_code.value }} (<code>{{ item.verdict.reason_code.value }}</code>)</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
   {% else %}
   <h1>Reproducibility Diff: {{ paper.title }}</h1>
   <p class="meta"><strong>Paper:</strong> arXiv:{{ paper.arxiv_id }}</p>
@@ -43,7 +80,6 @@
     {{ summary.BUILD_FAILED }} build failed,
     {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} unverifiable (skipped, not a penalty)
   </div>
-  {% endif %}
 
   <h2>Claims &amp; Verdicts</h2>
   {% for item in entries %}
@@ -103,5 +139,6 @@
     {% endif %}
   </section>
   {% endfor %}
+  {% endif %}
 </body>
 </html>

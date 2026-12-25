@@ -18,7 +18,7 @@ Any metric whose denominator is zero is reported as `"n/a"`, never `0` or `100`:
 - **True Mismatch Recall**: cases expected `MISMATCH` labelled `MISMATCH` / all expected `MISMATCH`
 - **False Alarm Rate**: `valid_control` cases labelled `MISMATCH` / all `valid_control`
 - **Build Recovery Rate**: cases executed cleanly (not `BUILD_FAILED` and not `infra_failed`) / cases attempted
-- **Mean Cost / Claim (USD)** and **Mean Runtime / Claim (s)**
+- **Mean Cost / Claim (USD)** and **Mean Runtime / Claim (s)**: when no model price is configured (for example in `registry_runner` mode), `cost_usd` is `None`, `mean_cost_usd` is `"n/a"`, and the Markdown report displays `cost not configured` alongside `total_tokens_used` and `mean_tokens_used` (when recorded) or `tokens not recorded` — never `0.0`.
 - **4x4 Confusion Matrix**: expected verdict (rows) vs actual verdict (columns)
 - **Optional Stage 1 hook**: `compute_stage1_precision_recall(extracted, gold)` matches claims on `(table, row_label, column_label, metric)`.
 

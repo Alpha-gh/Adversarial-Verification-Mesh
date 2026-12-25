@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import describe_docker_endpoint, is_docker_available, is_strict_docker_required
 from test_sandbox_docker import _assert_no_leftover_resources, _docker_test_resources
 
+from conftest import describe_docker_endpoint, is_docker_available, is_strict_docker_required
 from mesh.contracts import (
     Claim,
     EntrySpec,

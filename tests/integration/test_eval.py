@@ -430,3 +430,124 @@ def test_registry_runner_configures_local_git_repo_and_errors_without_commit(
     assert "no git commit" in by_id["02_no_git"].detail
     # Remote URL skipped SHA resolution cleanly (behaviour unchanged).
     assert by_id["03_remote_url"].infra_failed is False
+
+    # Unpriced registry_runner mode must report cost as None / "n/a" / "cost not configured".
+    assert by_id["01_git_ok"].cost_usd is None
+    assert by_id["03_remote_url"].cost_usd is None
+    assert report.metrics.mean_cost_usd == NA
+    assert report.metrics.mean_wall_s != NA
+    md = (tmp_path / "out" / "eval_report.md").read_text(encoding="utf-8")
+    assert "| Mean Cost / Claim (USD) | cost not configured | tokens not recorded |" in md
+    assert "| Mean Cost / Claim (USD) | 0.0000" not in md
+
+
+def test_unconfigured_cost_reports_tokens_used_instead_of_zero(tmp_path: Path) -> None:
+    from mesh.contracts import EnvSnapshot, ReasonCode, RunConfig, Verdict, VerdictKind
+    from mesh.eval import EvalReport
+    from mesh.judge import JUDGE_VERSION
+
+    # 1) Hand-computed metrics with cost_usd=None and explicit tokens_used.
+    case_results = [
+        CaseResult(
+            case_id="t1",
+            category=BenchmarkCategory.VALID_CONTROL.value,
+            expected_verdict="MATCH_WITHIN_TOLERANCE",
+            expected_reason_code="IN_BAND",
+            actual_verdict="MATCH_WITHIN_TOLERANCE",
+            actual_reason_code="IN_BAND",
+            verdict_match=True,
+            reason_match=True,
+            infra_failed=False,
+            wall_s=4.0,
+            cost_usd=None,
+            tokens_used=1200,
+        ),
+        CaseResult(
+            case_id="t2",
+            category=BenchmarkCategory.SEEDED_ERROR.value,
+            expected_verdict="MISMATCH",
+            expected_reason_code="OUTSIDE_BAND",
+            actual_verdict="MISMATCH",
+            actual_reason_code="OUTSIDE_BAND",
+            verdict_match=True,
+            reason_match=True,
+            infra_failed=False,
+            wall_s=6.0,
+            cost_usd=None,
+            tokens_used=1800,
+        ),
+    ]
+    hand_metrics = compute_eval_metrics(case_results)
+    assert hand_metrics.mean_cost_usd == NA
+    assert hand_metrics.mean_wall_s == pytest.approx(5.0)
+    assert hand_metrics.total_tokens_used == 3000
+    assert hand_metrics.mean_tokens_used == pytest.approx(1500.0)
+
+    hand_md = EvalReport(
+        mode="registry_runner",
+        disclaimer=None,
+        metrics=hand_metrics,
+        cases=case_results,
+    ).to_markdown()
+    assert (
+        "| Mean Cost / Claim (USD) | cost not configured "
+        "| tokens used: 3000 total (1500.0000 mean / claim) |"
+    ) in hand_md
+    assert "| Mean Runtime / Claim (s) | 5.0000 |" in hand_md
+    assert "| t1 |" in hand_md and "| 1200 | n/a |" in hand_md
+    assert "| t2 |" in hand_md and "| 1800 | n/a |" in hand_md
+
+    # 2) run_evaluation passes tokens_by_case through in registry_runner mode.
+    class _FixedRunner:
+        def run(self, claim: object, run_config: RunConfig) -> Verdict:
+            return Verdict(
+                schema_version="1.0",
+                claim_id="stub",
+                verdict=VerdictKind.MATCH_WITHIN_TOLERANCE,
+                reason_code=ReasonCode.IN_BAND,
+                reported=0.9,
+                measured_runs=[0.9],
+                measured_agg=0.9,
+                delta=0.0,
+                tolerance_applied=None,
+                commands_run=[],
+                runs=[],
+                env=EnvSnapshot(
+                    image_digest="none",
+                    python="3.11",
+                    packages={},
+                    commit="a" * 40,
+                ),
+                seed=42,
+                traceback=None,
+                judge_version=JUDGE_VERSION,
+            )
+
+    run_cfg = RunConfig(
+        timeout_s=60,
+        n_runs=1,
+        cache_dir=str(tmp_path / "cache"),
+        max_cpus=1.0,
+        max_mem_mb=512,
+        pids_limit=64,
+        allowlist_hosts=[],
+        offline_phase_b=True,
+    )
+    report = run_evaluation(
+        CASES_DIR,
+        runner=_FixedRunner(),  # type: ignore[arg-type]
+        run_config=run_cfg,
+        self_test=False,
+        limit=2,
+        output_dir=tmp_path / "eval_tokens",
+        tokens_by_case={
+            "case_01_valid_control_match": 1000,
+            "case_02_valid_control_exact": 500,
+        },
+    )
+    assert report.metrics.mean_cost_usd == NA
+    assert report.metrics.total_tokens_used == 1500
+    assert report.metrics.mean_tokens_used == pytest.approx(750.0)
+    md = (tmp_path / "eval_tokens" / "eval_report.md").read_text(encoding="utf-8")
+    assert "cost not configured" in md
+    assert "1500 total (750.0000 mean / claim)" in md

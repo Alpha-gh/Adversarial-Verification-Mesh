@@ -117,7 +117,7 @@ Run the 8 generated seeded-error benchmark cases with the real Stage 2 sandbox r
 4. **Static cases note**: the 6 static YAML files in `benchmark/cases/*.yaml` reference repo directories (`toy_match`, `toy_exact`, `toy_mismatch`, `toy_import_error`, `toy_missing_flag`, `toy_timeout`) that do not exist under `fixtures/repos/`. They are **self-test fixtures only** (used by `FixtureSelfTestRunner` / `nightly-eval.yml`) and are not run in `benchmark-eval.yml`.
 5. **Metric notes**:
    - **Build Recovery Rate**: 2 of the 8 generated cases (`mut_04_dep_pin_removed` and `mut_05_flag_renamed`) are seeded `BUILD_FAILED`, so Build Recovery Rate can be **at most `6/8` (75.0%)** if those are judged correctly. The metric formula is unchanged.
-   - **Mean Cost / Claim (USD)**: shown as `not measured` in the workflow summary because Stage 2-only `registry_runner` mode hardcodes `cost_usd = 0.0`.
+   - **Mean Cost / Claim (USD)**: `registry_runner` mode records `cost_usd = None` and `mean_cost_usd = "n/a"` (never `0.0`). `eval_report.md` displays `cost not configured` alongside tokens used (or `tokens not recorded` when absent).
    - The summary also reports **Verdict Matches** (`n/8`) and **Reason Code Matches** (`n/8`), every metric with numerator/denominator, the 4×4 confusion matrix, and per-case expected vs. actual verdict and reason code.
 6. **Artifacts & gate**: uploads `benchmark-eval-reports` (14-day retention: `eval_report.json`, `eval_report.md`, `ci_eval.log`, generated `cases/`, and `runs/` logs/verdicts) even on failure. Fails if `mesh eval` crashes, `mode != "registry_runner"` (rejects the self-test runner), `0` cases ran, or any case reports `infra_failed=True`; wrong verdicts or reason mismatches do **not** fail the job.
 
@@ -126,6 +126,11 @@ The SQLite job store (`runs/mesh.db` by default) tracks its schema version using
 - **Legacy / older DBs**: before applying any pending migration, `mesh` creates a timestamped backup copy (`<stem>.backup-<YYYYMMDDTHHMMSSZ>.db`) via `sqlite3.Connection.backup()`, then applies ordered, idempotent migrations inside a transaction. Existing rows and artifact folders remain untouched.
 - **Newer DBs**: if a database reports a `user_version` higher than the running code supports, `mesh` raises `SchemaVersionMismatchError` immediately without modifying or backing up the file.
 - **Developer rule**: any change to `JobRecord` or `OverlayRecord` **must** increment `CURRENT_SCHEMA_VERSION` and append an ordered, idempotent migration function to `MIGRATIONS` in `src/mesh/orchestrator/migrations.py` (never rely on `SQLModel.metadata.create_all()` alone for new columns).
+
+## Test Environment Isolation (`tests/conftest.py`)
+The root `tests/conftest.py` defines an `autouse` fixture that clears all ambient `MESH_*`, `GEMINI_*`, and `GITHUB_TOKEN` environment variables for every test and restores them via `monkeypatch` afterward. Tests that require any of these variables must set them explicitly with `monkeypatch.setenv`.
+
+> **CI caveat**: `.github/workflows/security-docker.yml` sets `MESH_REQUIRE_DOCKER=1` in the shell, and `tests/security/conftest.py` / `tests/stage2/conftest.py` read it at fixture runtime. Because the root fixture clears all `MESH_*` variables unconditionally, that CI flag will be cleared during pytest unless exempted explicitly.
 
 ## Known Limits
 - **Only arXiv papers/PDFs are supported**: non-arXiv papers are rejected before any extractor or LLM call. Support for non-arXiv papers is only a proposal in `docs/decisions.md` (not implemented).

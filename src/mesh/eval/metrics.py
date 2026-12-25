@@ -45,6 +45,7 @@ class CaseResult:
     infra_failed: bool
     wall_s: float | None
     cost_usd: float | None
+    tokens_used: int | None = None
     detail: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +77,8 @@ class EvalMetrics:
     mean_wall_s: RatioValue
     confusion_matrix: dict[str, dict[str, int]]
     counts: dict[str, int]
+    total_tokens_used: int = 0
+    mean_tokens_used: RatioValue = NA
     stage1: Stage1Metrics | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -130,6 +133,7 @@ def compute_eval_metrics(
 
     wall_values: list[float] = []
     cost_values: list[float] = []
+    token_values: list[int] = []
 
     for res in results:
         if res.expected_verdict == VerdictKind.MISMATCH.value:
@@ -149,6 +153,8 @@ def compute_eval_metrics(
             wall_values.append(res.wall_s)
         if res.cost_usd is not None:
             cost_values.append(res.cost_usd)
+        if res.tokens_used is not None:
+            token_values.append(res.tokens_used)
 
         if res.expected_verdict in matrix and res.actual_verdict in matrix[res.expected_verdict]:
             matrix[res.expected_verdict][res.actual_verdict] += 1
@@ -168,5 +174,7 @@ def compute_eval_metrics(
             "clean_executed": clean_executed,
             "attempted_total": attempted_total,
         },
+        total_tokens_used=sum(token_values),
+        mean_tokens_used=_safe_mean([float(v) for v in token_values]),
         stage1=stage1,
     )

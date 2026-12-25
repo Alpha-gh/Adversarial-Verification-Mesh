@@ -22,6 +22,20 @@
 </head>
 <body>
 {% set no_code_run = (not repo) and summary.MATCH_WITHIN_TOLERANCE == 0 and summary.MISMATCH == 0 and summary.BUILD_FAILED == 0 and summary.UNVERIFIABLE_NO_ARTIFACTS > 0 %}
+{% set paper_header = paper.title.strip() if paper.title and paper.title.strip() else ("arXiv:" ~ paper.arxiv_id if paper.arxiv_id else "unknown") %}
+{% set reason_texts = {
+  "IMPORT_ERROR": "the run did not complete",
+  "DEP_INSTALL_FAILED": "dependency installation failed",
+  "MISSING_FLAG": "the command flag was not recognized",
+  "ENTRYPOINT_NOT_FOUND": "the entry script was not found",
+  "RUNTIME_ERROR": "the run exited with an error",
+  "TIMEOUT": "the run exceeded the time limit",
+  "NO_REPO": "no public repository was linked",
+  "PRIVATE_DATA": "required data or checkpoint was unavailable",
+  "GPU_REQUIRED": "a GPU was required",
+  "OOM": "the run exceeded the memory limit",
+  "METRIC_NOT_FOUND": "the metric was not found in output",
+} %}
   {% if no_code_run %}
   {% set ns = namespace(tables=[], notes=[], numeric_total=0) %}
   {% for item in entries %}
@@ -36,7 +50,7 @@
     {% endif %}
   {% endfor %}
   <h1>Reproducibility report: no code was run</h1>
-  <p class="meta"><strong>Paper:</strong> {{ paper.title }}{{ " (arXiv:" ~ paper.arxiv_id ~ ")" if paper.arxiv_id else "" }}</p>
+  <p class="meta"><strong>Paper:</strong> {{ paper_header }}</p>
   <p class="meta"><strong>Repository:</strong> none provided</p>
   <div class="summary"><strong>Verdict summary:</strong> {{ ns.tables | length }} {{ "table" if (ns.tables | length) == 1 else "tables" }} with {{ ns.numeric_total }} numeric {{ "value" if ns.numeric_total == 1 else "values" }} found; none checked (no public repository)</div>
   <p class="meta"><strong>Next step:</strong> Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field to check these values.</p>
@@ -66,8 +80,43 @@
     {% endif %}
   </section>
   {% else %}
+  {% set hns = namespace(all_rules=[], failed_rules=[], unique_hyps=[], shared_hyps=[], shared_rules=[], non_match_count=0) %}
+  {% for entry in entries %}
+    {% set is_non_match = entry.verdict.verdict.value != "MATCH_WITHIN_TOLERANCE" %}
+    {% if is_non_match %}
+      {% set hns.non_match_count = hns.non_match_count + 1 %}
+    {% endif %}
+    {% set seen_in_entry = namespace(hyps=[]) %}
+    {% for rule in entry.hypotheses %}
+      {% if rule.hypothesis not in seen_in_entry.hyps %}
+        {% set seen_in_entry.hyps = seen_in_entry.hyps + [rule.hypothesis] %}
+        {% set hns.all_rules = hns.all_rules + [rule] %}
+        {% if is_non_match %}
+          {% set hns.failed_rules = hns.failed_rules + [rule] %}
+        {% endif %}
+        {% if rule.hypothesis not in hns.unique_hyps %}
+          {% set hns.unique_hyps = hns.unique_hyps + [rule.hypothesis] %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+  {% endfor %}
+  {% for hyp in hns.unique_hyps %}
+    {% set matches = hns.all_rules | selectattr("hypothesis", "equalto", hyp) | list %}
+    {% if matches | length >= 2 %}
+      {% set hns.shared_hyps = hns.shared_hyps + [hyp] %}
+      {% set hns.shared_rules = hns.shared_rules + [matches[0]] %}
+    {% endif %}
+  {% endfor %}
+  {% set all_shared_apply_to_all_failed = namespace(ok=(hns.non_match_count >= 2 and hns.shared_rules | length > 0)) %}
+  {% for rule in hns.shared_rules %}
+    {% set all_mcount = hns.all_rules | selectattr("hypothesis", "equalto", rule.hypothesis) | list | length %}
+    {% set failed_mcount = hns.failed_rules | selectattr("hypothesis", "equalto", rule.hypothesis) | list | length %}
+    {% if failed_mcount != hns.non_match_count or all_mcount != hns.non_match_count %}
+      {% set all_shared_apply_to_all_failed.ok = false %}
+    {% endif %}
+  {% endfor %}
   <h1>Reproducibility Diff: {{ paper.title }}</h1>
-  <p class="meta"><strong>Paper:</strong> arXiv:{{ paper.arxiv_id }}</p>
+  <p class="meta"><strong>Paper:</strong> {{ paper_header }}</p>
   {% if repo %}
   <p class="meta"><strong>Repository:</strong> {{ repo.url }} (<code>{{ repo.commit }}</code>)</p>
   {% else %}
@@ -83,6 +132,7 @@
 
   <h2>Claims &amp; Verdicts</h2>
   {% for item in entries %}
+  {% set not_measured = item.verdict.verdict.value == "BUILD_FAILED" or item.verdict.verdict.value.startswith("UNVERIFIABLE_") or item.verdict.reason_code.value == "TIMEOUT" or (item.verdict.measured_agg is none and item.verdict.delta is none) %}
   <section class="card {{ item.verdict.verdict.value }}">
     <h3>{{ item.verdict.claim_id }} <span class="badge">{{ item.verdict.verdict.value }} / {{ item.verdict.reason_code.value }}</span></h3>
     {% if item.verdict.verdict.value == "MATCH_WITHIN_TOLERANCE" %}
@@ -101,7 +151,12 @@
       {% elif item.skipped_hint %}
       <li><strong>Skipped note:</strong> {{ item.skipped_hint }}</li>
       {% endif %}
+      {% if not_measured %}
+      {% set reason_text = reason_texts.get(item.verdict.reason_code.value, "the run did not complete") %}
+      <li><strong>Reported:</strong> {{ item.reported_display }}. Not measured: {{ reason_text }} (<code>{{ item.verdict.reason_code.value }}</code>).{% if item.verdict.measured_agg is not none %} Measured: <code>{{ item.measured_display }}</code>.{% endif %}{% if item.verdict.delta is not none %} Delta: <code>{{ item.delta_display }}</code>.{% endif %}</li>
+      {% else %}
       <li><strong>Reported vs Measured vs Delta:</strong> reported <code>{{ item.reported_display }}</code> | measured <code>{{ item.measured_display }}</code> | delta <code>{{ item.delta_display }}</code></li>
+      {% endif %}
       {% if item.verdict.measured_runs %}
       <li><strong>Measured runs:</strong> {{ item.measured_runs_display }}</li>
       {% endif %}
@@ -129,16 +184,36 @@
     <h4>Traceback</h4>
     <pre>{{ item.verdict.traceback }}</pre>
     {% endif %}
-    {% if item.hypotheses %}
+    {% set entry_unique_rules = [] %}
+    {% for rule in item.hypotheses %}
+      {% if rule.hypothesis not in hns.shared_hyps %}
+        {% set _ = entry_unique_rules.append(rule) %}
+      {% endif %}
+    {% endfor %}
+    {% if entry_unique_rules %}
     <h4>Likely-Cause Hypotheses</h4>
     <ul>
-      {% for rule in item.hypotheses %}
+      {% for rule in entry_unique_rules %}
       <li><strong>[{{ rule.rule_id }}]</strong> {{ rule.hypothesis }} <em>{{ rule.next_step }}</em></li>
       {% endfor %}
     </ul>
     {% endif %}
   </section>
   {% endfor %}
+  {% if hns.shared_rules %}
+  <section class="card">
+    {% if all_shared_apply_to_all_failed.ok %}
+    <h3>Likely causes (apply to all failed claims above)</h3>
+    {% else %}
+    <h3>Shared likely causes (apply to multiple claims above)</h3>
+    {% endif %}
+    <ul>
+      {% for rule in hns.shared_rules %}
+      <li><strong>[{{ rule.rule_id }}]</strong> {{ rule.hypothesis }} <em>{{ rule.next_step }}</em></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% endif %}
 </body>
 </html>

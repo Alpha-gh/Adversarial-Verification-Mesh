@@ -1,6 +1,6 @@
 # Reproducibility Diff: Sample Reproducible Image Classification Study
 
-- **Paper**: arXiv:2401.01234v2
+- **Paper**: Sample Reproducible Image Classification Study
 - **Repository**: https://github.com/example-org/sample-resnet (`9f3c2ab1d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9`)
 - **Verdict summary**: 0 match, 0 mismatch, 1 build failed, 0 unverifiable (skipped, not a penalty)
 
@@ -9,7 +9,7 @@
 ### arxiv:2401.01234v2#tab3.r2.c1 - BUILD_FAILED (`IMPORT_ERROR`)
 Status: Execution did not complete cleanly; see traceback and environment details below.
 
-- **Reported vs Measured vs Delta**: reported `0.7540 (fraction)` | measured `n/a` | delta `n/a`
+- Reported: 0.7540 (fraction). Not measured: the run did not complete (IMPORT_ERROR).
 - **Seed**: none
 - **Commands run**:
   - `pip install -r requirements.txt`

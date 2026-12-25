@@ -1,4 +1,18 @@
 {% set no_code_run = (not repo) and summary.MATCH_WITHIN_TOLERANCE == 0 and summary.MISMATCH == 0 and summary.BUILD_FAILED == 0 and summary.UNVERIFIABLE_NO_ARTIFACTS > 0 %}
+{% set paper_header = paper.title.strip() if paper.title and paper.title.strip() else ("arXiv:" ~ paper.arxiv_id if paper.arxiv_id else "unknown") %}
+{% set reason_texts = {
+  "IMPORT_ERROR": "the run did not complete",
+  "DEP_INSTALL_FAILED": "dependency installation failed",
+  "MISSING_FLAG": "the command flag was not recognized",
+  "ENTRYPOINT_NOT_FOUND": "the entry script was not found",
+  "RUNTIME_ERROR": "the run exited with an error",
+  "TIMEOUT": "the run exceeded the time limit",
+  "NO_REPO": "no public repository was linked",
+  "PRIVATE_DATA": "required data or checkpoint was unavailable",
+  "GPU_REQUIRED": "a GPU was required",
+  "OOM": "the run exceeded the memory limit",
+  "METRIC_NOT_FOUND": "the metric was not found in output",
+} %}
 {% if no_code_run %}
 {% set ns = namespace(tables=[], notes=[], numeric_total=0) %}
 {% for item in entries %}
@@ -14,7 +28,7 @@
 {% endfor %}
 # Reproducibility report: no code was run
 
-- **Paper**: {{ paper.title }}{{ " (arXiv:" ~ paper.arxiv_id ~ ")" if paper.arxiv_id else "" }}
+- **Paper**: {{ paper_header }}
 - **Repository**: none provided
 - **Verdict summary**: {{ ns.tables | length }} {{ "table" if (ns.tables | length) == 1 else "tables" }} with {{ ns.numeric_total }} numeric {{ "value" if ns.numeric_total == 1 else "values" }} found; none checked (no public repository)
 - **Next step**: Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field to check these values.
@@ -39,9 +53,44 @@ No public repository was linked for this paper, so no code was executed and no t
 {% endfor %}
 {% endif %}
 {% else %}
+{% set hns = namespace(all_rules=[], failed_rules=[], unique_hyps=[], shared_hyps=[], shared_rules=[], non_match_count=0) %}
+{% for entry in entries %}
+{% set is_non_match = entry.verdict.verdict.value != "MATCH_WITHIN_TOLERANCE" %}
+{% if is_non_match %}
+{% set hns.non_match_count = hns.non_match_count + 1 %}
+{% endif %}
+{% set seen_in_entry = namespace(hyps=[]) %}
+{% for rule in entry.hypotheses %}
+{% if rule.hypothesis not in seen_in_entry.hyps %}
+{% set seen_in_entry.hyps = seen_in_entry.hyps + [rule.hypothesis] %}
+{% set hns.all_rules = hns.all_rules + [rule] %}
+{% if is_non_match %}
+{% set hns.failed_rules = hns.failed_rules + [rule] %}
+{% endif %}
+{% if rule.hypothesis not in hns.unique_hyps %}
+{% set hns.unique_hyps = hns.unique_hyps + [rule.hypothesis] %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for hyp in hns.unique_hyps %}
+{% set matches = hns.all_rules | selectattr("hypothesis", "equalto", hyp) | list %}
+{% if matches | length >= 2 %}
+{% set hns.shared_hyps = hns.shared_hyps + [hyp] %}
+{% set hns.shared_rules = hns.shared_rules + [matches[0]] %}
+{% endif %}
+{% endfor %}
+{% set all_shared_apply_to_all_failed = namespace(ok=(hns.non_match_count >= 2 and hns.shared_rules | length > 0)) %}
+{% for rule in hns.shared_rules %}
+{% set all_mcount = hns.all_rules | selectattr("hypothesis", "equalto", rule.hypothesis) | list | length %}
+{% set failed_mcount = hns.failed_rules | selectattr("hypothesis", "equalto", rule.hypothesis) | list | length %}
+{% if failed_mcount != hns.non_match_count or all_mcount != hns.non_match_count %}
+{% set all_shared_apply_to_all_failed.ok = false %}
+{% endif %}
+{% endfor %}
 # Reproducibility Diff: {{ paper.title }}
 
-- **Paper**: arXiv:{{ paper.arxiv_id }}
+- **Paper**: {{ paper_header }}
 {% if repo %}
 - **Repository**: {{ repo.url }} (`{{ repo.commit }}`)
 {% else %}
@@ -51,6 +100,7 @@ No public repository was linked for this paper, so no code was executed and no t
 
 ## Claims & Verdicts
 {% for item in entries %}
+{% set not_measured = item.verdict.verdict.value == "BUILD_FAILED" or item.verdict.verdict.value.startswith("UNVERIFIABLE_") or item.verdict.reason_code.value == "TIMEOUT" or (item.verdict.measured_agg is none and item.verdict.delta is none) %}
 
 ### {{ item.verdict.claim_id }} - {{ item.verdict.verdict.value }} (`{{ item.verdict.reason_code.value }}`)
 {% if item.verdict.verdict.value == "MATCH_WITHIN_TOLERANCE" %}
@@ -69,7 +119,12 @@ Status: Skipped and not a penalty ({{ item.verdict.reason_code.value }}).
 {% elif item.skipped_hint %}
 - **Skipped note**: {{ item.skipped_hint }}
 {% endif %}
+{% if not_measured %}
+{% set reason_text = reason_texts.get(item.verdict.reason_code.value, "the run did not complete") %}
+- Reported: {{ item.reported_display }}. Not measured: {{ reason_text }} ({{ item.verdict.reason_code.value }}).{{ " Measured: " ~ item.measured_display ~ "." if item.verdict.measured_agg is not none else "" }}{{ " Delta: " ~ item.delta_display ~ "." if item.verdict.delta is not none else "" }}
+{% else %}
 - **Reported vs Measured vs Delta**: reported `{{ item.reported_display }}` | measured `{{ item.measured_display }}` | delta `{{ item.delta_display }}`
+{% endif %}
 {% if item.verdict.measured_runs %}
 - **Measured runs**: {{ item.measured_runs_display }}
 {% endif %}
@@ -96,12 +151,29 @@ Status: Skipped and not a penalty ({{ item.verdict.reason_code.value }}).
 {{ item.verdict.traceback }}
 ```
 {% endif %}
-{% if item.hypotheses %}
+{% set entry_unique_rules = [] %}
+{% for rule in item.hypotheses %}
+{% if rule.hypothesis not in hns.shared_hyps %}
+{% set _ = entry_unique_rules.append(rule) %}
+{% endif %}
+{% endfor %}
+{% if entry_unique_rules %}
 
 #### Likely-Cause Hypotheses
-{% for rule in item.hypotheses %}
+{% for rule in entry_unique_rules %}
 - **[{{ rule.rule_id }}]** {{ rule.hypothesis }} _{{ rule.next_step }}_
 {% endfor %}
 {% endif %}
 {% endfor %}
+{% if hns.shared_rules %}
+
+{% if all_shared_apply_to_all_failed.ok %}
+### Likely causes (apply to all failed claims above)
+{% else %}
+### Shared likely causes (apply to multiple claims above)
+{% endif %}
+{% for rule in hns.shared_rules %}
+- **[{{ rule.rule_id }}]** {{ rule.hypothesis }} _{{ rule.next_step }}_
+{% endfor %}
+{% endif %}
 {% endif %}

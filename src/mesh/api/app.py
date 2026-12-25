@@ -713,7 +713,10 @@ def create_app(
                 confirm_public=request.confirm_public,
             )
             orch.extract_job(job.job_id)
-            if request.execute:
+            if (
+                request.execute
+                and orch.store.require_job(job.job_id).job_state == JobState.AWAITING_APPROVAL
+            ):
                 orch.approve_job(job.job_id, approved_by="api-execute")
                 orch.run_job(job.job_id, execute=True)
                 orch.report_job(job.job_id)
@@ -765,7 +768,10 @@ def create_app(
                 confirm_public=confirm_public,
             )
             orch.extract_job(job.job_id)
-            if execute:
+            if (
+                execute
+                and orch.store.require_job(job.job_id).job_state == JobState.AWAITING_APPROVAL
+            ):
                 orch.approve_job(job.job_id, approved_by="api-execute")
                 orch.run_job(job.job_id, execute=True)
                 orch.report_job(job.job_id)

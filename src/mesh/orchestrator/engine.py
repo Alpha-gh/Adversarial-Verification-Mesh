@@ -427,7 +427,67 @@ class Orchestrator:
                 f"extracted {len(claims_file.claims)} claim(s), {len(claims_file.skipped)} skipped"
             ),
         )
+        if not claims_file.claims and claims_file.skipped:
+            self._finalize_skipped_only_job(job_id, claims_file)
         return claims_file
+
+    def _verdict_paper_ids(
+        self,
+        job: JobRecord,
+        claims_file: ClaimsFile,
+    ) -> tuple[str | None, str | None, str | None]:
+        if job.source_kind == "pdf_upload":
+            short_sha = (job.source_sha256 or claims_file.paper.source_sha256 or "")[:12]
+            prefix = f"pdf:{short_sha}"
+            return prefix, None, prefix
+        return None, claims_file.paper.arxiv_id, None
+
+    def _finalize_skipped_only_job(self, job_id: str, claims_file: ClaimsFile) -> None:
+        """Finalize a claims=[], non-empty skipped job via existing transitions (no execution)."""
+        job = self.store.transition(
+            job_id,
+            JobState.RUNNING,
+            detail="auto-finalizing skipped-only job; no code executed",
+        )
+        self.store.record_job_runner(job_id, runner_kind="none")
+        paper_prefix, verdict_arxiv_id, verdict_paper_id = self._verdict_paper_ids(job, claims_file)
+        verdicts = [
+            skipped_to_verdict(
+                item,
+                index=idx,
+                arxiv_id=claims_file.paper.arxiv_id,
+                paper_prefix=paper_prefix,
+            )
+            for idx, item in enumerate(claims_file.skipped)
+        ]
+        verdicts_file = VerdictsFile(
+            schema_version=claims_file.schema_version,
+            job_id=job_id,
+            arxiv_id=verdict_arxiv_id,
+            paper_id=verdict_paper_id,
+            created_at=utc_now_iso(),
+            verdicts=verdicts,
+        )
+        job.artifacts.ensure_dirs()
+        job.artifacts.verdicts_path.write_text(
+            verdicts_file.model_dump_json(indent=2) + "\n",
+            encoding="utf-8",
+        )
+        job = self.store.transition(
+            job_id,
+            JobState.JUDGED,
+            detail=f"recorded {len(verdicts)} unverifiable verdict(s); no code executed",
+        )
+        try:
+            written = self._render_report_files(job)
+        except Exception as exc:
+            self._fail(job_id, "REPORTER_ERROR", str(exc))
+            raise
+        self.store.transition(
+            job_id,
+            JobState.REPORTED,
+            detail=f"wrote report artifacts: {', '.join(sorted(written))}",
+        )
 
     def approve_job(
         self,
@@ -599,15 +659,7 @@ class Orchestrator:
                 verdicts=verdicts,
             )
 
-        if job.source_kind == "pdf_upload":
-            short_sha = (job.source_sha256 or claims_file.paper.source_sha256 or "")[:12]
-            paper_prefix: str | None = f"pdf:{short_sha}"
-            verdict_arxiv_id: str | None = None
-            verdict_paper_id: str | None = paper_prefix
-        else:
-            paper_prefix = None
-            verdict_arxiv_id = claims_file.paper.arxiv_id
-            verdict_paper_id = None
+        paper_prefix, verdict_arxiv_id, verdict_paper_id = self._verdict_paper_ids(job, claims_file)
 
         verdicts.extend(
             skipped_to_verdict(

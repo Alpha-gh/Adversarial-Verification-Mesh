@@ -1,3 +1,12 @@
+{% set no_code_run = (not repo) and summary.MATCH_WITHIN_TOLERANCE == 0 and summary.MISMATCH == 0 and summary.BUILD_FAILED == 0 and summary.UNVERIFIABLE_NO_ARTIFACTS > 0 %}
+{% if no_code_run %}
+# Reproducibility report: no code was run
+
+- **Paper**: {{ paper.title }}{% if paper.arxiv_id %} (arXiv:{{ paper.arxiv_id }}){% endif %}
+- **Repository**: none provided
+- **Verdict summary**: 0 match, 0 mismatch, 0 build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} not verifiable (skipped, not a penalty)
+- **Next step**: Provide the public repository link and re-run to check these values.
+{% else %}
 # Reproducibility Diff: {{ paper.title }}
 
 - **Paper**: arXiv:{{ paper.arxiv_id }}
@@ -7,6 +16,7 @@
 - **Repository**: none provided
 {% endif %}
 - **Verdict summary**: {{ summary.MATCH_WITHIN_TOLERANCE }} match, {{ summary.MISMATCH }} mismatch, {{ summary.BUILD_FAILED }} build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} unverifiable (skipped, not a penalty)
+{% endif %}
 
 ## Claims & Verdicts
 {% for item in entries %}

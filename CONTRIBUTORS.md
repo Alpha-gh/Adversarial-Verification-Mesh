@@ -9,14 +9,14 @@
 | Member | Contributor | Primary Scope & Responsibilities |
 | --- | --- | --- |
 | Member A | Rishow Kunwar | Stage 1: Extraction and ingestion (`src/mesh/llm`, `src/mesh/ingest`, `src/mesh/extractor`, `tests/stage1`, `benchmark/gold_claims`). |
-| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private) | Primary Contributor — Stage 2 (`Sandbox Runner and Deterministic Judge Lead`): `src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`. |
+| Member B | [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) | Primary Contributor — Stage 2 (`Sandbox Runner and Deterministic Judge Lead`): `src/mesh/runner`, `src/mesh/judge`, `docker/`, `tests/stage2`, `tests/security`, `benchmark/mutations`, `fixtures/repos`. |
 | Member C | [Arghyadeep Ghosh (@Alpha-gh)](https://github.com/Alpha-gh) | Platform, Contracts, Reporting, Evaluation and Integration (`src/mesh/contracts`, `src/mesh/reporter`, `src/mesh/orchestrator`, `src/mesh/eval`, `src/mesh/cli.py`, `src/mesh/api`, `tests/integration`, root configuration & CI). |
 
 ---
 
 ## Stage 2 Contributions — Member B
 
-**Role**: Primary Contributor — Stage 2 · **Responsibility**: Sandbox Runner and Deterministic Judge Lead · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte) · Development Repository: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
+**Role**: Primary Contributor — Stage 2 · **Responsibility**: Sandbox Runner and Deterministic Judge Lead · [Arnab Patra (@arnabbyte)](https://github.com/arnabbyte)
 
 Arnab’s verified Stage 2 contributions encompass safe SHA-pinned repository checkout, static environment detection, two-phase rootless Docker execution, Squid egress allowlist proxy configuration, immutable dependency & artifact caching, pure-function deterministic judging (parsers, unit normalizer, tolerance engine, failure classifier), `SandboxClaimRunner`, 14 synthetic & red-team fixture repositories, static & Docker containment security tests, 8 deterministic benchmark mutation generators, rootless Docker verification automation, and technical documentation. Non-comment configuration/manifest artifacts (`docker/egress-proxy/allowlist.txt`, `docker/egress-proxy/squid.conf`, fixture manifests, `py.typed`, `.gitkeep`) remain unmodified to preserve checksums, PEP 561 invariants, and parser/test behavior, with ownership recorded below and in [docs/contributions/arnab-patra.md](docs/contributions/arnab-patra.md#10-file-by-file-contribution-inventory).
 
@@ -58,6 +58,6 @@ Reviewers inspecting a branch with this history can examine any commit directly 
 
 - **Offline WSL validation**: 331 offline pytest cases passed (`14` `docker` and `1` `network` tests deselected by default), `240` Stage 2 and security offline tests passed, `103` automation dry-run checks passed, plus Ruff, Mypy (`47` source files), Import Linter (`1 kept, 0 broken`), and frozen contract schema validation.
 - **Historical HP Victus native persistent Ubuntu 24.04.5 verification**: Built all 4 Docker images and passed the `14/14` offline-network Docker suite (`20261222-024428`) prior to commit `059fcd7`, followed by a separate passing live Phase A proxy & dependency cache integration run (`1 passed in 24.12s`, installing `typing-extensions==4.12.2`) after rebuilding the corrected Squid proxy image.
-- **Remaining pending work**: Full live revalidation on final `HEAD`, 5-repository public pilot evaluation, live mutated pilot benchmark runs, Member A `CSV_CELL` confirmation, and Member C `configure_job(...)` wiring in `mesh.eval.harness` (`src/mesh/orchestrator/engine.py` already invokes `configure_job` on `origin/main`). See [docs/verification/stage2-member-b.md](docs/verification/stage2-member-b.md) for the complete ledger and caveats.
+- **Remaining pending work**: Full live revalidation on final `HEAD`, 5-repository public pilot evaluation, live mutated pilot benchmark runs, and Member A `CSV_CELL` confirmation (`configure_job(...)` is now wired in both `src/mesh/orchestrator/engine.py` and `src/mesh/eval/harness.py` on `main`). See [docs/verification/stage2-member-b.md](docs/verification/stage2-member-b.md) for the complete ledger and caveats.
 
 [Runner](src/mesh/runner) · [Judge](src/mesh/judge) · [Docker & Proxy](docker) · [Stage 2 tests](tests/stage2) · [Security tests](tests/security) · [Mutation experiments](benchmark/mutations) · [Contribution record](docs/contributions/arnab-patra.md) · [Verification ledger](docs/verification/stage2-member-b.md)

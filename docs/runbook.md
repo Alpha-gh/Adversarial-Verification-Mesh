@@ -33,7 +33,7 @@ uv run mesh eval --limit 3 --output-dir runs/eval
 | --- | --- | --- |
 | `max_bytes` | `MESH_PDF_MAX_BYTES` | `20971520` (20 MB) |
 | `max_pages` | `MESH_PDF_MAX_PAGES` | `200` |
-| `parse_timeout_s` | `MESH_PDF_PARSE_TIMEOUT_S` | `5.0` s |
+| `parse_timeout_s` | `MESH_PDF_PARSE_TIMEOUT_S` | `5.0` s *(orchestrator intake; Stage 1 `PdfGuardSettings.parse_timeout_s` defaults to `15.0` s)* |
 
 ## Configuration & Stage Registry
 Settings load with precedence: defaults < optional TOML file (`--config` or `MESH_CONFIG`) < `MESH_*` environment variables.
@@ -50,11 +50,15 @@ Swap stub stages for real Member A/B implementations by setting:
 Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MAX_WALL_S`, `MESH_MAX_LLM_TOKENS`, `MESH_MAX_CONCURRENCY`.
 
 ## CLI & API Overview
-- **CLI**: `extract`, `run --execute [--approve]`, `report`, `rerun --overlay <yaml> --job <id>`, `approve <overlay_id>`, `reject <overlay_id>`, `eval`, `all [--execute]`.
-- **FastAPI** (`uvicorn mesh.api:app`):
-  - `POST /jobs` (JSON URL), `POST /jobs/upload` (multipart PDF)
-  - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/report?format=md|html`
-  - `POST /jobs/{job_id}/overlays`, `GET /jobs/{job_id}/overlays`, `POST /overlays/{overlay_id}/approve`, `POST /overlays/{overlay_id}/reject` (YAML-only; other content types return `415`)
+- **CLI**: `extract`, `run --execute [--approve]`, `report`, `rerun --overlay <yaml> --job <id>`, `approve <overlay_id>`, `reject <overlay_id>`, `events <job_id> [--since-seq N]`, `eval`, `all [--execute]`.
+- **FastAPI** (`uvicorn mesh.api:app`, all routes mounted under `/api`):
+  - `GET /api/health`, `GET /api/config`, `GET /api/benchmark`
+  - `GET /api/jobs`, `POST /api/jobs` (JSON URL), `POST /api/jobs/upload` (multipart PDF), `GET /api/jobs/{job_id}`
+  - `GET /api/jobs/{job_id}/claims`, `GET /api/jobs/{job_id}/verdicts`, `GET /api/jobs/{job_id}/report?format=md|html`, `GET /api/jobs/{job_id}/missing-deps`
+  - `GET /api/jobs/{job_id}/source/pdf` (stored uploads only), `GET /api/jobs/{job_id}/source/tables`, `GET /api/jobs/{job_id}/repo/file?path=...`
+  - `POST /api/jobs/{job_id}/approve` (runs selected claims on single-worker background executor), `POST /api/jobs/{job_id}/cancel`
+  - `GET /api/jobs/{job_id}/events?since_seq=N`, `GET /api/jobs/{job_id}/events/stream`
+  - `POST /api/jobs/{job_id}/overlays`, `GET /api/jobs/{job_id}/overlays`, `POST /api/overlays/{overlay_id}/approve`, `POST /api/overlays/{overlay_id}/reject` (YAML-only; other content types return `415`)
 
 ## Run Events (`events.jsonl`)
 Each job records optional progress events emitted by the Stage 2 runner into `runs/<job_id>/events.jsonl`.
@@ -71,7 +75,7 @@ Each job records optional progress events emitted by the Stage 2 runner into `ru
   - Default runner is `stub` (`mesh.orchestrator.stubs:FakeClaimRunner`). Select Member B's real runner via `MESH_RUNNER=sandbox` (or `mesh.runner:SandboxClaimRunner`), `[stages].runner = "sandbox"`, or CLI `--runner sandbox`. If Docker is unavailable when the real runner is chosen, `mesh` fails immediately with a clear error message.
 - **Safety guarantees**: the sink never raises into the runner; malformed events are logged and skipped; payloads exceeding 4,096 UTF-8 bytes are truncated into `{"truncated": true, "original_bytes": ..., "preview": "..."}`; secret-bearing keys and common token patterns are redacted.
 - **CLI**: `mesh events <job_id> [--since-seq N]`
-- **API**: `GET /jobs/{job_id}/events?since_seq=N`
+- **API**: `GET /api/jobs/{job_id}/events?since_seq=N` (and SSE `GET /api/jobs/{job_id}/events/stream`)
 
 ## Stage 2 Dependencies
 Added to `pyproject.toml` for Member B's Stage 2 sandbox runner and assertion judge:
@@ -122,7 +126,7 @@ Run the 8 generated seeded-error benchmark cases with the real Stage 2 sandbox r
 6. **Artifacts & gate**: uploads `benchmark-eval-reports` (14-day retention: `eval_report.json`, `eval_report.md`, `ci_eval.log`, generated `cases/`, and `runs/` logs/verdicts) even on failure. Fails if `mesh eval` crashes, `mode != "registry_runner"` (rejects the self-test runner), `0` cases ran, or any case reports `infra_failed=True`; wrong verdicts or reason mismatches do **not** fail the job.
 
 ## Database Schema Migrations
-The SQLite job store (`runs/mesh.db` by default) tracks its schema version using SQLite `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/mesh/orchestrator/migrations.py`):
+The SQLite job store (`runs/mesh.db` by default) tracks its schema version using SQLite `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 5` in `src/mesh/orchestrator/migrations.py`):
 - **Legacy / older DBs**: before applying any pending migration, `mesh` creates a timestamped backup copy (`<stem>.backup-<YYYYMMDDTHHMMSSZ>.db`) via `sqlite3.Connection.backup()`, then applies ordered, idempotent migrations inside a transaction. Existing rows and artifact folders remain untouched.
 - **Newer DBs**: if a database reports a `user_version` higher than the running code supports, `mesh` raises `SchemaVersionMismatchError` immediately without modifying or backing up the file.
 - **Developer rule**: any change to `JobRecord` or `OverlayRecord` **must** increment `CURRENT_SCHEMA_VERSION` and append an ordered, idempotent migration function to `MIGRATIONS` in `src/mesh/orchestrator/migrations.py` (never rely on `SQLModel.metadata.create_all()` alone for new columns).
@@ -133,7 +137,10 @@ The root `tests/conftest.py` defines an `autouse` fixture that clears all ambien
 > **CI caveat**: `.github/workflows/security-docker.yml` sets `MESH_REQUIRE_DOCKER=1` in the shell, and `tests/security/conftest.py` / `tests/stage2/conftest.py` read it at fixture runtime. Because the root fixture clears all `MESH_*` variables unconditionally, that CI flag will be cleared during pytest unless exempted explicitly.
 
 ## Known Limits
-- **Only arXiv papers/PDFs are supported**: non-arXiv papers are rejected before any extractor or LLM call. Support for non-arXiv papers is only a proposal in `docs/decisions.md` (not implemented).
+- **Non-arXiv PDF uploads require explicit confirmation**: non-arXiv PDFs are accepted only with `--confirm-public` (`confirm_public=true` in the API) and send paper text to a third-party LLM (`schema_version: "1.1"`, `source_kind: "pdf_upload"`).
+- **CLI `--repo-url` requires `--pdf`**: `src/mesh/cli.py` rejects `--repo-url` (and `--confirm-public`) when passed with an arXiv URL instead of `--pdf`.
+- **PDF source preview**: `GET /api/jobs/{job_id}/source/pdf` serves only stored uploads under `runs/<job_id>/input/` and returns `404` for arXiv URL jobs.
+- **No Gemini price table configured**: `real_stages.py` does not pass `price_table` or `max_cost` to `LLMSettings`, so the cost cap does not trigger (the token cap does).
 - **Overlay pins & env overrides**: under frozen contracts v0.1, `Claim` has no fields for `dependency_pins` or `env` overrides; only validated `extra_flags` are appended to `Claim.entry.argv`. Pins and redacted env vars are recorded in `status_log.jsonl` and noted in the report `History` section (proposal in `docs/decisions.md`).
 - **Draft-only issue formatter**: `format_github_issue_draft()` produces text only and never posts to GitHub.
 - **No LLM in Stage 2**: enforced by `import-linter` forbidding `mesh.runner` and `mesh.judge` from importing `mesh.llm`.

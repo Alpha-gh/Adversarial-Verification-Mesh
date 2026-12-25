@@ -107,7 +107,7 @@ Matches extracted and gold claims strictly by right-anchored `(table, row, colum
 2. **Real-paper cassettes & gold claims pending:** Real-paper Gemini cassettes and the 15–20 hand-annotated real gold claim files must be recorded/annotated by Member A.
 3. **Scanned PDFs (no OCR):** Uploaded PDFs without a selectable text layer are rejected with `PdfScannedError`; OCR is out of scope for Stage 1.
 4. **Windows Job Object caveat:** On hosts where Windows disallows nested Job Object assignment, process memory cannot be OS-capped inside the child; timeout, size, and page caps still apply and a warning is attached to `InspectedPdf.warnings`.
-5. **`pyproject.toml` dependency note:** `pdfplumber` (`0.11.11`) is installed in the local environment and tested without skipping; confirm Member C has `pdfplumber>=0.11.0` committed in `pyproject.toml` if not yet merged on `main`.
+5. **`pyproject.toml` dependency note:** `pdfplumber>=0.11.0` is now committed in `pyproject.toml`.
 
 ## Contract Fields to Request from Member C (Not Modified Here)
 - `PaperInfo.page_count: int | None` and `PaperInfo.filename: str | None` (sanitized basename only) for audit/UI display.

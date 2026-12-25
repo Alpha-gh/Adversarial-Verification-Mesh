@@ -19,7 +19,7 @@ Mesh is a collaboration between three contributors. See the [team responsibiliti
 | Classified execution failures and assembled verdicts | [Classifier](src/mesh/judge/classifier.py) · [Claim runner](src/mesh/runner/claim_runner.py) |
 | Tested containment and generated benchmark mutations | [Security tests](tests/security) · [Mutations](benchmark/mutations) · [Docker verification](docker/vm/mesh-vm.sh) |
 
-[Detailed engineering contributions](docs/contributions/arnab-patra.md) · [Verification results and limitations](docs/verification/stage2-member-b.md) · [Private development repository](https://github.com/arnabbyte/mesh-b)
+[Detailed engineering contributions](docs/contributions/arnab-patra.md) · [Verification results and limitations](docs/verification/stage2-member-b.md)
 
 ## Platform and integration
 

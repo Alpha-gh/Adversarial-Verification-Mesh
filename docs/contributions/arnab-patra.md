@@ -6,7 +6,6 @@
 - **Responsibility**: Sandbox Runner and Deterministic Judge Lead
 - **Name**: Arnab Patra
 - **GitHub**: [@arnabbyte](https://github.com/arnabbyte)
-- **Development Repository**: [arnabbyte/mesh-b](https://github.com/arnabbyte/mesh-b) (private)
 - **Working Branch**: `b/fix-docker`
 - **Governing Specification**: [`project_context.md`](../../project_context.md) · [`AGENTS.md`](../../AGENTS.md)
 
@@ -214,7 +213,7 @@ Subsequent pre-merge integration compatibility commits on top of `03dd256` updat
 
 ### Pending Work & Teammate Dependencies
 1. **Member A (Stage 1)**: Confirm `OutputKind.CSV_CELL` pattern convention and stream-vs-file expectation (`src/mesh/extractor` and `src/mesh/ingest` are merged on `origin/main`).
-2. **Member C (Platform & Integration)**: Wire `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` into `mesh.eval.harness.run_evaluation` (`src/mesh/orchestrator/engine.py` already calls `configure_job` on `origin/main`) and optionally add `.mesh-cache/` to `.gitignore`.
+2. **Member C (Platform & Integration)**: Wire `SandboxClaimRunner.configure_job(repo, job_id, runs_root)` into `mesh.eval.harness.run_evaluation` *(resolved on `main`: both `src/mesh/orchestrator/engine.py` and `src/mesh/eval/harness.py` now invoke `configure_job`)* and optionally add `.mesh-cache/` to `.gitignore`.
 3. **5-Repository Public Pilot & Live Mutation Evaluation**: Run the 5-repository pilot plan and live mutated pilot benchmark documented in [`docs/stage2.md`](../stage2.md#12-benchmark-mutations--five-repository-pilot-verification-plan) inside a rootless Docker environment after integration.
 
 ---

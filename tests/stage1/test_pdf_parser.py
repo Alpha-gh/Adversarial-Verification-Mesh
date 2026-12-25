@@ -119,3 +119,90 @@ def test_pdf_parser_with_real_fixture() -> None:
     assert table.page == 1
     assert table.rows[2][1].value == pytest.approx(91.2)
     assert table.rows[2][1].reported_resolution == pytest.approx(0.1)
+
+
+def test_pdf_parser_skips_non_table_pages_and_scans_candidate_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class _ProsePage:
+        def extract_text(self) -> str:
+            return "Introduction\nThis figure illustrates vector graphics without any table."
+
+        def find_tables(self) -> list[Any]:
+            calls.append("prose_find_tables")
+            raise AssertionError("find_tables must not run on non-table prose/figure pages")
+
+        def extract_tables(self) -> list[Any]:
+            calls.append("prose_extract_tables")
+            raise AssertionError("extract_tables must not run on non-table prose/figure pages")
+
+    class _TabularPage:
+        def extract_text(self) -> str:
+            return "Model A 81.0 72.5\nModel B 85.2 79.1\n"
+
+        def find_tables(self) -> list[_FakeTableObj]:
+            calls.append("tabular_find_tables")
+            return []
+
+        def extract_tables(self) -> list[list[list[str]]]:
+            calls.append("tabular_extract_tables")
+            return [[["Model", "Acc", "F1"], ["Model A", "81.0", "72.5"]]]
+
+    class _CaptionPage(_FakePage):
+        def find_tables(self) -> list[_FakeTableObj]:
+            calls.append("caption_find_tables")
+            return super().find_tables()
+
+        def extract_tables(self) -> list[list[list[str]]]:
+            calls.append("caption_extract_tables")
+            return super().extract_tables()
+
+    class _MultiPagePdf:
+        def __init__(self) -> None:
+            self.pages = [_ProsePage(), _TabularPage(), _CaptionPage()]
+
+        def __enter__(self) -> _MultiPagePdf:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    fake_module = SimpleNamespace(open=lambda _path: _MultiPagePdf())
+    real_import = importlib.import_module
+
+    def fake_import_module(name: str, package: str | None = None) -> Any:
+        if name == "pdfplumber":
+            return fake_module
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", fake_import_module)
+
+    tables = parse_pdf_tables(PDF_FIXTURE)
+    assert len(tables) == 2
+    assert [t.page for t in tables] == [2, 3]
+    assert calls == [
+        "tabular_find_tables",
+        "tabular_extract_tables",
+        "caption_find_tables",
+        "caption_extract_tables",
+    ]
+
+    # When pre-extracted page_texts are supplied, page 1 is skipped even without extract_text.
+    calls.clear()
+    tables_pre = parse_pdf_tables(
+        PDF_FIXTURE,
+        page_texts=[
+            "Just prose and vector curves.",
+            "Row1 1.0 2.0\nRow2 3.0 4.0",
+            "Table 1: Benchmark summary.",
+        ],
+    )
+    assert [t.page for t in tables_pre] == [2, 3]
+    assert calls == [
+        "tabular_find_tables",
+        "tabular_extract_tables",
+        "caption_find_tables",
+        "caption_extract_tables",
+    ]

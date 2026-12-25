@@ -153,16 +153,18 @@ def main(argv: list[str] | None = None) -> int:
         raw_meta_title = ""
 
     chunks: list[str] = []
+    page_texts: list[str] = []
     first_page_text = ""
     total_chars = 0
     try:
         for idx, page in enumerate(reader.pages):
             text = page.extract_text() or ""
+            page_texts.append(text)
             if idx == 0:
                 first_page_text = text
             remaining = MAX_TEXT_CHARS - total_chars
             if remaining <= 0:
-                break
+                continue
             piece = text[:remaining]
             chunks.append(piece)
             total_chars += len(piece)
@@ -202,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             from mesh.ingest.pdf_parser import MissingDependencyError, parse_pdf_tables
 
-            parsed_tables = parse_pdf_tables(args.pdf_path)
+            parsed_tables = parse_pdf_tables(args.pdf_path, page_texts=page_texts)
             serialized_tables = [_serialize_table(t) for t in parsed_tables]
         except MissingDependencyError as exc:
             return _emit(

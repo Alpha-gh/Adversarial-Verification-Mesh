@@ -1,11 +1,43 @@
 {% set no_code_run = (not repo) and summary.MATCH_WITHIN_TOLERANCE == 0 and summary.MISMATCH == 0 and summary.BUILD_FAILED == 0 and summary.UNVERIFIABLE_NO_ARTIFACTS > 0 %}
 {% if no_code_run %}
+{% set ns = namespace(tables=[], notes=[], numeric_total=0) %}
+{% for item in entries %}
+{% set hint = item.skipped_hint or "" %}
+{% if "numeric cells; not checked, no public repo" in hint %}
+{% set prefix = hint.split(" numeric cells; not checked, no public repo", 1)[0] %}
+{% set count_str = prefix.rsplit(": ", 1)[-1] %}
+{% set ns.numeric_total = ns.numeric_total + (count_str | int(0)) %}
+{% set ns.tables = ns.tables + [item] %}
+{% else %}
+{% set ns.notes = ns.notes + [item] %}
+{% endif %}
+{% endfor %}
 # Reproducibility report: no code was run
 
-- **Paper**: {{ paper.title }}{% if paper.arxiv_id %} (arXiv:{{ paper.arxiv_id }}){% endif %}
+- **Paper**: {{ paper.title }}{{ " (arXiv:" ~ paper.arxiv_id ~ ")" if paper.arxiv_id else "" }}
 - **Repository**: none provided
-- **Verdict summary**: 0 match, 0 mismatch, 0 build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} not verifiable (skipped, not a penalty)
-- **Next step**: Provide the public repository link and re-run to check these values.
+- **Verdict summary**: {{ ns.tables | length }} {{ "table" if (ns.tables | length) == 1 else "tables" }} with {{ ns.numeric_total }} numeric {{ "value" if ns.numeric_total == 1 else "values" }} found; none checked (no public repository)
+- **Next step**: Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field to check these values.
+
+## Tables found (not checked)
+
+{% if ns.tables %}
+{% for item in ns.tables %}
+- {{ item.skipped_hint }}
+{% endfor %}
+{% else %}
+None.
+{% endif %}
+
+## Why nothing was checked
+
+No public repository was linked for this paper, so no code was executed and no table values were checked. These skipped items are not a penalty and make no statement about the paper's correctness.
+{% if ns.notes %}
+
+{% for item in ns.notes %}
+- {{ item.skipped_hint or item.verdict.reason_code.value }} (`{{ item.verdict.reason_code.value }}`)
+{% endfor %}
+{% endif %}
 {% else %}
 # Reproducibility Diff: {{ paper.title }}
 
@@ -16,7 +48,6 @@
 - **Repository**: none provided
 {% endif %}
 - **Verdict summary**: {{ summary.MATCH_WITHIN_TOLERANCE }} match, {{ summary.MISMATCH }} mismatch, {{ summary.BUILD_FAILED }} build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} unverifiable (skipped, not a penalty)
-{% endif %}
 
 ## Claims & Verdicts
 {% for item in entries %}
@@ -73,3 +104,4 @@ Status: Skipped and not a penalty ({{ item.verdict.reason_code.value }}).
 {% endfor %}
 {% endif %}
 {% endfor %}
+{% endif %}

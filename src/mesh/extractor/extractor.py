@@ -62,7 +62,8 @@ _MAX_NO_REPO_CAPTION_CHARS = 60
 _MAX_NO_REPO_SAMPLE_CELLS = 3
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _PAGE_TABLE_CAPTION_RE = re.compile(r"^\s*(Table\s*\d+(?:[:.\s].*)?)$", re.IGNORECASE)
-_TABLE_PREFIX_RE = re.compile(r"^\s*Table\s+(\d+)\s*[:.\-\u2013\u2014]?\s*(.*)$", re.IGNORECASE)
+_TABLE_PREFIX_RE = re.compile(r"^\s*Table\s+(\d+)\b\s*(?:([:.])\s*(.*))?$", re.IGNORECASE)
+_TABLE_NUMBER_ONLY_RE = re.compile(r"^\s*Table\s+(\d+)\b", re.IGNORECASE)
 _REPEATED_TABLE_PREFIX_RE = re.compile(r"^(?:Table\s+\d+\s*[:.\-\u2013\u2014]?\s*)+", re.IGNORECASE)
 _SENTENCE_CONTINUATION_RE = re.compile(
     r"\b(?:The\s+results\s+show|We\s+(?:compare|report|evaluate|present|observe|list)|"
@@ -73,19 +74,47 @@ _SENTENCE_CONTINUATION_RE = re.compile(
 _UNREADABLE_PAGE_RE = re.compile(r"^link annotations unreadable on page\s+(\d+)$", re.IGNORECASE)
 
 
+def _truncate_at_word_boundary(text: str, max_chars: int) -> str:
+    """Truncate text to at most max_chars without splitting a word when possible."""
+    if len(text) <= max_chars:
+        return text
+    limit = max_chars - 3
+    if limit <= 0:
+        return text[:max_chars]
+    chunk = text[:limit]
+    cut = chunk.rsplit(" ", 1)[0] if " " in chunk and not text[limit].isspace() else chunk
+    cut = cut.rstrip(" .:-\u2013\u2014;,")
+    if not cut:
+        cut = chunk.rstrip()
+    return f"{cut}..."
+
+
 def _format_table_label(raw_caption: str, fallback_label: str) -> str:
-    """Format a table label as ``Table <n>`` plus at most 60 chars of clean caption."""
+    """Format a table label as ``Table <n>`` plus at most 60 chars of clean caption.
+
+    Caption text is accepted only when ``Table <n>`` starts the line and is immediately
+    followed by ``.`` or ``:``. Otherwise returns ``Table <n>`` (or ``fallback_label``
+    when the line does not start with ``Table <n>``).
+    """
     cleaned = _clean_hint_fragment(raw_caption)
     if not cleaned:
         return fallback_label
 
     match = _TABLE_PREFIX_RE.match(cleaned)
     if match is None:
+        num_match = _TABLE_NUMBER_ONLY_RE.match(cleaned)
+        if num_match is not None:
+            return f"Table {num_match.group(1)}"
         return fallback_label
 
     table_num = match.group(1)
     prefix = f"Table {table_num}"
-    rest = _REPEATED_TABLE_PREFIX_RE.sub("", match.group(2)).strip(" .:-\u2013\u2014")
+    punctuation = match.group(2)
+    raw_rest = match.group(3) or ""
+    if punctuation not in (".", ":"):
+        return prefix
+
+    rest = _REPEATED_TABLE_PREFIX_RE.sub("", raw_rest).strip(" .:-\u2013\u2014")
     if not rest:
         return prefix
 
@@ -103,7 +132,7 @@ def _format_table_label(raw_caption: str, fallback_label: str) -> str:
         return prefix
 
     if len(rest) > _MAX_NO_REPO_CAPTION_CHARS:
-        rest = rest[: _MAX_NO_REPO_CAPTION_CHARS - 3].rstrip() + "..."
+        rest = _truncate_at_word_boundary(rest, _MAX_NO_REPO_CAPTION_CHARS)
     return f"{prefix}: {rest}"
 
 

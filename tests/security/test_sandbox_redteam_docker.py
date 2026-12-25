@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import assert_no_leftover_mesh_docker_resources
 
+from conftest import assert_no_leftover_mesh_docker_resources
 from mesh.contracts import (
     Claim,
     EntrySpec,

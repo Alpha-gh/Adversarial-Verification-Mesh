@@ -152,8 +152,9 @@ jobs:
                   "Build Recovery Rate can be at most `6/8` (75.0%) if those are judged correctly."
               )
               lines.append(
-                  "- **Note on Cost**: Mean Cost / Claim (USD) is reported as `not measured` "
-                  "because Stage 2-only `registry_runner` mode hardcodes `cost_usd = 0.0`."
+                  "- **Note on Cost**: cost: not available (no model price configured). "
+                  "Stage 2-only `registry_runner` mode records `cost_usd = None` and "
+                  "`mean_cost_usd = \"n/a\"`."
               )
               lines.append("")
 
@@ -200,7 +201,7 @@ jobs:
                       f"| {fmt_ratio(metrics.get('build_recovery_rate'), as_percent=True)} "
                       f"| {counts.get('clean_executed', 0)}/{counts.get('attempted_total', 0)} |"
                   ),
-                  "| Mean Cost / Claim (USD) | not measured | n/a (hardcoded 0.0 in Stage 2-only mode) |",
+                  "| Mean Cost / Claim (USD) | cost: not available (no model price configured) | n/a (`cost_usd = None`, `mean_cost_usd = \"n/a\"` in Stage 2-only mode) |",
                   (
                       f"| Mean Runtime / Claim (s) "
                       f"| {fmt_ratio(metrics.get('mean_wall_s'))} "

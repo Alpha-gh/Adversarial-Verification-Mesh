@@ -340,4 +340,144 @@ describe("ClaimsReviewPage", () => {
     await user.click(approveBtn);
     expect(await screen.findByText(/Approved for isolated offline execution/i)).toBeInTheDocument();
   });
+
+  it("distinguishes no-repo PDF with tables from no tables and escapes script text", async () => {
+    server.use(
+      http.get("/jobs/no-repo-tables-1", () =>
+        HttpResponse.json({
+          job_id: "no-repo-tables-1",
+          title: "No Repo With Tables",
+          arxiv_url: "pdf:abcdef123456",
+          arxiv_id: null,
+          source_kind: "pdf_upload",
+          state: "AWAITING_APPROVAL",
+          approved: false,
+          cancelled: false,
+          selected_claim_ids: [],
+          dropped_claims: 0,
+          verdict_counts: {
+            MATCH_WITHIN_TOLERANCE: 0,
+            MISMATCH: 0,
+            BUILD_FAILED: 0,
+            UNVERIFIABLE_NO_ARTIFACTS: 0,
+          },
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:01Z",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1.0,
+            wall_time_cap_s: 600,
+            max_claims: 3,
+            dropped_claims: 0,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/no-repo-tables-1/claims", () =>
+        HttpResponse.json({
+          schema_version: "1.1",
+          paper: {
+            arxiv_id: null,
+            title: "No Repo With Tables",
+            source_kind: "pdf_upload",
+            source_sha256: "a".repeat(64),
+          },
+          repo: null,
+          claims: [],
+          skipped: [
+            { hint: "No public GitHub repository link found in PDF.", reason_code: "NO_REPO" },
+            {
+              hint: "Table 1 <script>alert(1)</script> (page 2): 3 numeric cells; not checked, no public repo. e.g. Ours | Acc: 81.0",
+              reason_code: "NO_REPO",
+            },
+            {
+              hint: "Table 2 (page 3): 2 numeric cells; not checked, no public repo. e.g. Base | F1: 72.5",
+              reason_code: "NO_REPO",
+            },
+          ],
+          extraction_trace: { model: "none", prompt_hash: "", tokens: 0, cost: 0 },
+        }),
+      ),
+    );
+
+    const { container } = renderReview("no-repo-tables-1");
+    expect(
+      await screen.findByText(
+        "2 tables found; values listed below, not checked because no repo is linked",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Table 1 <script>alert\(1\)<\/script> \(page 2\)/i),
+    ).toBeInTheDocument();
+    expect(container.querySelector("script")).toBeNull();
+    expect(
+      screen.getByText("Approve is disabled because no public GitHub repository is linked."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Approve and run 0 claims/i })).toBeDisabled();
+  });
+
+  it("shows no result tables heading when a no-repo PDF has no tables", async () => {
+    server.use(
+      http.get("/jobs/no-repo-empty-1", () =>
+        HttpResponse.json({
+          job_id: "no-repo-empty-1",
+          title: "No Repo No Tables",
+          arxiv_url: "pdf:abcdef123456",
+          arxiv_id: null,
+          source_kind: "pdf_upload",
+          state: "AWAITING_APPROVAL",
+          approved: false,
+          cancelled: false,
+          selected_claim_ids: [],
+          dropped_claims: 0,
+          verdict_counts: {
+            MATCH_WITHIN_TOLERANCE: 0,
+            MISMATCH: 0,
+            BUILD_FAILED: 0,
+            UNVERIFIABLE_NO_ARTIFACTS: 0,
+          },
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:01Z",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1.0,
+            wall_time_cap_s: 600,
+            max_claims: 3,
+            dropped_claims: 0,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/no-repo-empty-1/claims", () =>
+        HttpResponse.json({
+          schema_version: "1.1",
+          paper: {
+            arxiv_id: null,
+            title: "No Repo No Tables",
+            source_kind: "pdf_upload",
+            source_sha256: "b".repeat(64),
+          },
+          repo: null,
+          claims: [],
+          skipped: [
+            { hint: "No public GitHub repository link found in PDF.", reason_code: "NO_REPO" },
+            { hint: "No parseable tables found in paper.", reason_code: "NO_REPO" },
+          ],
+          extraction_trace: { model: "none", prompt_hash: "", tokens: 0, cost: 0 },
+        }),
+      ),
+    );
+
+    renderReview("no-repo-empty-1");
+    expect(await screen.findByText("No result tables found in this paper")).toBeInTheDocument();
+    expect(screen.getByText("No parseable tables found in paper.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Approve is disabled because no public GitHub repository is linked."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Approve and run 0 claims/i })).toBeDisabled();
+  });
 });

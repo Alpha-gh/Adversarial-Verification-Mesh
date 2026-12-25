@@ -1,6 +1,6 @@
 import { AlertCircle, FlaskConical, ShieldCheck, Wrench } from "lucide-react";
 
-export type NormalizedRunnerKind = "stub" | "sandbox" | "custom" | "unknown";
+export type NormalizedRunnerKind = "stub" | "sandbox" | "custom" | "none" | "unknown";
 
 export function normalizeRunnerKind(raw: string | null | undefined): NormalizedRunnerKind {
   if (raw === "stub") {
@@ -11,6 +11,9 @@ export function normalizeRunnerKind(raw: string | null | undefined): NormalizedR
   }
   if (raw === "custom") {
     return "custom";
+  }
+  if (raw === "none") {
+    return "none";
   }
   return "unknown";
 }
@@ -24,6 +27,8 @@ export function runnerLabel(raw: string | null | undefined): string {
       return "Sandbox runner";
     case "custom":
       return "Custom runner";
+    case "none":
+      return "No code run";
     default:
       return "Runner unknown";
   }
@@ -81,6 +86,22 @@ export function RunnerProvenanceBanner({
         <span>
           <strong className="font-medium">Custom runner:</strong> these {contextLabel} were produced
           by a custom configured runner.
+        </span>
+      </div>
+    );
+  }
+
+  if (kind === "none") {
+    return (
+      <div
+        role="note"
+        data-testid="runner-provenance-banner"
+        className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]"
+      >
+        <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>
+          <strong className="font-medium">No code was run:</strong> no public repository was linked,
+          so these {contextLabel} reflect skipped items only.
         </span>
       </div>
     );

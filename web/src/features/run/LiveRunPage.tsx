@@ -219,11 +219,13 @@ export function LiveRunPage() {
 
   const { events, connectionState, lastError, retry } = useJobEventStream(jobId, refreshKey);
   const [runnerKind, setRunnerKind] = useState<string | null>(null);
+  const [jobState, setJobState] = useState<string | null>(null);
   const demoMode = isDemoModeEnabled();
 
   useEffect(() => {
     if (demoMode) {
       setRunnerKind(null);
+      setJobState(null);
       return;
     }
     let active = true;
@@ -231,11 +233,13 @@ export function LiveRunPage() {
       .then((rec) => {
         if (active) {
           setRunnerKind(rec.runner_kind ?? "unknown");
+          setJobState(rec.state ?? null);
         }
       })
       .catch(() => {
         if (active) {
           setRunnerKind("unknown");
+          setJobState(null);
         }
       });
     return () => {
@@ -274,6 +278,34 @@ export function LiveRunPage() {
             : undefined
         }
       />
+    );
+  }
+
+  const nothingWasRun = jobState === "REPORTED" && runnerKind === "none";
+  if (nothingWasRun) {
+    return (
+      <div className="flex flex-col gap-5">
+        <DataModeBanner context="run status" />
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+            <ShieldCheck className="h-6 w-6 text-[var(--ink-secondary)]" aria-hidden="true" />
+            <p className="text-sm font-medium text-[var(--ink-primary)]">
+              Nothing was run: no public repository was linked.
+            </p>
+            <p className="max-w-md text-xs text-[var(--ink-secondary)]">
+              Provide a public GitHub repository URL and submit again to run verification.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button asChild size="sm" variant="default">
+                <Link to={`/jobs/${jobId}/report`}>View report</Link>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link to={`/jobs/${jobId}/results`}>View results</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 

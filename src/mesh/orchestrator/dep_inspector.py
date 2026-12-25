@@ -553,9 +553,7 @@ def analyze_missing_deps(
                     if not top or top in STDLIB_MODULES:
                         continue
                     local_hit = None
-                    for cand in _candidate_local_paths(
-                        norm_path, module_name=node.module, level=0
-                    ):
+                    for cand in _candidate_local_paths(norm_path, module_name=node.module, level=0):
                         if read_file(cand) is not None:
                             local_hit = cand
                             break

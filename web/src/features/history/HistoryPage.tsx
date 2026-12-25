@@ -7,6 +7,7 @@ import { isDemoModeEnabled } from "@/api/mode";
 import type { Verdict } from "@/api/generated";
 import type { JobRecordView } from "@/api/jobs";
 import { BackendDownState } from "@/components/BackendDownState";
+import { DataModeBanner } from "@/components/DataModeBanner";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Button } from "@/components/ui/button";
 import { setBackendDownSimulated } from "@/mocks/handlers";
@@ -94,6 +95,8 @@ export function HistoryPage() {
           Filter past and awaiting jobs by verdict, lifecycle state, or paper source.
         </p>
       </header>
+
+      <DataModeBanner context="jobs" />
 
       {/* Filter bar */}
       <section

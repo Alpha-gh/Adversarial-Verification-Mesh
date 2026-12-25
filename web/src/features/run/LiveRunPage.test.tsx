@@ -204,11 +204,14 @@ describe("LiveRunPage real sandbox event shape", () => {
     expect(screen.getByTestId("job-failed-banner")).toHaveTextContent(
       "RUNNER_NOT_CONFIGURED: Missing repo config.",
     );
-    // Real emitted 0.0 cpu_pct displays truthfully; missing mem_mb shows no samples.
+    // Real emitted 0.0 cpu_pct displays truthfully; missing mem_mb shows not recorded.
     expect(screen.getByRole("img", { name: /CPU usage: latest 0\.0 %/i })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Memory usage: no samples recorded/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: /Memory usage: not recorded for this run/i }),
+    ).toBeInTheDocument();
     // Missing timeout_s does not invent 600 s.
     expect(screen.getByText("1.5 s / —")).toBeInTheDocument();
+    expect(screen.getByTestId("data-mode-banner")).toHaveAttribute("data-mode", "live");
   });
 
   it("never crashes when an event has a null payload or missing ts", async () => {
@@ -262,6 +265,83 @@ describe("LiveRunPage real sandbox event shape", () => {
     expect(await screen.findByText("hello")).toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
     expect(screen.getByText(/Phase A · install \(network: pending\)/i)).toBeInTheDocument();
+    expect(screen.getByTestId("resource-samples-empty")).toHaveTextContent(
+      /not recorded for this run/i,
+    );
+    expect(screen.getByText("not recorded / —")).toBeInTheDocument();
+  });
+
+  it("computes elapsed time from event timestamps when elapsed_s is absent and shows Demo banner in mock mode", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    server.use(
+      http.get("/jobs/real-job-ts", () =>
+        HttpResponse.json({
+          job_id: "real-job-ts",
+          title: "Timestamp Elapsed",
+          arxiv_url: "https://arxiv.org/abs/1902.07153",
+          arxiv_id: "1902.07153",
+          file_name: null,
+          source_kind: "arxiv",
+          repo: null,
+          state: "REPORTED",
+          failure_reason: null,
+          approved: true,
+          approved_at: null,
+          approved_by: "maintainer",
+          selected_claim_ids: ["c1"],
+          cancelled: false,
+          dropped_claims: 0,
+          primary_verdict: "MATCH_WITHIN_TOLERANCE",
+          runner_kind: "sandbox",
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:12Z",
+          artifact_dir: "/runs/real-job-ts",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1,
+            wall_time_cap_s: 600,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/real-job-ts/events", () =>
+        HttpResponse.json({
+          job_id: "real-job-ts",
+          since_seq: null,
+          events: [
+            {
+              seq: 1,
+              ts: "2026-12-25T10:00:00Z",
+              type: "phase_started",
+              claim_id: "c1",
+              payload: { phase: "A_install", network: "allowlist" },
+            },
+            {
+              seq: 2,
+              ts: "2026-12-25T10:00:12Z",
+              type: "verdict_ready",
+              claim_id: "c1",
+              payload: { verdict: "MATCH_WITHIN_TOLERANCE", reason_code: "IN_BAND" },
+            },
+          ],
+        }),
+      ),
+    );
+
+    const first = renderRun("real-job-ts");
+    expect(await screen.findByText("12.0 s (from timestamps) / —")).toBeInTheDocument();
+    expect(screen.getByTestId("resource-samples-empty")).toHaveTextContent(
+      /not recorded for this run/i,
+    );
+    expect(screen.getByTestId("data-mode-banner")).toHaveAttribute("data-mode", "live");
+    first.unmount();
+
+    vi.stubEnv("VITE_DEMO_MODE", "true");
+    renderRun("demo-mismatch-002");
+    expect(await screen.findByTestId("data-mode-banner")).toHaveAttribute("data-mode", "demo");
+    expect(screen.getByTestId("data-mode-banner")).toHaveTextContent(/Demo \/ Mock data/i);
   });
 });
 

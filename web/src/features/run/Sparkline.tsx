@@ -11,9 +11,23 @@ export function Sparkline({ label, values, unit, maxHint }: SparklineProps) {
   const pad = 4;
 
   const validValues = values.filter((v) => typeof v === "number" && Number.isFinite(v));
-  const hasSamples = validValues.length > 0;
-  const latest = hasSamples ? validValues[validValues.length - 1]! : 0;
-  const peak = hasSamples ? Math.max(...validValues) : 0;
+  if (validValues.length === 0) {
+    return (
+      <div
+        role="group"
+        aria-label={`${label}: not recorded for this run`}
+        className="flex flex-col justify-between gap-1 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs"
+      >
+        <span className="font-medium text-[var(--ink-secondary)]">{label}</span>
+        <span className="font-mono-tabular text-[var(--ink-secondary)]">
+          not recorded for this run
+        </span>
+      </div>
+    );
+  }
+
+  const latest = validValues[validValues.length - 1]!;
+  const peak = Math.max(...validValues);
   const maxVal = Math.max(maxHint ?? 0, peak, 1);
 
   const points = validValues
@@ -27,25 +41,17 @@ export function Sparkline({ label, values, unit, maxHint }: SparklineProps) {
     })
     .join(" ");
 
-  const ariaLabel = hasSamples
-    ? `${label}: latest ${latest.toFixed(1)} ${unit}, peak ${peak.toFixed(1)} ${unit} across ${validValues.length} sample(s).`
-    : `${label}: no samples recorded.`;
+  const ariaLabel = `${label}: latest ${latest.toFixed(1)} ${unit}, peak ${peak.toFixed(1)} ${unit} across ${validValues.length} sample(s).`;
 
   return (
     <div className="flex flex-col gap-1 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-[var(--ink-secondary)]">{label}</span>
         <span className="font-mono-tabular text-[var(--ink-primary)]">
-          {hasSamples ? (
-            <>
-              {latest.toFixed(1)} {unit}
-              <span className="ml-1.5 text-[10px] text-[var(--ink-secondary)]">
-                peak {peak.toFixed(1)}
-              </span>
-            </>
-          ) : (
-            <span className="text-[var(--ink-secondary)]">— no samples</span>
-          )}
+          {latest.toFixed(1)} {unit}
+          <span className="ml-1.5 text-[10px] text-[var(--ink-secondary)]">
+            peak {peak.toFixed(1)}
+          </span>
         </span>
       </div>
       <svg

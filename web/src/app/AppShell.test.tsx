@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
@@ -116,8 +116,10 @@ describe("AppShell & Routes", () => {
     expect(screen.queryByText(/No live backend/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Simulate backend down/i })).not.toBeInTheDocument();
 
-    expect(screen.getByText("Live API")).toBeInTheDocument();
-    expect(screen.getByText(/http:\/\/127\.0\.0\.1:8000/)).toBeInTheDocument();
+    const banner = within(screen.getByRole("region", { name: "API mode status" }));
+    expect(banner.getByText("Live API")).toBeInTheDocument();
+    expect(banner.getByText(/http:\/\/127\.0\.0\.1:8000/)).toBeInTheDocument();
+    expect(screen.getByTestId("data-mode-banner")).toHaveAttribute("data-mode", "live");
 
     const status = screen.getByTestId("sandbox-status");
     expect(status).toHaveTextContent("Sandbox · Status not reported");
@@ -164,8 +166,10 @@ describe("AppShell & Routes", () => {
     );
 
     renderAt("/jobs");
-    expect(screen.getByText("Live API")).toBeInTheDocument();
-    expect(screen.getByText(/same-origin \/api/i)).toBeInTheDocument();
+    const banner = within(screen.getByRole("region", { name: "API mode status" }));
+    expect(banner.getByText("Live API")).toBeInTheDocument();
+    expect(banner.getByText(/same-origin \/api/i)).toBeInTheDocument();
+    expect(screen.getByTestId("data-mode-banner")).toHaveAttribute("data-mode", "live");
   });
 
   it("renders 404 route cleanly", () => {

@@ -4,6 +4,7 @@ import { AlertCircle, FlaskConical, Info } from "lucide-react";
 import { fetchBenchmark, type BenchmarkCaseView } from "@/api/benchmark";
 import { ApiError } from "@/api/client";
 import { BackendDownState } from "@/components/BackendDownState";
+import { DataModeBanner } from "@/components/DataModeBanner";
 import { VerdictBadge } from "@/components/VerdictBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { VERDICT_META, VERDICT_ORDER, type VerdictKindValue } from "@/design/verdicts";
@@ -153,6 +154,8 @@ export function BenchmarkPage() {
           false alarms on valid controls.
         </p>
       </header>
+
+      <DataModeBanner context="benchmark results" />
 
       {!hasRun && (
         <div

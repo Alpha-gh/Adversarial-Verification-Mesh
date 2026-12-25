@@ -7,6 +7,7 @@ import type { JobRecordView } from "@/api/jobs";
 import { getApiBaseUrl, isDemoModeEnabled } from "@/api/mode";
 import { AddedDepsBanner } from "@/components/AddedDepsBanner";
 import { BackendDownState } from "@/components/BackendDownState";
+import { DataModeBanner } from "@/components/DataModeBanner";
 import { RunnerProvenanceBanner } from "@/components/RunnerProvenanceBanner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -88,6 +89,8 @@ export function ReportPage() {
           </Button>
         </div>
       </div>
+
+      <DataModeBanner context="report" />
 
       {!isDemoModeEnabled() && jobQuery.data && (
         <RunnerProvenanceBanner runnerKind={jobQuery.data.runner_kind} contextLabel="report" />

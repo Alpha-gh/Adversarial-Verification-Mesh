@@ -120,23 +120,29 @@ export function ClaimsReviewPage() {
   const isApproved = Boolean(job?.approved);
   const isCancelled = Boolean(job?.cancelled);
   const hasNoRepo = claimsFile !== undefined && claimsFile.repo === null;
-  const noRepoTableCount = (() => {
+  const noRepoSummary = (() => {
     if (!hasNoRepo) {
-      return 0;
+      return { tableCount: 0, zeroNumericCount: 0 };
     }
-    let count = 0;
+    let tableCount = 0;
+    let zeroNumericCount = 0;
     for (const item of skipped) {
       if (item.hint.includes("numeric cells; not checked, no public repo")) {
-        count += 1;
+        tableCount += 1;
       } else {
         const omittedMatch = item.hint.match(/^(\d+)\s+additional table\(s\) omitted/i);
         if (omittedMatch) {
-          count += Number(omittedMatch[1]);
+          tableCount += Number(omittedMatch[1]);
+        }
+        const zeroMatch = item.hint.match(/^(\d+)\s+other table\(s\) had no numeric cells/i);
+        if (zeroMatch) {
+          zeroNumericCount += Number(zeroMatch[1]);
         }
       }
     }
-    return count;
+    return { tableCount, zeroNumericCount };
   })();
+  const noRepoTableCount = noRepoSummary.tableCount;
 
   // Hydrate previously approved selection on reload.
   useEffect(() => {
@@ -266,7 +272,9 @@ export function ClaimsReviewPage() {
               </p>
               <p className="mt-1 text-xs text-[var(--ink-secondary)]">
                 {hasNoRepo
-                  ? "No public GitHub repository was linked, so nothing can be approved to run."
+                  ? noRepoSummary.zeroNumericCount > 0
+                    ? `No public GitHub repository was linked, so nothing can be approved to run. ${noRepoSummary.zeroNumericCount} other ${noRepoSummary.zeroNumericCount === 1 ? "table" : "tables"} had no numeric cells.`
+                    : "No public GitHub repository was linked, so nothing can be approved to run."
                   : "See the neutral list below for why items could not be verified."}
               </p>
             </div>

@@ -735,3 +735,207 @@ def test_extract_pdf_no_repo_lists_tables_no_tables_cap_and_escapes_html(tmp_pat
     assert len(res_many.skipped) == 22  # 1 repo + 20 tables + 1 omission notice
     assert res_many.skipped[-1].hint == "3 additional table(s) omitted (showing first 20)."
     assert len(llm.requests) == 0
+
+
+def test_no_repo_drops_zero_numeric_uses_page_captions_and_missing_header_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+    from types import SimpleNamespace
+
+    from mesh.ingest.pdf_guard import InspectedPdf
+
+    class _CaptionPdfPage:
+        def __init__(self, text: str) -> None:
+            self._text = text
+            self.annots: list[dict[str, Any]] = []
+            self.hyperlinks: list[dict[str, Any]] = []
+
+        def extract_text(self) -> str:
+            return self._text
+
+    class _CaptionPdf:
+        def __init__(self) -> None:
+            self.pages = [_CaptionPdfPage("Table 7: Main results on benchmark")]
+
+        def __enter__(self) -> _CaptionPdf:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    real_import = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            SimpleNamespace(open=lambda _p: _CaptionPdf())
+            if name == "pdfplumber"
+            else real_import(name, package)
+        ),
+    )
+
+    t_zero_a = _make_sample_table(1, caption="Table 2", page=1, cell_text="N/A", value=None)
+    t_zero_b = _make_sample_table(2, caption="Table 3", page=1, cell_text="—", value=None)
+    t_numeric = _make_sample_table(
+        3,
+        caption=None,
+        page=1,
+        row_label="Ours",
+        col_label="",
+        cell_text="6.5",
+        value=6.5,
+    )
+
+    def _inspector(_path: Path, **_kwargs: Any) -> InspectedPdf:
+        return InspectedPdf(
+            sha256="d" * 64,
+            size_bytes=512,
+            page_count=1,
+            title="Caption Test",
+            filename="cap.pdf",
+            first_page_text="No repo",
+            full_text="No repo",
+            tables=(t_zero_a, t_zero_b, t_numeric),
+        )
+
+    no_repo_result = RepoReconResult(
+        status="NO_REPO",
+        reason_code="NO_REPO",
+        detail="No public GitHub repository link found in PDF text.",
+    )
+    llm = _ScriptedLLM({"proposals": []})
+    extractor = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=_FakeRecon(no_repo_result),
+        llm_client=llm,
+        pdf_inspector=_inspector,
+    )
+    res = extractor.extract_pdf(PDF_DIR / "no_repo.pdf")
+    assert len(llm.requests) == 0
+    # 1 repo notice + 1 numeric table item + 1 zero-numeric summary (NOT 3 per-table items)
+    assert len(res.skipped) == 3
+    assert "Table 7: Main results on benchmark (page 1): 1 numeric cells" in res.skipped[1].hint
+    assert "column 1 (header not parsed): 6.5" in res.skipped[1].hint
+    assert "col 1:" not in res.skipped[1].hint
+    assert res.skipped[2].hint == "2 other table(s) had no numeric cells."
+
+
+def test_pdf_annotation_read_errors_fall_back_to_text_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+    from types import SimpleNamespace
+
+    from mesh.ingest.pdf_guard import InspectedPdf
+
+    class MalformedPDFException(Exception):
+        pass
+
+    class _BrokenAnnotPage:
+        @property
+        def annots(self) -> Any:
+            raise MalformedPDFException("broken annot dictionary")
+
+        @property
+        def hyperlinks(self) -> Any:
+            raise RecursionError("cyclic annotation ref")
+
+        def extract_text(self) -> str:
+            return ""
+
+    class _BrokenPdf:
+        def __init__(self) -> None:
+            self.pages = [_BrokenAnnotPage()]
+
+        def __enter__(self) -> _BrokenPdf:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    real_import = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            SimpleNamespace(open=lambda _p: _BrokenPdf())
+            if name == "pdfplumber"
+            else real_import(name, package)
+        ),
+    )
+
+    class _TextScanningRecon:
+        def __init__(self) -> None:
+            self.seen_text = ""
+
+        def recon_from_paper_text(
+            self,
+            *,
+            abstract: str = "",
+            footnotes: Any = (),
+            body: str = "",
+            paper_title: str = "",
+        ) -> RepoReconResult:
+            del paper_title
+            self.seen_text = " ".join([abstract, body, *list(footnotes or ())])
+            if "github.com/acme-research/meshnet" in self.seen_text:
+                return _ok_recon()
+            return RepoReconResult(
+                status="NO_REPO",
+                reason_code="NO_REPO",
+                detail="No public GitHub repository link found in PDF text.",
+            )
+
+    llm = _ScriptedLLM({"proposals": []})
+
+    # Case 1: annots raises, but text contains GitHub URL -> repo is STILL found!
+    def _inspector_with_url(_path: Path, **_kwargs: Any) -> InspectedPdf:
+        return InspectedPdf(
+            sha256="e" * 64,
+            size_bytes=512,
+            page_count=1,
+            title="With Text URL",
+            filename="with_url.pdf",
+            first_page_text="Code: https://github.com/acme-research/meshnet",
+            full_text="Code: https://github.com/acme-research/meshnet",
+            tables=(),
+        )
+
+    recon_ok = _TextScanningRecon()
+    extractor_ok = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=recon_ok,
+        llm_client=llm,
+        pdf_inspector=_inspector_with_url,
+    )
+    res_ok = extractor_ok.extract_pdf(PDF_DIR / "valid_paper.pdf")
+    assert res_ok.repo is not None
+    assert res_ok.repo.url == "https://github.com/acme-research/meshnet"
+    assert "link annotations unreadable on page 1" in extractor_ok.last_trace_notes
+
+    # Case 2: annots raises AND no URL in text -> NO_REPO with trace note recorded.
+    def _inspector_no_url(_path: Path, **_kwargs: Any) -> InspectedPdf:
+        return InspectedPdf(
+            sha256="f" * 64,
+            size_bytes=512,
+            page_count=1,
+            title="Without URL",
+            filename="no_url.pdf",
+            first_page_text="No repository link here.",
+            full_text="No repository link here.",
+            tables=(),
+        )
+
+    recon_none = _TextScanningRecon()
+    extractor_none = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=recon_none,
+        llm_client=llm,
+        pdf_inspector=_inspector_no_url,
+    )
+    res_none = extractor_none.extract_pdf(PDF_DIR / "no_repo.pdf")
+    assert res_none.repo is None
+    assert res_none.skipped[0].reason_code == ReasonCode.NO_REPO
+    assert "link annotations unreadable on page 1" in res_none.skipped[0].hint
+    assert "link annotations unreadable on page 1" in extractor_none.last_trace_notes

@@ -396,6 +396,10 @@ describe("ClaimsReviewPage", () => {
               hint: "Table 2 (page 3): 2 numeric cells; not checked, no public repo. e.g. Base | F1: 72.5",
               reason_code: "NO_REPO",
             },
+            {
+              hint: "2 other table(s) had no numeric cells.",
+              reason_code: "NO_REPO",
+            },
           ],
           extraction_trace: { model: "none", prompt_hash: "", tokens: 0, cost: 0 },
         }),
@@ -408,6 +412,7 @@ describe("ClaimsReviewPage", () => {
         "2 tables found; values listed below, not checked because no repo is linked",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText(/2 other tables had no numeric cells\./i)).toBeInTheDocument();
     expect(
       screen.getByText(/Table 1 <script>alert\(1\)<\/script> \(page 2\)/i),
     ).toBeInTheDocument();

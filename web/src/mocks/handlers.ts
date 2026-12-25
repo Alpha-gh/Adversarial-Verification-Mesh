@@ -449,6 +449,42 @@ export const handlers = [
     const verdictsFile = getStoryVerdicts(story);
     const url = new URL(request.url);
     const format = url.searchParams.get("format") ?? "md";
+    if (format === "html") {
+      const esc = (raw: string) =>
+        raw
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      const items = verdictsFile.verdicts
+        .map((v) => {
+          const metrics = [
+            v.reported !== null ? `reported ${v.reported}` : "",
+            v.measured_agg !== null ? `measured ${v.measured_agg}` : "",
+            v.delta !== null ? `delta ${v.delta}` : "",
+          ]
+            .filter(Boolean)
+            .join(" | ");
+          return `<li><strong>${esc(v.claim_id)}</strong>: ${esc(v.verdict)} (${esc(v.reason_code)})${metrics ? ` | ${esc(metrics)}` : ""}</li>`;
+        })
+        .join("\n");
+      const htmlDoc = [
+        "<!doctype html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        `<title>Reproducibility Diff - ${esc(jobId)}</title></head>`,
+        "<body>",
+        `<h1>Reproducibility Diff &mdash; ${esc(jobId)}</h1>`,
+        `<p>Schema: v${esc(verdictsFile.schema_version)}</p>`,
+        `<ul>${items}</ul>`,
+        "</body></html>",
+      ].join("\n");
+      return new HttpResponse(htmlDoc, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+        },
+      });
+    }
     const lines = [
       `# Reproducibility Diff — ${jobId}`,
       "",
@@ -465,7 +501,7 @@ export const handlers = [
     return new HttpResponse(lines.join("\n"), {
       status: 200,
       headers: {
-        "Content-Type": format === "html" ? "text/plain; charset=utf-8" : "text/markdown; charset=utf-8",
+        "Content-Type": "text/markdown; charset=utf-8",
       },
     });
   }),

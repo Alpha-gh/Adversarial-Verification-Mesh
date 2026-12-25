@@ -205,3 +205,188 @@ def test_reporter_renders_unmeasured_peak_memory_as_not_recorded() -> None:
     rendered = reporter.render(claims_file, updated_vf)
     assert "peak_mem=not recorded" in rendered["report.md"]
     assert "peak_mem=0.0MB" not in rendered["report.md"]
+
+
+def test_unmeasured_claims_omit_na_pairs_and_keep_measured_for_match_and_mismatch() -> None:
+    claims_file, verdicts_file = _load_fixtures()
+    by_kind = {v.verdict: v for v in verdicts_file.verdicts}
+    reporter = MeshReporter()
+
+    # MATCH and MISMATCH keep the full Reported vs Measured vs Delta line.
+    match_out = reporter.render(
+        claims_file,
+        verdicts_file.model_copy(
+            update={"verdicts": [by_kind[VerdictKind.MATCH_WITHIN_TOLERANCE]]}
+        ),
+    )
+    assert "**Reported vs Measured vs Delta**:" in match_out["report.md"]
+    assert "<strong>Reported vs Measured vs Delta:</strong>" in match_out["report.html"]
+
+    mismatch_out = reporter.render(
+        claims_file, verdicts_file.model_copy(update={"verdicts": [by_kind[VerdictKind.MISMATCH]]})
+    )
+    assert "**Reported vs Measured vs Delta**:" in mismatch_out["report.md"]
+    assert "<strong>Reported vs Measured vs Delta:</strong>" in mismatch_out["report.html"]
+
+    # Every BUILD_FAILED and UNVERIFIABLE_* reason code uses "Reported: ... Not measured: ...".
+    reason_cases: list[tuple[VerdictKind, ReasonCode, str]] = [
+        (VerdictKind.BUILD_FAILED, ReasonCode.IMPORT_ERROR, "the run did not complete"),
+        (VerdictKind.BUILD_FAILED, ReasonCode.DEP_INSTALL_FAILED, "dependency installation failed"),
+        (VerdictKind.BUILD_FAILED, ReasonCode.MISSING_FLAG, "the command flag was not recognized"),
+        (
+            VerdictKind.BUILD_FAILED,
+            ReasonCode.ENTRYPOINT_NOT_FOUND,
+            "the entry script was not found",
+        ),
+        (VerdictKind.BUILD_FAILED, ReasonCode.RUNTIME_ERROR, "the run exited with an error"),
+        (
+            VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+            ReasonCode.TIMEOUT,
+            "the run exceeded the time limit",
+        ),
+        (
+            VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+            ReasonCode.NO_REPO,
+            "no public repository was linked",
+        ),
+        (
+            VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+            ReasonCode.PRIVATE_DATA,
+            "required data or checkpoint was unavailable",
+        ),
+        (VerdictKind.UNVERIFIABLE_NO_ARTIFACTS, ReasonCode.GPU_REQUIRED, "a GPU was required"),
+        (
+            VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+            ReasonCode.OOM,
+            "the run exceeded the memory limit",
+        ),
+        (
+            VerdictKind.UNVERIFIABLE_NO_ARTIFACTS,
+            ReasonCode.METRIC_NOT_FOUND,
+            "the metric was not found in output",
+        ),
+    ]
+    for kind, reason, expected_phrase in reason_cases:
+        base = by_kind[kind]
+        verdict = base.model_copy(
+            update={
+                "reason_code": reason,
+                "reported": 0.81,
+                "measured_agg": None,
+                "delta": None,
+                "measured_runs": [],
+            }
+        )
+        out = reporter.render(claims_file, verdicts_file.model_copy(update={"verdicts": [verdict]}))
+        for fmt in ("report.md", "report.html"):
+            assert "measured `n/a`" not in out[fmt]
+            assert "delta `n/a`" not in out[fmt]
+            assert "measured <code>n/a</code>" not in out[fmt]
+            assert "delta <code>n/a</code>" not in out[fmt]
+            assert "Reported vs Measured vs Delta" not in out[fmt]
+            assert expected_phrase in out[fmt]
+            assert reason.value in out[fmt]
+        assert (
+            f"- Reported: 0.8100 (fraction). Not measured: {expected_phrase} ({reason.value})."
+            in out["report.md"]
+        )
+        assert find_banned_words(out["report.md"]) == []
+        assert find_banned_words(out["report.html"]) == []
+
+    # When measured exists without delta on an unmeasured verdict, print only Measured.
+    partial_verdict = by_kind[VerdictKind.BUILD_FAILED].model_copy(
+        update={"measured_agg": 0.5, "delta": None}
+    )
+    partial_out = reporter.render(
+        claims_file, verdicts_file.model_copy(update={"verdicts": [partial_verdict]})
+    )
+    assert "Measured: 0.5000 (fraction)." in partial_out["report.md"]
+    assert "Delta:" not in partial_out["report.md"]
+
+
+def test_header_uses_paper_title_and_keeps_id_in_source() -> None:
+    from mesh.reporter import inject_source_header
+
+    claims_file, verdicts_file = _load_fixtures()
+    reporter = MeshReporter()
+
+    rendered = reporter.render(claims_file, verdicts_file)
+    rendered = inject_source_header(
+        rendered,
+        "Source: arXiv URL https://arxiv.org/abs/2401.01234v2, identified as arXiv 2401.01234v2",
+    )
+    assert f"- **Paper**: {claims_file.paper.title}\n- **Source**: " in rendered["report.md"]
+    assert "arXiv 2401.01234v2" in rendered["report.md"]
+    assert (
+        f'<p class="meta"><strong>Paper:</strong> {claims_file.paper.title}</p>'
+        in (rendered["report.html"])
+    )
+    assert "arXiv 2401.01234v2" in rendered["report.html"]
+
+    # Blank title falls back to arXiv:<id>.
+    blank_claims = claims_file.model_copy(
+        update={"paper": claims_file.paper.model_copy(update={"title": "   "})}
+    )
+    blank_rendered = reporter.render(blank_claims, verdicts_file)
+    assert "- **Paper**: arXiv:2401.01234v2" in blank_rendered["report.md"]
+    assert (
+        '<p class="meta"><strong>Paper:</strong> arXiv:2401.01234v2</p>'
+        in (blank_rendered["report.html"])
+    )
+
+
+def test_shared_hypotheses_grouped_once_for_three_failed_claims() -> None:
+    claims_file, verdicts_file = _load_fixtures()
+    base_failed = next(v for v in verdicts_file.verdicts if v.verdict == VerdictKind.BUILD_FAILED)
+    failed_claims = [
+        base_failed.model_copy(
+            update={
+                "claim_id": f"arxiv:1902.07153#tab1.r{i}.c1",
+                "reported": val,
+                "measured_agg": None,
+                "delta": None,
+            }
+        )
+        for i, val in enumerate((0.81, 0.719, 0.789), start=1)
+    ]
+    out = MeshReporter().render(
+        claims_file, verdicts_file.model_copy(update={"verdicts": failed_claims})
+    )
+    shared_text = (
+        "An undeclared dependency or optional package extra may be missing from the "
+        "repository's dependency specification."
+    )
+    import html
+
+    for fmt in ("report.md", "report.html"):
+        text = out[fmt]
+        comparable = html.unescape(text) if fmt == "report.html" else text
+        assert "Likely causes (apply to all failed claims above)" in text
+        assert "Likely-Cause Hypotheses" not in text
+        assert comparable.count(shared_text) == 1
+        assert "measured `n/a`" not in text
+        assert "delta `n/a`" not in text
+        assert find_banned_words(text) == []
+
+    # Mixed subset: 2 IMPORT_ERROR + 1 TIMEOUT -> shared rule hoisted, TIMEOUT kept inline.
+    base_unv = next(
+        v for v in verdicts_file.verdicts if v.verdict == VerdictKind.UNVERIFIABLE_NO_ARTIFACTS
+    )
+    timeout_claim = base_unv.model_copy(
+        update={
+            "claim_id": "arxiv:1902.07153#tab1.r4.c1",
+            "reason_code": ReasonCode.TIMEOUT,
+            "reported": 0.65,
+            "measured_agg": None,
+            "delta": None,
+        }
+    )
+    mixed_out = MeshReporter().render(
+        claims_file,
+        verdicts_file.model_copy(update={"verdicts": [*failed_claims[:2], timeout_claim]}),
+    )
+    assert "### Shared likely causes (apply to multiple claims above)" in mixed_out["report.md"]
+    assert mixed_out["report.md"].count(shared_text) == 1
+    assert "#### Likely-Cause Hypotheses" in mixed_out["report.md"]
+    assert mixed_out["report.md"].count("#### Likely-Cause Hypotheses") == 1
+    assert "unverifiable_timeout" in mixed_out["report.md"]

@@ -21,6 +21,14 @@
   </style>
 </head>
 <body>
+{% set no_code_run = (not repo) and summary.MATCH_WITHIN_TOLERANCE == 0 and summary.MISMATCH == 0 and summary.BUILD_FAILED == 0 and summary.UNVERIFIABLE_NO_ARTIFACTS > 0 %}
+  {% if no_code_run %}
+  <h1>Reproducibility report: no code was run</h1>
+  <p class="meta"><strong>Paper:</strong> {{ paper.title }}{% if paper.arxiv_id %} (arXiv:{{ paper.arxiv_id }}){% endif %}</p>
+  <p class="meta"><strong>Repository:</strong> none provided</p>
+  <div class="summary"><strong>Verdict summary:</strong> 0 match, 0 mismatch, 0 build failed, {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} not verifiable (skipped, not a penalty)</div>
+  <p class="meta"><strong>Next step:</strong> Provide the public repository link and re-run to check these values.</p>
+  {% else %}
   <h1>Reproducibility Diff: {{ paper.title }}</h1>
   <p class="meta"><strong>Paper:</strong> arXiv:{{ paper.arxiv_id }}</p>
   {% if repo %}
@@ -35,6 +43,7 @@
     {{ summary.BUILD_FAILED }} build failed,
     {{ summary.UNVERIFIABLE_NO_ARTIFACTS }} unverifiable (skipped, not a penalty)
   </div>
+  {% endif %}
 
   <h2>Claims &amp; Verdicts</h2>
   {% for item in entries %}

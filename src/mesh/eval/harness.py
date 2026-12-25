@@ -88,6 +88,19 @@ class EvalReport:
             lines.append("")
 
         m = self.metrics
+        if m.mean_cost_usd == "n/a":
+            cost_value = "cost not configured"
+            if m.mean_tokens_used != "n/a":
+                cost_detail = (
+                    f"tokens used: {m.total_tokens_used} total "
+                    f"({_fmt_ratio(m.mean_tokens_used)} mean / claim)"
+                )
+            else:
+                cost_detail = "tokens not recorded"
+        else:
+            cost_value = _fmt_ratio(m.mean_cost_usd)
+            cost_detail = "averaged over reported costs"
+
         lines.extend(
             [
                 f"- **Mode**: `{self.mode}`",
@@ -110,10 +123,7 @@ class EvalReport:
                     f"| Build Recovery Rate | {_fmt_ratio(m.build_recovery_rate, as_percent=True)} "
                     f"| {m.counts['clean_executed']}/{m.counts['attempted_total']} |"
                 ),
-                (
-                    f"| Mean Cost / Claim (USD) | {_fmt_ratio(m.mean_cost_usd)} "
-                    f"| averaged over reported costs |"
-                ),
+                f"| Mean Cost / Claim (USD) | {cost_value} | {cost_detail} |",
                 (
                     f"| Mean Runtime / Claim (s) | {_fmt_ratio(m.mean_wall_s)} "
                     f"| averaged over reported wall times |"
@@ -152,13 +162,14 @@ class EvalReport:
                 "",
                 (
                     "| Case | Category | Expected | Actual | Reason Match "
-                    "| Infra Failed | Wall (s) | Cost (USD) |"
+                    "| Infra Failed | Wall (s) | Tokens | Cost (USD) |"
                 ),
-                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for case in self.cases:
             wall_s = f"{case.wall_s:.2f}" if case.wall_s is not None else "n/a"
+            tokens = str(case.tokens_used) if case.tokens_used is not None else "n/a"
             cost = f"{case.cost_usd:.4f}" if case.cost_usd is not None else "n/a"
             actual = (
                 f"{case.actual_verdict} ({case.actual_reason_code})"
@@ -168,7 +179,7 @@ class EvalReport:
             lines.append(
                 f"| {case.case_id} | {case.category} | "
                 f"{case.expected_verdict} ({case.expected_reason_code}) | {actual} | "
-                f"{case.reason_match} | {case.infra_failed} | {wall_s} | {cost} |"
+                f"{case.reason_match} | {case.infra_failed} | {wall_s} | {tokens} | {cost} |"
             )
 
         return "\n".join(lines).rstrip() + "\n"
@@ -197,6 +208,7 @@ def run_evaluation(
     runs_dir: Path | None = None,
     extracted_claims: list[Claim] | None = None,
     gold_claims: list[Claim] | None = None,
+    tokens_by_case: dict[str, int] | None = None,
 ) -> EvalReport:
     """Execute BenchmarkCases and compute evaluation metrics and reports."""
     cases = load_benchmark_cases(cases_dir, limit=limit)
@@ -238,8 +250,9 @@ def run_evaluation(
                     if verdict.runs
                     else time.monotonic() - started
                 )
-                cost_usd = 0.0
+                cost_usd = None
 
+            tokens_used = tokens_by_case.get(case.case_id) if tokens_by_case is not None else None
             results.append(
                 CaseResult(
                     case_id=case.case_id,
@@ -253,6 +266,7 @@ def run_evaluation(
                     infra_failed=False,
                     wall_s=wall_s,
                     cost_usd=cost_usd,
+                    tokens_used=tokens_used,
                 )
             )
         except Exception as exc:
@@ -269,6 +283,7 @@ def run_evaluation(
                     infra_failed=True,
                     wall_s=None,
                     cost_usd=None,
+                    tokens_used=None,
                     detail=str(exc),
                 )
             )

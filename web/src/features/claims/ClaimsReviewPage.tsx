@@ -120,6 +120,23 @@ export function ClaimsReviewPage() {
   const isApproved = Boolean(job?.approved);
   const isCancelled = Boolean(job?.cancelled);
   const hasNoRepo = claimsFile !== undefined && claimsFile.repo === null;
+  const noRepoTableCount = (() => {
+    if (!hasNoRepo) {
+      return 0;
+    }
+    let count = 0;
+    for (const item of skipped) {
+      if (item.hint.includes("numeric cells; not checked, no public repo")) {
+        count += 1;
+      } else {
+        const omittedMatch = item.hint.match(/^(\d+)\s+additional table\(s\) omitted/i);
+        if (omittedMatch) {
+          count += Number(omittedMatch[1]);
+        }
+      }
+    }
+    return count;
+  })();
 
   // Hydrate previously approved selection on reload.
   useEffect(() => {
@@ -241,7 +258,11 @@ export function ClaimsReviewPage() {
           ) : claims.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <p className="text-sm font-medium text-[var(--ink-primary)]">
-                No runnable claims extracted
+                {hasNoRepo
+                  ? noRepoTableCount > 0
+                    ? `${noRepoTableCount} ${noRepoTableCount === 1 ? "table" : "tables"} found; values listed below, not checked because no repo is linked`
+                    : "No result tables found in this paper"
+                  : "No runnable claims extracted"}
               </p>
               <p className="mt-1 text-xs text-[var(--ink-secondary)]">
                 {hasNoRepo
@@ -583,7 +604,9 @@ export function ClaimsReviewPage() {
             </span>
           </div>
           <p className="text-xs text-[var(--ink-secondary)]">
-            Commands run in an isolated container with no network during the run.
+            {hasNoRepo && claims.length === 0
+              ? "Approve is disabled because no public GitHub repository is linked."
+              : "Commands run in an isolated container with no network during the run."}
           </p>
           {approvalError && (
             <p role="alert" className="text-xs font-medium text-[var(--verdict-mismatch-fg)]">

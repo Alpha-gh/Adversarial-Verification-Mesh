@@ -55,6 +55,98 @@ from mesh.llm.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
 
+_MAX_NO_REPO_TABLE_SKIPPED = 20
+_MAX_SKIPPED_HINT_CHARS = 300
+_MAX_NO_REPO_SAMPLE_CELLS = 3
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+def _clean_hint_fragment(raw: str) -> str:
+    cleaned = _CTRL_CHARS_RE.sub(" ", raw)
+    return " ".join(cleaned.split())
+
+
+def _truncate_skipped_hint(text: str, *, max_chars: int = _MAX_SKIPPED_HINT_CHARS) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 3].rstrip() + "..."
+
+
+def _build_no_repo_skipped_items(
+    tables: Sequence[ParsedTable],
+    repo_detail: str | None,
+) -> list[SkippedItem]:
+    """Build bounded NO_REPO SkippedItem entries describing parsed tables without LLM calls."""
+    repo_hint = _clean_hint_fragment(
+        repo_detail or "No public GitHub repository link found in PDF."
+    )
+    items: list[SkippedItem] = [
+        SkippedItem(
+            hint=_truncate_skipped_hint(repo_hint),
+            reason_code=ReasonCode.NO_REPO,
+        )
+    ]
+
+    if not tables:
+        items.append(
+            SkippedItem(
+                hint="No parseable tables found in paper.",
+                reason_code=ReasonCode.NO_REPO,
+            )
+        )
+        return items
+
+    for idx, table in enumerate(tables[:_MAX_NO_REPO_TABLE_SKIPPED], start=1):
+        heading = (
+            _clean_hint_fragment(table.caption or "")
+            or _clean_hint_fragment(table.label or "")
+            or f"Table {idx}"
+        )
+        page_text = f"page {table.page}" if table.page is not None else "page ?"
+        col_headers = table.column_headers[-1] if table.column_headers else []
+
+        numeric_count = 0
+        samples: list[str] = []
+        for row_idx, row in enumerate(table.rows):
+            if row_idx < table.header_row_count:
+                continue
+            row_label_raw = row[0].text if row else ""
+            row_label = _clean_hint_fragment(row_label_raw) or f"row {row_idx}"
+            for col_idx, cell in enumerate(row):
+                if cell.is_header or cell.value is None:
+                    continue
+                numeric_count += 1
+                if len(samples) < _MAX_NO_REPO_SAMPLE_CELLS:
+                    col_raw = col_headers[col_idx] if col_idx < len(col_headers) else ""
+                    col_label = _clean_hint_fragment(col_raw) or f"col {col_idx}"
+                    val_label = _clean_hint_fragment(cell.text) or str(cell.value)
+                    samples.append(f"{row_label} | {col_label}: {val_label}")
+
+        base = (
+            f"{heading} ({page_text}): {numeric_count} numeric cells; not checked, no public repo."
+        )
+        hint = f"{base} e.g. {'; '.join(samples)}" if samples else base
+        items.append(
+            SkippedItem(
+                hint=_truncate_skipped_hint(hint),
+                reason_code=ReasonCode.NO_REPO,
+            )
+        )
+
+    omitted = len(tables) - _MAX_NO_REPO_TABLE_SKIPPED
+    if omitted > 0:
+        items.append(
+            SkippedItem(
+                hint=(
+                    f"{omitted} additional table(s) omitted "
+                    f"(showing first {_MAX_NO_REPO_TABLE_SKIPPED})."
+                ),
+                reason_code=ReasonCode.NO_REPO,
+            )
+        )
+    return items
+
+
 _ABSTRACT_RE = re.compile(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", re.DOTALL)
 _FOOTNOTE_RE = re.compile(r"\\footnote\{([^{}]*)\}")
 
@@ -619,12 +711,7 @@ class ArxivClaimExtractor:
                 paper=paper_info,
                 repo=None,
                 claims=[],
-                skipped=[
-                    SkippedItem(
-                        hint=recon.detail or "No public GitHub repository link found in PDF.",
-                        reason_code=ReasonCode.NO_REPO,
-                    )
-                ],
+                skipped=_build_no_repo_skipped_items(inspected.tables, recon.detail),
                 extraction_trace=self._trace_from_usage(),
             )
 

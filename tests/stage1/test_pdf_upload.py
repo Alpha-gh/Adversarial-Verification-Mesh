@@ -533,3 +533,205 @@ def test_cache_deletion_removes_only_matching_source_hash(
     remaining = list(cache_dir.rglob("*.json"))
     assert len(remaining) == 1
     assert hash_b in remaining[0].read_text(encoding="utf-8")
+
+
+def _make_sample_table(
+    idx: int,
+    *,
+    caption: str | None = None,
+    page: int = 1,
+    row_label: str = "Ours",
+    col_label: str = "Acc",
+    cell_text: str = "81.0",
+    value: float | None = 81.0,
+) -> Any:
+    from mesh.ingest.models import CellProvenance, ParsedTable, TableCell
+
+    label = f"pdf_p{page}_t{idx}"
+    header_row = [
+        TableCell(
+            value=None,
+            std=None,
+            is_percent=False,
+            is_bold=False,
+            reported_resolution=None,
+            text="Model",
+            provenance=CellProvenance(label, 0, 0, "Model", "pdf", page),
+            is_header=True,
+        ),
+        TableCell(
+            value=None,
+            std=None,
+            is_percent=False,
+            is_bold=False,
+            reported_resolution=None,
+            text=col_label,
+            provenance=CellProvenance(label, 0, 1, col_label, "pdf", page),
+            is_header=True,
+        ),
+    ]
+    data_row = [
+        TableCell(
+            value=None,
+            std=None,
+            is_percent=False,
+            is_bold=False,
+            reported_resolution=None,
+            text=row_label,
+            provenance=CellProvenance(label, 1, 0, row_label, "pdf", page),
+        ),
+        TableCell(
+            value=value,
+            std=None,
+            is_percent=False,
+            is_bold=False,
+            reported_resolution=0.1 if value is not None else None,
+            text=cell_text,
+            provenance=CellProvenance(label, 1, 1, cell_text, "pdf", page),
+        ),
+    ]
+    return ParsedTable(
+        table_id=label,
+        label=label,
+        caption=caption,
+        column_headers=[["Model", col_label]],
+        row_headers=[row_label],
+        rows=[header_row, data_row],
+        source_kind="pdf",
+        confidence=0.5,
+        page=page,
+        source_file="paper.pdf",
+        header_row_count=1,
+    )
+
+
+def test_extract_pdf_no_repo_lists_tables_no_tables_cap_and_escapes_html(tmp_path: Path) -> None:
+    from mesh.ingest.pdf_guard import InspectedPdf
+    from mesh.orchestrator import JobState, MeshSettings, Orchestrator
+    from mesh.reporter import MeshReporter
+
+    no_repo_result = RepoReconResult(
+        status="NO_REPO",
+        reason_code="NO_REPO",
+        detail="No public GitHub repository link found in PDF text.",
+    )
+    llm = _ScriptedLLM({"proposals": []})
+
+    # 1) No repo + tables with XSS payload and very long caption (security test).
+    xss_caption = "Table 1: <script>alert(1)</script> " + ("X" * 400)
+    t_xss = _make_sample_table(
+        1,
+        caption=xss_caption,
+        page=2,
+        row_label="Method<script>alert(1)</script>",
+        col_label="Score",
+        cell_text="91.2",
+        value=91.2,
+    )
+    t_plain = _make_sample_table(2, caption=None, page=3, row_label="Base", col_label="F1")
+
+    def _inspector_with_tables(_path: Path, **_kwargs: Any) -> InspectedPdf:
+        return InspectedPdf(
+            sha256="a" * 64,
+            size_bytes=1234,
+            page_count=3,
+            title="No Repo Paper",
+            filename="no_repo.pdf",
+            first_page_text="No repo here.",
+            full_text="No repo here.",
+            tables=(t_xss, t_plain),
+        )
+
+    extractor_tables = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=_FakeRecon(no_repo_result),
+        llm_client=llm,
+        pdf_inspector=_inspector_with_tables,
+    )
+    res_tables = extractor_tables.extract_pdf(PDF_DIR / "no_repo.pdf")
+    assert res_tables.repo is None
+    assert res_tables.claims == []
+    assert len(llm.requests) == 0
+    assert len(res_tables.skipped) == 3  # 1 repo notice + 2 table items
+    assert all(item.reason_code == ReasonCode.NO_REPO for item in res_tables.skipped)
+    assert len(res_tables.skipped[1].hint) <= 300
+    assert res_tables.skipped[1].hint.endswith("...")
+    assert "<script>alert(1)</script>" in res_tables.skipped[1].hint
+    assert "pdf_p3_t2 (page 3): 1 numeric cells; not checked, no public repo." in (
+        res_tables.skipped[2].hint
+    )
+    assert "e.g. Base | F1: 81.0" in res_tables.skipped[2].hint
+
+    # Verify report.html autoescapes script tag & Orchestrator reaches REPORTED on claims=[]!
+    settings = MeshSettings(runs_dir=tmp_path / "runs", db_path=tmp_path / "runs" / "mesh.db")
+    orch = Orchestrator(settings, extractor=extractor_tables)
+    job, _ = orch.create_job_from_pdf(PDF_DIR / "no_repo.pdf", confirm_public=True)
+    job_dir = job.artifacts.root
+    job_dir.mkdir(parents=True, exist_ok=True)
+    orch.store.transition(job.job_id, JobState.EXTRACTING, detail="test")
+    job.artifacts.claims_path.write_text(
+        res_tables.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+    orch.store.transition(job.job_id, JobState.AWAITING_APPROVAL, detail="test")
+    orch.approve_job(job.job_id, approved_by="test")
+    verdicts_file = orch.run_job(job.job_id, execute=True)
+    assert len(verdicts_file.verdicts) == 3
+    assert all(v.reason_code == ReasonCode.NO_REPO for v in verdicts_file.verdicts)
+    orch.report_job(job.job_id)
+    assert orch.store.require_job(job.job_id).job_state == JobState.REPORTED
+
+    rendered = MeshReporter().render(res_tables, verdicts_file)
+    assert "<script>alert(1)</script>" not in rendered["report.html"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered["report.html"]
+
+    # 2) No repo + empty tables -> repo notice + "No parseable tables found in paper."
+    def _inspector_empty(_path: Path, **_kwargs: Any) -> InspectedPdf:
+        return InspectedPdf(
+            sha256="b" * 64,
+            size_bytes=512,
+            page_count=1,
+            title="Empty Paper",
+            filename="empty.pdf",
+            first_page_text="Text only.",
+            full_text="Text only.",
+            tables=(),
+        )
+
+    extractor_empty = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=_FakeRecon(no_repo_result),
+        llm_client=llm,
+        pdf_inspector=_inspector_empty,
+    )
+    res_empty = extractor_empty.extract_pdf(PDF_DIR / "no_repo.pdf")
+    assert res_empty.claims == []
+    assert len(res_empty.skipped) == 2
+    assert res_empty.skipped[1].hint == "No parseable tables found in paper."
+    assert res_empty.skipped[1].reason_code == ReasonCode.NO_REPO
+    assert len(llm.requests) == 0
+
+    # 3) No repo + 23 tables -> capped at 20 table items + final omission item.
+    many_tables = tuple(_make_sample_table(i, caption=f"Table {i}", page=1) for i in range(1, 24))
+
+    def _inspector_many(_path: Path, **_kwargs: Any) -> InspectedPdf:
+        return InspectedPdf(
+            sha256="c" * 64,
+            size_bytes=2048,
+            page_count=5,
+            title="Many Tables",
+            filename="many.pdf",
+            first_page_text="Many tables.",
+            full_text="Many tables.",
+            tables=many_tables,
+        )
+
+    extractor_many = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=_FakeRecon(no_repo_result),
+        llm_client=llm,
+        pdf_inspector=_inspector_many,
+    )
+    res_many = extractor_many.extract_pdf(PDF_DIR / "no_repo.pdf")
+    assert len(res_many.skipped) == 22  # 1 repo + 20 tables + 1 omission notice
+    assert res_many.skipped[-1].hint == "3 additional table(s) omitted (showing first 20)."
+    assert len(llm.requests) == 0

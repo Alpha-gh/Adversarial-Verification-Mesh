@@ -106,8 +106,15 @@ def _parse_with_timeout(
     except FuturesTimeoutError as exc:
         msg = f"PDF parsing exceeded time limit of {timeout_s}s."
         raise PdfParseTimeoutError(msg) from exc
+    except PdfIntakeError:
+        raise
     except (PdfReadError, OSError, ValueError) as exc:
         msg = f"Uploaded file is not a valid readable PDF: {exc}"
+        raise InvalidPdfError(msg) from exc
+    except Exception as exc:
+        if isinstance(exc, MemoryError):
+            raise
+        msg = f"Uploaded file is not a valid readable PDF ({type(exc).__name__}): {exc}"
         raise InvalidPdfError(msg) from exc
     finally:
         executor.shutdown(wait=False, cancel_futures=True)

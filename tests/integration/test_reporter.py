@@ -191,3 +191,17 @@ def test_pdf_and_url_jobs_render_identical_claim_sections(tmp_path: Path) -> Non
     assert extract_claim_sections(pdf_md) == extract_claim_sections(url_md)
     assert find_banned_words(pdf_md) == []
     assert find_banned_words(url_md) == []
+
+
+def test_reporter_renders_unmeasured_peak_memory_as_not_recorded() -> None:
+    claims_file, verdicts_file = _load_fixtures()
+    target = verdicts_file.verdicts[0]
+    assert target.runs
+    zero_mem_run = target.runs[0].model_copy(update={"peak_mem_mb": 0.0})
+    updated_verdict = target.model_copy(update={"runs": [zero_mem_run]})
+    updated_vf = verdicts_file.model_copy(update={"verdicts": [updated_verdict]})
+
+    reporter = MeshReporter()
+    rendered = reporter.render(claims_file, updated_vf)
+    assert "peak_mem=not recorded" in rendered["report.md"]
+    assert "peak_mem=0.0MB" not in rendered["report.md"]

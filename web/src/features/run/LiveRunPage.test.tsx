@@ -197,7 +197,7 @@ describe("LiveRunPage real sandbox event shape", () => {
       await screen.findByText("[phase_a] cache hit abc123; skipped proxy install/prefetch"),
     ).toBeInTheDocument();
     expect(screen.getByText("12:00:02")).toBeInTheDocument();
-    expect(screen.getByText(/Phase A · install \(network: none\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Phase A · cached \(network: none\)/i)).toBeInTheDocument();
     expect(screen.getByTestId("claim-started-argv")).toHaveTextContent(
       "$ python citation.py --tuned",
     );

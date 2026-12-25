@@ -58,9 +58,10 @@ def _format_log_excerpt(verdict: Verdict) -> str:
     parts: list[str] = []
     if verdict.runs:
         first = verdict.runs[0]
+        peak_mem_text = f"{first.peak_mem_mb:.1f}MB" if first.peak_mem_mb > 0.0 else "not recorded"
         parts.append(
             f"exit={first.exit_code}, wall={first.wall_s:.1f}s, "
-            f"peak_mem={first.peak_mem_mb:.1f}MB, log={first.log_uri}"
+            f"peak_mem={peak_mem_text}, log={first.log_uri}"
         )
     if verdict.traceback:
         first_line = verdict.traceback.strip().splitlines()[0]

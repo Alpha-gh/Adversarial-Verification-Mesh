@@ -331,61 +331,76 @@ export function JobFrame() {
             </ol>
 
             {/* Budget meters */}
-            <div className="grid gap-3 border-t border-[var(--border-hairline)] pt-3.5 lg:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--ink-secondary)]">LLM tokens</span>
-                  <span className="font-mono-tabular text-[var(--ink-primary)]">
-                    {job.budget.llm_tokens_used.toLocaleString()} /{" "}
-                    {job.budget.llm_tokens_cap.toLocaleString()}
-                  </span>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label="LLM token budget used"
-                  aria-valuemin={0}
-                  aria-valuemax={job.budget.llm_tokens_cap}
-                  aria-valuenow={job.budget.llm_tokens_used}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
-                >
-                  <div
-                    className="h-full bg-[var(--accent)]"
-                    style={{ width: `${Math.max(job.budget.llm_tokens_used > 0 ? 2 : 0, tokenPct)}%` }}
-                  />
-                </div>
-              </div>
+            {(() => {
+              const extractionFinished = job.state !== "QUEUED" && job.state !== "EXTRACTING";
+              const tokensUnrecorded = extractionFinished && job.budget.llm_tokens_used === 0;
+              const costUnrecorded = extractionFinished && job.budget.llm_cost_usd === 0;
+              return (
+                <div className="grid gap-3 border-t border-[var(--border-hairline)] pt-3.5 lg:grid-cols-3">
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--ink-secondary)]">LLM tokens</span>
+                      <span className="font-mono-tabular text-[var(--ink-primary)]">
+                        {tokensUnrecorded
+                          ? `not recorded (limit ${job.budget.llm_tokens_cap.toLocaleString()})`
+                          : `${job.budget.llm_tokens_used.toLocaleString()} / ${job.budget.llm_tokens_cap.toLocaleString()}`}
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label="LLM token budget used"
+                      aria-valuemin={0}
+                      aria-valuemax={job.budget.llm_tokens_cap}
+                      aria-valuenow={job.budget.llm_tokens_used}
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+                    >
+                      <div
+                        className="h-full bg-[var(--accent)]"
+                        style={{
+                          width: `${tokensUnrecorded ? 0 : Math.max(job.budget.llm_tokens_used > 0 ? 2 : 0, tokenPct)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--ink-secondary)]">LLM cost</span>
-                  <span className="font-mono-tabular text-[var(--ink-primary)]">
-                    ${job.budget.llm_cost_usd.toFixed(2)} / ${job.budget.llm_cost_cap_usd.toFixed(2)}
-                  </span>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label="LLM cost budget used"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={costPct}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
-                >
-                  <div className="h-full bg-[var(--accent)]" style={{ width: `${costPct}%` }} />
-                </div>
-              </div>
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--ink-secondary)]">LLM cost</span>
+                      <span className="font-mono-tabular text-[var(--ink-primary)]">
+                        {costUnrecorded
+                          ? "not recorded (no model price configured)"
+                          : `$${job.budget.llm_cost_usd.toFixed(2)} / $${job.budget.llm_cost_cap_usd.toFixed(2)}`}
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label="LLM cost budget used"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={costPct}
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+                    >
+                      <div
+                        className="h-full bg-[var(--accent)]"
+                        style={{ width: `${costUnrecorded ? 0 : costPct}%` }}
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--ink-secondary)]">Wall-time cap</span>
-                  <span className="font-mono-tabular text-[var(--ink-primary)]">
-                    {job.budget.wall_time_cap_s} s / claim
-                  </span>
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--ink-secondary)]">Wall-time cap</span>
+                      <span className="font-mono-tabular text-[var(--ink-primary)]">
+                        {job.budget.wall_time_cap_s} s / claim
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--ink-secondary)]">
+                      Phase B runs completely offline.
+                    </p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-[var(--ink-secondary)]">
-                  Phase B runs completely offline.
-                </p>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Sub-route tabs */}
             <nav

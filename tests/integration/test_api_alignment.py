@@ -361,3 +361,34 @@ def test_validation_error_uses_code_detail_envelope(tmp_path: Path) -> None:
     payload = resp.json()
     assert set(payload.keys()) == {"code", "detail"}
     assert payload["code"] == "VALIDATION_ERROR"
+
+
+def test_unexpected_exception_returns_structured_500_and_non_job_keyerror_is_500(
+    tmp_path: Path,
+) -> None:
+    from mesh.api.errors import map_exception_to_api_error
+
+    mapped_key = map_exception_to_api_error(KeyError("/MediaBox"))
+    assert mapped_key.code == "INTERNAL_ERROR"
+    assert mapped_key.status_code == 500
+
+    class MissingDependencyError(RuntimeError):
+        pass
+
+    mapped_dep = map_exception_to_api_error(MissingDependencyError("pdfplumber missing"))
+    assert mapped_dep.code == "MISSING_DEPENDENCY"
+    assert mapped_dep.status_code == 503
+
+    app, _ = _make_client(tmp_path)
+
+    @app.app.get("/api/_boom")
+    def _boom() -> dict[str, str]:
+        raise ZeroDivisionError("boom")
+
+    client = TestClient(app.app, raise_server_exceptions=False)
+    resp = client.get("/api/_boom")
+    assert resp.status_code == 500
+    assert resp.json() == {
+        "code": "INTERNAL_ERROR",
+        "detail": "An unexpected server error occurred.",
+    }

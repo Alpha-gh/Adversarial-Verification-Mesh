@@ -20,7 +20,7 @@ from mesh.ingest.pdf_parser import MissingDependencyError
 PDF_MAGIC_BYTES = b"%PDF"
 DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024
 DEFAULT_MAX_PDF_PAGES = 200
-DEFAULT_PARSE_TIMEOUT_S = 15.0
+DEFAULT_PARSE_TIMEOUT_S = 60.0
 DEFAULT_MAX_MEMORY_MB = 512
 DEFAULT_MIN_TEXT_CHARS = 1
 MAX_TITLE_LENGTH = 200
@@ -416,7 +416,10 @@ def inspect_pdf(
     except subprocess.TimeoutExpired as exc:
         proc.kill()
         proc.communicate()
-        msg = f"PDF parsing exceeded time limit of {cfg.parse_timeout_s}s."
+        msg = (
+            f"PDF took too long to parse "
+            f"(exceeded the {cfg.parse_timeout_s:.1f}s parse time limit)."
+        )
         raise PdfParseTimeoutError(msg) from exc
     finally:
         _close_windows_handle(job_handle)

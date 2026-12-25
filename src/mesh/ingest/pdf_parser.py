@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import itertools
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,10 @@ from mesh.ingest.models import (
 )
 
 _CAPTION_LINE_RE = re.compile(r"^\s*(Table\s*\d+[:.\s].*)$", re.IGNORECASE)
+_TABLE_CAPTION_ANY_RE = re.compile(r"\btable\s*\d+[:.\s]", re.IGNORECASE)
+_NUMERIC_TOKEN_RE = re.compile(r"(?<![A-Za-z])[-+]?\d+(?:\.\d+)?%?")
+_TABULAR_MIN_NUMERIC_TOKENS_PER_LINE = 2
+_TABULAR_MIN_NUMERIC_LINES = 2
 _BOOKTABS_RULE_MIN_WIDTH = 80.0
 _BOOKTABS_RULE_MAX_THICKNESS = 1.5
 _BOOKTABS_X_ALIGN_TOL = 8.0
@@ -41,11 +46,34 @@ def _load_pdfplumber() -> Any:
         raise MissingDependencyError(msg) from exc
 
 
-def _extract_caption_for_page(page: Any, table_index: int) -> str | None:
-    try:
-        text = page.extract_text() or ""
-    except (AttributeError, ValueError, RuntimeError):
-        return None
+def _page_may_contain_table(page_text: str) -> bool:
+    """Return True if a page's text mentions a table caption or looks tabular."""
+    if not page_text:
+        return False
+    if _TABLE_CAPTION_ANY_RE.search(page_text) is not None:
+        return True
+    numeric_rows = 0
+    for line in page_text.splitlines():
+        if len(_NUMERIC_TOKEN_RE.findall(line)) >= _TABULAR_MIN_NUMERIC_TOKENS_PER_LINE:
+            numeric_rows += 1
+            if numeric_rows >= _TABULAR_MIN_NUMERIC_LINES:
+                return True
+    return False
+
+
+def _extract_caption_for_page(
+    page: Any,
+    table_index: int,
+    *,
+    page_text: str | None = None,
+) -> str | None:
+    if page_text is None:
+        try:
+            text = page.extract_text() or ""
+        except (AttributeError, ValueError, RuntimeError):
+            return None
+    else:
+        text = page_text
     matches = [
         line.strip() for line in text.splitlines() if _CAPTION_LINE_RE.match(line) is not None
     ]
@@ -479,13 +507,16 @@ def parse_pdf_tables(
     pdf_path: Path,
     *,
     confidence: float = PDF_DEFAULT_CONFIDENCE,
+    page_texts: Sequence[str] | None = None,
 ) -> list[ParsedTable]:
     """Extract tables from a PDF using ``pdfplumber`` and flag them lower confidence.
 
     Supports both full ruled grids and horizontal-rule (``booktabs``) tables with no
-    vertical column lines. Every returned table and cell has ``source_kind="pdf"``,
-    ``confidence=confidence`` (default ``0.5`` vs LaTeX ``1.0``), and 1-indexed ``page``
-    provenance.
+    vertical column lines. Table detection runs only on pages whose text contains a
+    table caption (e.g. ``Table 1``) or looks tabular (multiple lines with numeric
+    columns), avoiding expensive vector-graphics scans on prose/figure pages. Every
+    returned table and cell has ``source_kind="pdf"``, ``confidence=confidence``
+    (default ``0.5`` vs LaTeX ``1.0``), and 1-indexed ``page`` provenance.
     """
     pdfplumber = _load_pdfplumber()
     path = Path(pdf_path)
@@ -497,6 +528,17 @@ def parse_pdf_tables(
 
     with pdfplumber.open(str(path)) as pdf:
         for page_idx, page in enumerate(pdf.pages, start=1):
+            if page_texts is not None and page_idx - 1 < len(page_texts):
+                candidate_text = page_texts[page_idx - 1]
+            else:
+                try:
+                    candidate_text = page.extract_text() or ""
+                except (AttributeError, ValueError, RuntimeError):
+                    candidate_text = ""
+
+            if not _page_may_contain_table(candidate_text):
+                continue
+
             found_tables = page.find_tables() if hasattr(page, "find_tables") else []
             raw_tables = page.extract_tables() or []
             page_table_idx = 0
@@ -507,7 +549,7 @@ def parse_pdf_tables(
                     continue
                 page_table_idx += 1
                 label = f"pdf_p{page_idx}_t{page_table_idx}"
-                caption = _extract_caption_for_page(page, tbl_idx)
+                caption = _extract_caption_for_page(page, tbl_idx, page_text=candidate_text)
                 table_obj = found_tables[tbl_idx] if tbl_idx < len(found_tables) else None
                 obj_bbox = getattr(table_obj, "bbox", None)
                 if obj_bbox is not None and len(obj_bbox) == 4:

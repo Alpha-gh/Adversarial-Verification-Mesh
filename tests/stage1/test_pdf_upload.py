@@ -241,7 +241,12 @@ def test_pdf_subprocess_has_clean_env_without_secrets(
 def test_pdf_subprocess_timeout_raises_clear_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from mesh.api.errors import map_exception_to_api_error
     from mesh.ingest import pdf_guard as pg
+
+    assert PdfGuardSettings().parse_timeout_s == 60.0
+    assert PdfGuardSettings().max_bytes == 20 * 1024 * 1024
+    assert PdfGuardSettings().max_pages == 200
 
     real_popen = subprocess.Popen
 
@@ -249,8 +254,20 @@ def test_pdf_subprocess_timeout_raises_clear_error(
         return real_popen([sys.executable, "-c", "import time; time.sleep(5)"], **kwargs)
 
     monkeypatch.setattr(pg.subprocess, "Popen", slow_popen)
-    with pytest.raises(PdfParseTimeoutError):
+    with pytest.raises(PdfParseTimeoutError) as exc_info:
         inspect_pdf(PDF_DIR / "valid_paper.pdf", settings=PdfGuardSettings(parse_timeout_s=0.3))
+
+    msg = str(exc_info.value)
+    assert "took too long to parse" in msg
+    assert "0.3s" in msg
+    assert "unsafe" not in msg.lower()
+    assert "structure" not in msg.lower()
+
+    api_err = map_exception_to_api_error(exc_info.value)
+    assert api_err.code == "PDF_PARSE_FAILED"
+    assert api_err.status_code == 400
+    assert "took too long to parse" in api_err.detail
+    assert "0.3s" in api_err.detail
 
 
 def test_hostile_pdf_title_sanitized_and_never_in_system_prompt() -> None:

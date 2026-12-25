@@ -28,6 +28,11 @@ from mesh.extractor.schema import (
     ContextLimits,
     build_claim_extraction_prompt,
 )
+from mesh.extractor.text_statements import (
+    TextStatement,
+    scan_pdf_text_statements,
+    scan_text_for_text_statements,
+)
 from mesh.extractor.validators import (
     DroppedClaimRecord,
     adjust_confidence_for_mentions,
@@ -454,6 +459,7 @@ class ArxivClaimExtractor:
         self._pdf_inspector: PdfInspectFn = pdf_inspector or inspect_pdf
         self.last_dropped: list[DroppedClaimRecord] = []
         self.last_trace_notes: list[str] = []
+        self.last_text_statements: list[TextStatement] = []
 
     def _trace_from_usage(self) -> ExtractionTrace:
         summary = self._llm_client.usage_summary()
@@ -823,6 +829,7 @@ class ArxivClaimExtractor:
     def extract(self, arxiv_url: str) -> ClaimsFile:
         """Extract validated reproducibility claims from a public arXiv URL or ID (v1.0)."""
         self.last_dropped = []
+        self.last_text_statements = []
 
         # 1. Input guard BEFORE any fetch, recon, or LLM call.
         parsed_input = parse_arxiv_input(arxiv_url)
@@ -838,8 +845,17 @@ class ArxivClaimExtractor:
         tables = _parse_paper_tables(paper)
         if paper.source_kind == "latex":
             abstract, footnotes, body = _extract_tex_sections(paper)
+            self.last_text_statements = scan_text_for_text_statements(
+                f"{abstract}\n{body}", page=None
+            )
         else:
             abstract, footnotes, body = paper.metadata.summary, [], ""
+            if paper.pdf_path is not None:
+                self.last_text_statements = scan_pdf_text_statements(
+                    paper.pdf_path, fallback_full_text=abstract
+                )
+            else:
+                self.last_text_statements = scan_text_for_text_statements(abstract, page=None)
 
         # 4. GitHub reconnaissance (NO_REPO returns immediately with 0 LLM calls).
         recon = self._recon_client.recon_from_paper_text(
@@ -886,6 +902,7 @@ class ArxivClaimExtractor:
         """Extract validated v1.1 claims from an uploaded PDF (``PdfClaimExtractor``)."""
         self.last_dropped = []
         self.last_trace_notes = []
+        self.last_text_statements = []
 
         # 1. Validate explicit repo_url immediately (before parsing or any LLM call).
         validated_repo_url: str | None = None
@@ -899,6 +916,10 @@ class ArxivClaimExtractor:
             source_sha256=source_sha256,
             settings=self._settings.pdf_guard,
             extract_tables=True,
+        )
+        self.last_text_statements = scan_pdf_text_statements(
+            Path(pdf_path),
+            fallback_full_text=inspected.full_text,
         )
 
         caption_pages = {

@@ -23,6 +23,17 @@ from mesh.extractor.score import (
     score_directories,
     score_paper,
 )
+from mesh.extractor.text_statements import (
+    MAX_TEXT_STATEMENT_CHARS,
+    MAX_TEXT_STATEMENTS,
+    TEXT_STATEMENTS_FILENAME,
+    TextStatement,
+    load_text_statements,
+    scan_pages_for_text_statements,
+    scan_pdf_text_statements,
+    scan_text_for_text_statements,
+    write_text_statements,
+)
 from mesh.extractor.validators import (
     DroppedClaimRecord,
     GroundedCell,
@@ -43,6 +54,9 @@ from mesh.extractor.validators import (
 
 __all__ = [
     "LLM_PROPOSAL_SCHEMA",
+    "MAX_TEXT_STATEMENTS",
+    "MAX_TEXT_STATEMENT_CHARS",
+    "TEXT_STATEMENTS_FILENAME",
     "ArxivClaimExtractor",
     "ContextLimits",
     "DroppedClaimRecord",
@@ -53,6 +67,7 @@ __all__ = [
     "GroundedCell",
     "PaperScore",
     "ScoreReport",
+    "TextStatement",
     "ValidationResult",
     "adjust_confidence_for_mentions",
     "build_claim_extraction_prompt",
@@ -66,12 +81,17 @@ __all__ = [
     "format_score_report",
     "load_gold_dir",
     "load_gold_file",
+    "load_text_statements",
     "normalize_table_slug",
     "parse_claim_cell_key",
     "resolve_seed_and_determinism",
+    "scan_pages_for_text_statements",
+    "scan_pdf_text_statements",
+    "scan_text_for_text_statements",
     "score_directories",
     "score_paper",
     "validate_argv_allowlist",
     "validate_grounding",
     "validate_output_spec",
+    "write_text_statements",
 ]

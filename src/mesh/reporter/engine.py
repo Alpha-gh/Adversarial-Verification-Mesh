@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import shlex
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -14,8 +17,12 @@ from mesh.contracts import Claim, ClaimsFile, Verdict, VerdictKind, VerdictsFile
 from mesh.reporter.rules import HypothesisRule, evaluate_hypotheses
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+TEXT_STATEMENTS_FILENAME = "text_statements.json"
+MAX_TEXT_STATEMENTS = 15
+MAX_TEXT_STATEMENT_CHARS = 300
 _PDF_SHA_RE = re.compile(r"sha256=([0-9a-fA-F]{12,64})")
 _SKIPPED_ID_RE = re.compile(r"#skipped\.(\d+)$")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _CLAIMS_HEADING = "## Claims & Verdicts"
 
 
@@ -298,3 +305,103 @@ def inject_history_section(
             updated["report.html"] = f"{doc}\n{history_html.strip()}\n"
 
     return updated
+
+
+def load_text_statements(path: Path) -> list[dict[str, str | int | None]]:
+    """Load validated text statements from a side JSON file; return [] if absent."""
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = raw.get("statements") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return []
+
+    cleaned_items: list[dict[str, str | int | None]] = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        raw_text = entry.get("text")
+        if not isinstance(raw_text, str):
+            continue
+        text = " ".join(_CONTROL_CHARS_RE.sub(" ", raw_text).split())[:MAX_TEXT_STATEMENT_CHARS]
+        if not text:
+            continue
+        raw_page = entry.get("page")
+        page = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else None
+        cleaned_items.append({"text": text, "page": page})
+        if len(cleaned_items) >= MAX_TEXT_STATEMENTS:
+            break
+    return cleaned_items
+
+
+def inject_text_statements_section(
+    rendered: dict[str, str],
+    statements: Sequence[Mapping[str, Any]],
+    *,
+    templates_dir: Path = TEMPLATES_DIR,
+) -> dict[str, str]:
+    """Append the 'Statements in the text (not checked)' section when statements exist."""
+    normalized: list[dict[str, str | int | None]] = []
+    for entry in statements:
+        raw_text = entry.get("text")
+        if not isinstance(raw_text, str):
+            continue
+        text = " ".join(_CONTROL_CHARS_RE.sub(" ", raw_text).split())[:MAX_TEXT_STATEMENT_CHARS]
+        if not text:
+            continue
+        raw_page = entry.get("page")
+        page = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else None
+        normalized.append({"text": text, "page": page})
+        if len(normalized) >= MAX_TEXT_STATEMENTS:
+            break
+
+    if not normalized:
+        return rendered
+
+    updated = dict(rendered)
+    md_env = Environment(
+        loader=FileSystemLoader(str(templates_dir)),
+        autoescape=False,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    html_env = Environment(
+        loader=FileSystemLoader(str(templates_dir)),
+        autoescape=select_autoescape(["html", "j2"]),
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+
+    if "report.md" in updated:
+        section_md = md_env.get_template("text_statements.md.j2").render(statements=normalized)
+        updated["report.md"] = updated["report.md"].rstrip() + "\n\n" + section_md.strip() + "\n"
+
+    if "report.html" in updated:
+        section_html = html_env.get_template("text_statements.html.j2").render(
+            statements=normalized
+        )
+        doc = updated["report.html"]
+        closing = "</body>"
+        idx = doc.rfind(closing)
+        if idx != -1:
+            updated["report.html"] = f"{doc[:idx]}{section_html.strip()}\n{doc[idx:]}"
+        else:
+            updated["report.html"] = f"{doc}\n{section_html.strip()}\n"
+
+    return updated
+
+
+def inject_text_statements_from_file(
+    rendered: dict[str, str],
+    path: Path,
+    *,
+    templates_dir: Path = TEMPLATES_DIR,
+) -> dict[str, str]:
+    """Read ``text_statements.json`` and inject the section if non-empty; otherwise unchanged."""
+    statements = load_text_statements(path)
+    if not statements:
+        return rendered
+    return inject_text_statements_section(rendered, statements, templates_dir=templates_dir)

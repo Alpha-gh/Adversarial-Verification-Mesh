@@ -1,0 +1,7 @@
+## Statements in the text (not checked)
+
+Mesh checks table values against code and does not evaluate sentences.
+
+{% for item in statements %}
+- {{ item.text | e }}{{ " (page " ~ item.page ~ ")" if item.page is not none else "" }}
+{% endfor %}

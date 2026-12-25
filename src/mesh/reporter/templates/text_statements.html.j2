@@ -1,0 +1,9 @@
+<section class="card text-statements">
+  <h2>Statements in the text (not checked)</h2>
+  <p>Mesh checks table values against code and does not evaluate sentences.</p>
+  <ul>
+    {% for item in statements %}
+    <li>{{ item.text }}{% if item.page is not none %} (page {{ item.page }}){% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>

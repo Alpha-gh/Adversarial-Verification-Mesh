@@ -390,3 +390,58 @@ def test_shared_hypotheses_grouped_once_for_three_failed_claims() -> None:
     assert "#### Likely-Cause Hypotheses" in mixed_out["report.md"]
     assert mixed_out["report.md"].count("#### Likely-Cause Hypotheses") == 1
     assert "unverifiable_timeout" in mixed_out["report.md"]
+
+
+def test_text_statements_side_file_absent_leaves_report_unchanged(tmp_path: Path) -> None:
+    from mesh.reporter import TEXT_STATEMENTS_FILENAME, inject_text_statements_from_file
+
+    claims_file, verdicts_file = _load_fixtures()
+    base = MeshReporter().render(claims_file, verdicts_file)
+    missing = tmp_path / TEXT_STATEMENTS_FILENAME
+    after = inject_text_statements_from_file(base, missing)
+    assert after == base
+    assert "Statements in the text (not checked)" not in after["report.md"]
+    assert "Statements in the text (not checked)" not in after["report.html"]
+
+
+def test_text_statements_section_renders_and_escapes_script(tmp_path: Path) -> None:
+    import json
+
+    from mesh.reporter import TEXT_STATEMENTS_FILENAME, inject_text_statements_from_file
+
+    claims_file, verdicts_file = _load_fixtures()
+    base = MeshReporter().render(claims_file, verdicts_file)
+    side_file = tmp_path / TEXT_STATEMENTS_FILENAME
+    side_file.write_text(
+        json.dumps(
+            {
+                "statements": [
+                    {
+                        "text": "Our method improves accuracy to 88.2% <script>alert(1)</script>.",
+                        "page": 3,
+                    },
+                    {
+                        "text": "Speedup of 2.5x\x00\x07 " + ("x" * 400),
+                        "page": None,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out = inject_text_statements_from_file(base, side_file)
+    for fmt in ("report.md", "report.html"):
+        text = out[fmt]
+        assert "Statements in the text (not checked)" in text
+        assert "Mesh checks table values against code and does not evaluate sentences." in text
+        assert "<script>alert(1)</script>" not in text
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text
+        assert "(page 3)" in text
+        assert "\x00" not in text
+        assert "\x07" not in text
+        assert find_banned_words(text) == []
+
+    # Defensive 300-char cap applied even when the side file holds longer text.
+    speedup_line = next(line for line in out["report.md"].splitlines() if "Speedup of 2.5x" in line)
+    assert len(speedup_line.removeprefix("- ")) <= 300

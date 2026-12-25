@@ -37,6 +37,7 @@ interface ClaimLaneState {
   phase: "pending" | "A_install" | "B_run" | "done";
   network: "none" | "allowlist" | "pending";
   phaseANetwork: "none" | "allowlist" | "pending";
+  phaseACacheHit: boolean;
   argv: string[];
   cpuSamples: number[];
   memSamples: number[];
@@ -79,6 +80,7 @@ function buildRunState(events: RunEventRecord[]): {
         phase: "pending",
         network: "pending",
         phaseANetwork: "pending",
+        phaseACacheHit: false,
         argv: [],
         cpuSamples: [],
         memSamples: [],
@@ -165,11 +167,15 @@ function buildRunState(events: RunEventRecord[]): {
         lane.timeoutS = timeout;
       }
     } else if (evt.type === "log_line") {
+      const lineText = typeof payload.line === "string" ? payload.line : "";
+      if (lineText.includes("[phase_a] cache hit")) {
+        lane.phaseACacheHit = true;
+      }
       lane.logs.push({
         seq: evt.seq,
         timestamp: eventTs,
         stream: typeof payload.stream === "string" ? payload.stream : "stdout",
-        line: typeof payload.line === "string" ? payload.line : "",
+        line: lineText,
       });
     } else if (evt.type === "verdict_ready") {
       lane.phase = "done";
@@ -400,6 +406,10 @@ export function LiveRunPage() {
               : lane.phaseANetwork === "allowlist"
                 ? "network: allowlist"
                 : "network: pending";
+          const phaseALabel =
+            lane.phaseACacheHit && lane.phaseANetwork === "none"
+              ? "Phase A · cached (network: none)"
+              : `Phase A · install (${phaseANetLabel})`;
           return (
             <Card key={lane.claimId} data-testid={`claim-lane-${lane.claimId}`}>
               <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
@@ -416,7 +426,7 @@ export function LiveRunPage() {
                       }`}
                     >
                       <Lock className="h-3 w-3" aria-hidden="true" />
-                      Phase A · install ({phaseANetLabel})
+                      {phaseALabel}
                     </span>
                     <ArrowRight className="h-3 w-3 text-[var(--ink-secondary)]" aria-hidden="true" />
                     <span

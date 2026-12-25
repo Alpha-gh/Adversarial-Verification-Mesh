@@ -55,15 +55,22 @@ export const GENERIC_ERROR_MESSAGE =
   "Something went wrong while processing this request. Check your inputs and try again, or switch to offline demo mode.";
 
 export function getHelpfulErrorMessage(code?: string | null, fallbackDetail?: string): string {
+  const cleanDetail =
+    fallbackDetail && fallbackDetail.trim().length > 0 && fallbackDetail.length < 180
+      ? fallbackDetail.trim()
+      : null;
   if (code) {
     const normalized = code.trim().toUpperCase();
     const mapped = ERROR_MESSAGES[normalized];
     if (mapped) {
+      if (normalized === "PDF_PARSE_FAILED" && cleanDetail) {
+        return `${mapped} (${cleanDetail})`;
+      }
       return mapped;
     }
   }
-  if (fallbackDetail && fallbackDetail.trim().length > 0 && fallbackDetail.length < 180) {
-    return fallbackDetail.trim();
+  if (cleanDetail) {
+    return cleanDetail;
   }
   return GENERIC_ERROR_MESSAGE;
 }

@@ -80,7 +80,7 @@ class PdfSettings(BaseModel):
 
     max_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     max_pages: int = Field(default=200, ge=1)
-    parse_timeout_s: float = Field(default=5.0, gt=0.0)
+    parse_timeout_s: float = Field(default=15.0, gt=0.0)
 
 
 def _default_run_config() -> RunConfig:

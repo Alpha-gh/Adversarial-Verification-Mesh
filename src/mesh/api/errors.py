@@ -91,6 +91,14 @@ _MRO_ERROR_CODE_MAP: dict[str, ApiErrorCode] = {
     "NoRepoError": ApiErrorCode.NO_REPO,
 }
 
+_MRO_RAW_ERROR_MAP: dict[str, tuple[str, int]] = {
+    "MissingDependencyError": ("MISSING_DEPENDENCY", 503),
+    "LLMAuthError": ("LLM_AUTH_ERROR", 502),
+    "LLMConfigError": ("LLM_CONFIG_ERROR", 500),
+    "LLMError": ("LLM_ERROR", 502),
+    "FetchError": ("FETCH_ERROR", 502),
+}
+
 _STATUS_FALLBACK_CODES: dict[int, str] = {
     400: "BAD_REQUEST",
     401: "UNAUTHORIZED",
@@ -190,7 +198,10 @@ def map_exception_to_api_error(exc: Exception) -> ApiError:
         return ApiError("INVALID_OVERLAY", message, status_code=400)
 
     if isinstance(exc, KeyError):
-        return ApiError(ApiErrorCode.JOB_NOT_FOUND, message.strip("'\""))
+        lowered_key = message.lower()
+        if "job" in lowered_key or "overlay" in lowered_key or "not found" in lowered_key:
+            return ApiError(ApiErrorCode.JOB_NOT_FOUND, message.strip("'\""))
+        return ApiError("INTERNAL_ERROR", f"Unexpected lookup error: {message}", status_code=500)
 
     mro_names = [cls.__name__ for cls in type(exc).__mro__]
     for name in mro_names:
@@ -204,6 +215,10 @@ def map_exception_to_api_error(exc: Exception) -> ApiError:
         mapped = _MRO_ERROR_CODE_MAP.get(name)
         if mapped is not None:
             return ApiError(mapped, message)
+        raw_mapped = _MRO_RAW_ERROR_MAP.get(name)
+        if raw_mapped is not None:
+            raw_code, raw_status = raw_mapped
+            return ApiError(raw_code, message, status_code=raw_status)
 
     if isinstance(exc, RuntimeError):
         return ApiError(ApiErrorCode.BAD_STATE, message)
@@ -250,4 +265,13 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return error_json_response(
             ApiError("VALIDATION_ERROR", detail or str(exc), status_code=422)
+        )
+
+    @app.exception_handler(Exception)
+    async def _handle_unexpected_exception(
+        _request: Request,
+        _exc: Exception,
+    ) -> JSONResponse:
+        return error_json_response(
+            ApiError("INTERNAL_ERROR", "An unexpected server error occurred.", status_code=500)
         )

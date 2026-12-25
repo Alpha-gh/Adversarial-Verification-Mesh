@@ -309,3 +309,29 @@ def test_api_multipart_pdf_upload(tmp_path: Path) -> None:
     )
     assert oversize.status_code == 413
     assert oversize.json()["code"] == "FILE_TOO_LARGE"
+
+
+def test_default_parse_timeout_matches_stage1_and_unexpected_parser_errors_return_400(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert PdfSettings().parse_timeout_s == 15.0
+
+    def broken_key_error(data: bytes, *, extract_text: bool) -> tuple[int, str]:
+        del data, extract_text
+        raise KeyError("/MediaBox")
+
+    monkeypatch.setattr(pdf_intake_mod, "_read_page_count_and_first_text", broken_key_error)
+    with pytest.raises(InvalidPdfError, match="KeyError"):
+        validate_and_inspect_pdf(VALID_PDF.read_bytes())
+
+    settings = MeshSettings(runs_dir=tmp_path, db_path=tmp_path / "mesh.db")
+    client = TestClient(create_app(settings))
+    resp = client.post(
+        "/api/jobs/upload",
+        files={"file": ("weird.pdf", VALID_PDF.read_bytes(), "application/pdf")},
+    )
+    assert resp.status_code == 400
+    body = resp.json()
+    assert body["code"] == "PDF_PARSE_FAILED"
+    assert "KeyError" in body["detail"]

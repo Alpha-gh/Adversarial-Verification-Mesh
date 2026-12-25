@@ -1,5 +1,5 @@
 import { Fragment, Suspense, lazy, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -622,6 +622,12 @@ export function ClaimsReviewPage() {
             </p>
           )}
         </div>
+
+        {job?.state === "REPORTED" && job?.runner_kind === "none" ? (
+          <Button asChild size="sm" variant="default" className="shrink-0">
+            <Link to={`/jobs/${jobId}/report`}>View report</Link>
+          </Button>
+        ) : null}
 
         <Button
           type="button"

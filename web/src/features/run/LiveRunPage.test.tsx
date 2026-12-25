@@ -343,6 +343,62 @@ describe("LiveRunPage real sandbox event shape", () => {
     expect(await screen.findByTestId("data-mode-banner")).toHaveAttribute("data-mode", "demo");
     expect(screen.getByTestId("data-mode-banner")).toHaveTextContent(/Demo \/ Mock data/i);
   });
+
+  it("shows nothing-was-run message with no phase cards or timers for REPORTED runner_kind none", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    server.use(
+      http.get("/jobs/no-repo-reported", () =>
+        HttpResponse.json({
+          job_id: "no-repo-reported",
+          title: "No Repo Reported Job",
+          arxiv_url: "pdf:abcdef123456",
+          arxiv_id: null,
+          source_kind: "pdf_upload",
+          state: "REPORTED",
+          runner_kind: "none",
+          approved: false,
+          cancelled: false,
+          selected_claim_ids: [],
+          dropped_claims: 0,
+          verdict_counts: {
+            MATCH_WITHIN_TOLERANCE: 0,
+            MISMATCH: 0,
+            BUILD_FAILED: 0,
+            UNVERIFIABLE_NO_ARTIFACTS: 2,
+          },
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:01Z",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1.0,
+            wall_time_cap_s: 600,
+            max_claims: 3,
+            dropped_claims: 0,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/no-repo-reported/events", () =>
+        HttpResponse.json({ job_id: "no-repo-reported", since_seq: null, events: [] }),
+      ),
+    );
+
+    renderRun("no-repo-reported");
+    expect(
+      await screen.findByText("Nothing was run: no public repository was linked."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Phase A/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Phase B/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Elapsed vs timeout/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/network: none/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sandbox execution/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View report" })).toHaveAttribute(
+      "href",
+      "/jobs/no-repo-reported/report",
+    );
+  });
 });
 
 describe("JobErrorFallback", () => {

@@ -485,4 +485,70 @@ describe("ClaimsReviewPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Approve and run 0 claims/i })).toBeDisabled();
   });
+
+  it("shows View report button on REPORTED runner_kind none job", async () => {
+    server.use(
+      http.get("/jobs/no-repo-done-1", () =>
+        HttpResponse.json({
+          job_id: "no-repo-done-1",
+          title: "No Repo Done",
+          arxiv_url: "pdf:abcdef123456",
+          arxiv_id: null,
+          source_kind: "pdf_upload",
+          state: "REPORTED",
+          runner_kind: "none",
+          approved: false,
+          cancelled: false,
+          selected_claim_ids: [],
+          dropped_claims: 0,
+          verdict_counts: {
+            MATCH_WITHIN_TOLERANCE: 0,
+            MISMATCH: 0,
+            BUILD_FAILED: 0,
+            UNVERIFIABLE_NO_ARTIFACTS: 2,
+          },
+          created_at: "2026-12-25T10:00:00Z",
+          updated_at: "2026-12-25T10:00:01Z",
+          budget: {
+            llm_tokens_used: 0,
+            llm_tokens_cap: 100000,
+            llm_cost_usd: 0,
+            llm_cost_cap_usd: 1.0,
+            wall_time_cap_s: 600,
+            max_claims: 3,
+            dropped_claims: 0,
+          },
+          trace: [],
+        }),
+      ),
+      http.get("/jobs/no-repo-done-1/claims", () =>
+        HttpResponse.json({
+          schema_version: "1.1",
+          paper: {
+            arxiv_id: null,
+            title: "No Repo Done",
+            source_kind: "pdf_upload",
+            source_sha256: "c".repeat(64),
+          },
+          repo: null,
+          claims: [],
+          skipped: [
+            { hint: "No public GitHub repository link found in PDF.", reason_code: "NO_REPO" },
+            {
+              hint: "Table 1 (page 2): 2 numeric cells; not checked, no public repo. e.g. Ours | Acc: 81.0",
+              reason_code: "NO_REPO",
+            },
+          ],
+          extraction_trace: { model: "none", prompt_hash: "", tokens: 0, cost: 0 },
+        }),
+      ),
+    );
+
+    renderReview("no-repo-done-1");
+    expect(await screen.findByRole("link", { name: "View report" })).toHaveAttribute(
+      "href",
+      "/jobs/no-repo-done-1/report",
+    );
+    expect(screen.getByRole("button", { name: /Approve and run 0 claims/i })).toBeDisabled();
+  });
 });

@@ -58,10 +58,71 @@ logger = logging.getLogger(__name__)
 
 _MAX_NO_REPO_TABLE_SKIPPED = 20
 _MAX_SKIPPED_HINT_CHARS = 300
-_MAX_NO_REPO_CAPTION_CHARS = 200
+_MAX_NO_REPO_CAPTION_CHARS = 60
 _MAX_NO_REPO_SAMPLE_CELLS = 3
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _PAGE_TABLE_CAPTION_RE = re.compile(r"^\s*(Table\s*\d+(?:[:.\s].*)?)$", re.IGNORECASE)
+_TABLE_PREFIX_RE = re.compile(r"^\s*Table\s+(\d+)\s*[:.\-\u2013\u2014]?\s*(.*)$", re.IGNORECASE)
+_REPEATED_TABLE_PREFIX_RE = re.compile(r"^(?:Table\s+\d+\s*[:.\-\u2013\u2014]?\s*)+", re.IGNORECASE)
+_SENTENCE_CONTINUATION_RE = re.compile(
+    r"\b(?:The\s+results\s+show|We\s+(?:compare|report|evaluate|present|observe|list)|"
+    r"This\s+table\s+(?:shows|lists|reports|compares|presents)|"
+    r"Note\s+that|Values\s+are|All\s+numbers|Each\s+row|Results\s+(?:are|show))\b",
+    re.IGNORECASE,
+)
+_UNREADABLE_PAGE_RE = re.compile(r"^link annotations unreadable on page\s+(\d+)$", re.IGNORECASE)
+
+
+def _format_table_label(raw_caption: str, fallback_label: str) -> str:
+    """Format a table label as ``Table <n>`` plus at most 60 chars of clean caption."""
+    cleaned = _clean_hint_fragment(raw_caption)
+    if not cleaned:
+        return fallback_label
+
+    match = _TABLE_PREFIX_RE.match(cleaned)
+    if match is None:
+        return fallback_label
+
+    table_num = match.group(1)
+    prefix = f"Table {table_num}"
+    rest = _REPEATED_TABLE_PREFIX_RE.sub("", match.group(2)).strip(" .:-\u2013\u2014")
+    if not rest:
+        return prefix
+
+    # Cut at the first sentence-like continuation phrase.
+    cont = _SENTENCE_CONTINUATION_RE.search(rest)
+    if cont is not None:
+        rest = rest[: cont.start()].strip(" .:-\u2013\u2014;,")
+
+    # Cut at the first period (preserving decimals like "p=0.05" or "v1.2").
+    period_match = re.search(r"\.(?:\s|$)", rest)
+    if period_match is not None:
+        rest = rest[: period_match.start()].strip(" .:-\u2013\u2014;,")
+
+    if not rest:
+        return prefix
+
+    if len(rest) > _MAX_NO_REPO_CAPTION_CHARS:
+        rest = rest[: _MAX_NO_REPO_CAPTION_CHARS - 3].rstrip() + "..."
+    return f"{prefix}: {rest}"
+
+
+def _collapse_annotation_notes(trace_notes: Sequence[str]) -> list[str]:
+    """Collapse per-page unreadable-annotation notes into one summary note for hints."""
+    unreadable_pages: set[int] = set()
+    other_notes: list[str] = []
+    for note in trace_notes:
+        cleaned = _clean_hint_fragment(note)
+        if not cleaned:
+            continue
+        match = _UNREADABLE_PAGE_RE.match(cleaned)
+        if match is not None:
+            unreadable_pages.add(int(match.group(1)))
+        else:
+            other_notes.append(cleaned)
+    if unreadable_pages:
+        other_notes.insert(0, f"link annotations unreadable on {len(unreadable_pages)} page(s)")
+    return other_notes
 
 
 def _clean_hint_fragment(raw: str) -> str:
@@ -151,10 +212,7 @@ def _scan_pdf_links_and_captions(
                     except Exception:
                         text = ""
                     found = [
-                        _truncate_skipped_hint(
-                            _clean_hint_fragment(line),
-                            max_chars=_MAX_NO_REPO_CAPTION_CHARS,
-                        )
+                        _clean_hint_fragment(line)
                         for line in text.splitlines()
                         if _PAGE_TABLE_CAPTION_RE.match(line) is not None
                     ]
@@ -179,10 +237,10 @@ def _build_no_repo_skipped_items(
     repo_hint = _clean_hint_fragment(
         repo_detail or "No public GitHub repository link found in PDF."
     )
-    if trace_notes:
-        notes_text = "; ".join(_clean_hint_fragment(n) for n in trace_notes if n.strip())
-        if notes_text:
-            repo_hint = f"{repo_hint} ({notes_text})"
+    collapsed_notes = _collapse_annotation_notes(trace_notes)
+    if collapsed_notes:
+        notes_text = "; ".join(collapsed_notes)
+        repo_hint = f"{repo_hint} ({notes_text})"
     items: list[SkippedItem] = [
         SkippedItem(
             hint=_truncate_skipped_hint(repo_hint),
@@ -238,10 +296,11 @@ def _build_no_repo_skipped_items(
                 raw_caption = candidates[cursor] if cursor < len(candidates) else candidates[0]
                 caption_cursor[page_num] = cursor + 1
 
+        fallback_label = _clean_hint_fragment(table.label or "") or f"Table {idx}"
         if raw_caption:
-            heading = _truncate_skipped_hint(raw_caption, max_chars=_MAX_NO_REPO_CAPTION_CHARS)
+            heading = _format_table_label(raw_caption, fallback_label)
         else:
-            heading = _clean_hint_fragment(table.label or "") or f"Table {idx}"
+            heading = fallback_label
         page_text = f"page {page_num}" if page_num is not None else "page ?"
         numeric_entries.append((heading, page_text, numeric_count, samples))
 

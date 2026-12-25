@@ -182,4 +182,47 @@ describe("ResultsPage & VerdictCard", () => {
       clickSpy.mockRestore();
     }
   });
+
+  it("shows no-code-run banner without sandbox claims for runner_kind none", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "false");
+    vi.stubEnv("VITE_API_BASE_URL", "http://api.example.test/api");
+    server.use(
+      http.get("http://api.example.test/api/jobs/job-no-repo/verdicts", () =>
+        HttpResponse.json({
+          schema_version: "1.1",
+          job_id: "job-no-repo",
+          arxiv_id: null,
+          paper_id: "pdf:abcdef123456",
+          created_at: "2026-12-25T00:00:00Z",
+          runner_kind: "none",
+          verdicts: [
+            {
+              schema_version: "1.1",
+              claim_id: "pdf:abcdef123456#skipped.0",
+              verdict: "UNVERIFIABLE_NO_ARTIFACTS",
+              reason_code: "NO_REPO",
+              reported: null,
+              measured_runs: [],
+              measured_agg: null,
+              delta: null,
+              tolerance_applied: null,
+              commands_run: [],
+              runs: [],
+              env: { image_digest: "none", python: "3.11", packages: {}, commit: "none" },
+              seed: null,
+              traceback: null,
+              judge_version: "0.1.0",
+            },
+          ],
+        }),
+      ),
+    );
+
+    renderResults("job-no-repo");
+    const banner = await screen.findByTestId("runner-provenance-banner");
+    expect(banner).toHaveTextContent(/No code was run: no public repository was linked/i);
+    expect(banner).not.toHaveTextContent(/sandbox/i);
+    expect(screen.queryByText(/Runner unknown/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("verdict-card-pdf:abcdef123456#skipped.0")).toBeInTheDocument();
+  });
 });

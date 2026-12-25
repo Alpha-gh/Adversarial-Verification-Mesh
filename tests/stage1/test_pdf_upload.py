@@ -655,12 +655,45 @@ def test_extract_pdf_no_repo_lists_tables_no_tables_cap_and_escapes_html(tmp_pat
     assert len(res_tables.skipped) == 3  # 1 repo notice + 2 table items
     assert all(item.reason_code == ReasonCode.NO_REPO for item in res_tables.skipped)
     assert len(res_tables.skipped[1].hint) <= 300
-    assert res_tables.skipped[1].hint.endswith("...")
     assert "<script>alert(1)</script>" in res_tables.skipped[1].hint
+    assert "Table 1:" in res_tables.skipped[1].hint
+    # Caption portion (after "Table 1: ") is capped at 60 chars.
+    caption_part = res_tables.skipped[1].hint.split(" (page 2):", 1)[0]
+    assert len(caption_part.removeprefix("Table 1: ")) <= 60
+    assert caption_part.endswith("...")
     assert "pdf_p3_t2 (page 3): 1 numeric cells; not checked, no public repo." in (
         res_tables.skipped[2].hint
     )
     assert "e.g. Base | F1: 81.0" in res_tables.skipped[2].hint
+
+    # Very long row label still triggers the overall 300-char hint cap.
+    t_long_row = _make_sample_table(
+        4,
+        caption="Table 4: Scores",
+        page=2,
+        row_label="VeryLongMethodName" * 25,
+        col_label="Acc",
+        cell_text="90.0",
+        value=90.0,
+    )
+    extractor_long = ArxivClaimExtractor(
+        fetcher=_NoFetch(),
+        recon_client=_FakeRecon(no_repo_result),
+        llm_client=llm,
+        pdf_inspector=lambda _p, **_kw: InspectedPdf(
+            sha256="a" * 64,
+            size_bytes=1234,
+            page_count=2,
+            title="Long Row",
+            filename="long.pdf",
+            first_page_text="No repo.",
+            full_text="No repo.",
+            tables=(t_long_row,),
+        ),
+    )
+    res_long = extractor_long.extract_pdf(PDF_DIR / "no_repo.pdf")
+    assert len(res_long.skipped[1].hint) <= 300
+    assert res_long.skipped[1].hint.endswith("...")
 
     # Verify report.html autoescapes script tag & Orchestrator reaches REPORTED on claims=[]!
     settings = MeshSettings(runs_dir=tmp_path / "runs", db_path=tmp_path / "runs" / "mesh.db")
@@ -937,5 +970,49 @@ def test_pdf_annotation_read_errors_fall_back_to_text_links(
     res_none = extractor_none.extract_pdf(PDF_DIR / "no_repo.pdf")
     assert res_none.repo is None
     assert res_none.skipped[0].reason_code == ReasonCode.NO_REPO
-    assert "link annotations unreadable on page 1" in res_none.skipped[0].hint
+    assert "link annotations unreadable on 1 page(s)" in res_none.skipped[0].hint
     assert "link annotations unreadable on page 1" in extractor_none.last_trace_notes
+
+
+def test_table_label_rules_and_collapsed_annotation_count() -> None:
+    from mesh.extractor.extractor import _build_no_repo_skipped_items, _format_table_label
+
+    assert (
+        _format_table_label(
+            "Table 8 Table 8. Benchmark scores. The results show huge gains.",
+            "pdf_p8_t1",
+        )
+        == "Table 8: Benchmark scores"
+    )
+    assert (
+        _format_table_label(
+            "Table 4. The results show our method improves over baselines.",
+            "pdf_p4_t1",
+        )
+        == "Table 4"
+    )
+    long_caption = (
+        "Table 2: Accuracy comparison across datasets and splits "
+        "with extra long trailing words here"
+    )
+    long_formatted = _format_table_label(long_caption, "pdf_p2_t1")
+    assert long_formatted.startswith("Table 2: ")
+    assert len(long_formatted.removeprefix("Table 2: ")) <= 60
+    assert long_formatted.endswith("...")
+    assert _format_table_label("Not a caption", "pdf_p5_t1") == "pdf_p5_t1"
+
+    # Collapsed repo note reports total page count once within 300 chars.
+    skipped = _build_no_repo_skipped_items(
+        (),
+        "No public GitHub repository link found in PDF text.",
+        trace_notes=[
+            "link annotations unreadable on page 1",
+            "link annotations unreadable on page 3",
+            "link annotations unreadable on page 5",
+        ],
+    )
+    assert "link annotations unreadable on 3 page(s)" in skipped[0].hint
+    assert "page 1" not in skipped[0].hint
+    assert "page 3" not in skipped[0].hint
+    assert "page 5" not in skipped[0].hint
+    assert len(skipped[0].hint) <= 300

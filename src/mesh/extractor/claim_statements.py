@@ -22,6 +22,7 @@ from mesh.extractor.text_statements import (
 from mesh.llm.errors import (
     BudgetExceededError,
     InvalidLLMOutputError,
+    LLMAuthError,
     LLMError,
     SchemaValidationError,
 )
@@ -514,6 +515,7 @@ def _fallback_extract(
     pdf_path: Path | None,
     page1_blocks: Sequence[TitleBlock] | None,
     fallback_title: str | None,
+    reason: str = "model call failed",
     tokens_used: int = 0,
 ) -> ClaimStatementsResult:
     page1_text = pages[0] if pages else ""
@@ -537,6 +539,14 @@ def _fallback_extract(
         )
         for stmt in scanned
     ]
+    if reason in {"budget exhausted", "GEMINI_API_KEY not set"} or reason.startswith(
+        "model call failed:"
+    ):
+        diagnostic = (
+            f"Statements: {reason}" if not truncated else f"Statements: {FALLBACK_NOTE} ({reason})"
+        )
+    else:
+        diagnostic = f"Statements: {FALLBACK_NOTE}"
     return ClaimStatementsResult(
         title=verified_title,
         statements=truncated,
@@ -546,9 +556,18 @@ def _fallback_extract(
         proposed_count=len(scanned),
         verified_count=len(truncated),
         dropped_count=0,
-        empty_reason="model call failed" if not truncated else None,
-        diagnostic=f"Statements: {FALLBACK_NOTE}",
+        empty_reason=reason if not truncated else None,
+        diagnostic=diagnostic,
     )
+
+
+_STRICT_RETRY_INSTRUCTION = (
+    "\n\nSTRICT RETRY: Your previous reply was not valid JSON matching the schema. "
+    "Return ONLY a single valid JSON object with exact keys 'title' (string) and "
+    "'statements' (array of objects with exact keys 'quote' string, 'page' integer >= 1, "
+    "'kind' one of result|comparison|contribution|limitation). "
+    "Do not include markdown fences, prose, or extra keys."
+)
 
 
 def extract_claim_statements_with_llm(
@@ -589,42 +608,100 @@ def extract_claim_statements_with_llm(
             pdf_path=pdf_path,
             page1_blocks=page1_blocks,
             fallback_title=fallback_title,
+            reason="budget exhausted",
         )
 
-    user_prompt = build_claim_statements_prompt(pages, max_chars=char_cap)
-    request = LLMRequest(
-        system_instruction=SYSTEM_INSTRUCTION,
-        user_prompt=user_prompt,
-        response_schema=CLAIM_STATEMENTS_SCHEMA,
-        prompt_name="claim_statements",
-        prompt_version="1.0",
-        source_hash=source_hash,
-    )
+    base_user_prompt = build_claim_statements_prompt(pages, max_chars=char_cap)
+    tokens_used = 0
+    payload: dict[str, Any] | None = None
 
-    try:
-        response = llm_client.generate_json(request)
-        tokens_used = int(response.usage.total_tokens) if response.usage is not None else 0
-        payload = _validate_response_json(response.data, response.raw_text)
-    except (
-        BudgetExceededError,
-        InvalidLLMOutputError,
-        SchemaValidationError,
-        LLMError,
-        jsonschema.ValidationError,
-        json.JSONDecodeError,
-        ValueError,
-        RuntimeError,
-        IndexError,
-        KeyError,
-        TypeError,
-    ) as exc:
-        logger.info("Claim statements LLM call fell back to pattern scan: %s", type(exc).__name__)
-        return _fallback_extract(
-            pages,
-            pdf_path=pdf_path,
-            page1_blocks=page1_blocks,
-            fallback_title=fallback_title,
+    for attempt in range(2):
+        user_prompt = (
+            base_user_prompt if attempt == 0 else base_user_prompt + _STRICT_RETRY_INSTRUCTION
         )
+        request = LLMRequest(
+            system_instruction=SYSTEM_INSTRUCTION,
+            user_prompt=user_prompt,
+            response_schema=CLAIM_STATEMENTS_SCHEMA,
+            prompt_name="claim_statements",
+            prompt_version="1.0",
+            source_hash=source_hash,
+        )
+        try:
+            response = llm_client.generate_json(request)
+            if response.usage is not None:
+                tokens_used += int(response.usage.total_tokens)
+            payload = _validate_response_json(response.data, response.raw_text)
+            break
+        except (
+            InvalidLLMOutputError,
+            SchemaValidationError,
+            jsonschema.ValidationError,
+            json.JSONDecodeError,
+            ValueError,
+        ) as exc:
+            logger.info(
+                "Claim statements JSON validation failed on attempt %d: %s",
+                attempt + 1,
+                type(exc).__name__,
+            )
+            if attempt == 0:
+                continue
+            verified_title = resolve_verified_title(
+                None,
+                page1_text=pages[0] if pages else "",
+                pdf_path=pdf_path,
+                page1_blocks=page1_blocks,
+                fallback_title=fallback_title,
+            )
+            return ClaimStatementsResult(
+                title=verified_title,
+                statements=[],
+                source="llm_invalid_json",
+                note=None,
+                tokens_used=tokens_used,
+                proposed_count=0,
+                verified_count=0,
+                dropped_count=0,
+                empty_reason="none passed verification",
+                diagnostic=(
+                    "Statements: model call used; invalid JSON after retry "
+                    "(none passed verification)"
+                ),
+            )
+        except BudgetExceededError:
+            logger.info("Claim statements LLM call skipped: budget exhausted")
+            return _fallback_extract(
+                pages,
+                pdf_path=pdf_path,
+                page1_blocks=page1_blocks,
+                fallback_title=fallback_title,
+                reason="budget exhausted",
+                tokens_used=tokens_used,
+            )
+        except LLMAuthError:
+            logger.info("Claim statements LLM call failed: auth missing")
+            return _fallback_extract(
+                pages,
+                pdf_path=pdf_path,
+                page1_blocks=page1_blocks,
+                fallback_title=fallback_title,
+                reason="GEMINI_API_KEY not set",
+                tokens_used=tokens_used,
+            )
+        except (LLMError, RuntimeError, IndexError, KeyError, TypeError) as exc:
+            err_cls = type(exc).__name__
+            logger.info("Claim statements LLM call fell back to pattern scan: %s", err_cls)
+            return _fallback_extract(
+                pages,
+                pdf_path=pdf_path,
+                page1_blocks=page1_blocks,
+                fallback_title=fallback_title,
+                reason=f"model call failed: {err_cls}",
+                tokens_used=tokens_used,
+            )
+
+    assert payload is not None
 
     norm_pages = [normalize_for_verbatim_match(p) for p in pages]
     page1_text = pages[0] if pages else ""

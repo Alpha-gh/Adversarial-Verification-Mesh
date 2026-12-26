@@ -8,9 +8,9 @@
 {{ loop.index }}. "{{ item.text | e }}"{{ " (" ~ meta_parts | join(", ") ~ ")" if meta_parts else "" }}
 {% endfor %}
 {% else %}
-No statements were extracted ({{ (empty_reason or "language model not enabled") | e }}).
+No statements were extracted ({{ (empty_reason or "stub extractor in use") | e }}).
 {% endif %}
 
 Mesh checks table values against code and does not evaluate these sentences.
 
-{{ (diagnostic or "Statements: none (language model not enabled)") | e }}
+{{ (diagnostic or "Statements: none (stub extractor in use)") | e }}

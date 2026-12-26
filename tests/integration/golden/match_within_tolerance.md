@@ -26,8 +26,8 @@ Status: Measured result aligns within the tolerance band.
 
 ## What the paper claims (stated in text, not checked)
 
-No statements were extracted (language model not enabled).
+No statements were extracted (stub extractor in use).
 
 Mesh checks table values against code and does not evaluate these sentences.
 
-Statements: none (language model not enabled)
+Statements: none (stub extractor in use)

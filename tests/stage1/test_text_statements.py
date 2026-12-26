@@ -96,13 +96,18 @@ def test_write_and_load_text_statements_side_file(tmp_path: Path) -> None:
 
 def test_extractor_populates_last_text_statements_without_creating_claims(tmp_path: Path) -> None:
     class _NoCallLLM:
+        def __init__(self) -> None:
+            self.table_calls = 0
+
         @property
         def model(self) -> str:
             return "offline"
 
         def generate_json(self, request: LLMRequest) -> LLMResponse:
-            del request
-            raise AssertionError("LLM must not be called for NO_REPO paper")
+            if request.prompt_name != "claim_statements":
+                self.table_calls += 1
+                raise AssertionError("Table-claim LLM must not be called for NO_REPO paper")
+            raise RuntimeError("language model unavailable")
 
         def usage_summary(self) -> UsageSummary:
             return UsageSummary(

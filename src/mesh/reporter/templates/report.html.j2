@@ -53,7 +53,7 @@
   <p class="meta"><strong>Paper:</strong> {{ paper_header }}</p>
   <p class="meta"><strong>Repository:</strong> none provided</p>
   <div class="summary"><strong>Verdict summary:</strong> {{ ns.tables | length }} {{ "table" if (ns.tables | length) == 1 else "tables" }} with {{ ns.numeric_total }} numeric {{ "value" if ns.numeric_total == 1 else "values" }} found; none checked (no public repository)</div>
-  <p class="meta"><strong>Next step:</strong> Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field to check these values.</p>
+  <p class="meta"><strong>Next step:</strong> Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field {{ "to check these values." if ns.numeric_total > 0 else "if you want to inspect the repository." }}</p>
 
   <section class="card UNVERIFIABLE_NO_ARTIFACTS">
     <h2>Tables found (not checked)</h2>

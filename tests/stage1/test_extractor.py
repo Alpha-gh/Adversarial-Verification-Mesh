@@ -269,7 +269,8 @@ def test_repo_less_paper_returns_no_repo_and_zero_llm_calls() -> None:
     assert claims_file.claims == []
     assert len(claims_file.skipped) == 1
     assert claims_file.skipped[0].reason_code == ReasonCode.NO_REPO
-    assert len(llm.requests) == 0
+    assert [r for r in llm.requests if r.prompt_name != "claim_statements"] == []
+    assert len([r for r in llm.requests if r.prompt_name == "claim_statements"]) == 1
 
 
 def test_bad_schema_retries_twice_then_fails_cleanly() -> None:

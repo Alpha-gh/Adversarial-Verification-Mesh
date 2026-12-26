@@ -31,7 +31,7 @@
 - **Paper**: {{ paper_header }}
 - **Repository**: none provided
 - **Verdict summary**: {{ ns.tables | length }} {{ "table" if (ns.tables | length) == 1 else "tables" }} with {{ ns.numeric_total }} numeric {{ "value" if ns.numeric_total == 1 else "values" }} found; none checked (no public repository)
-- **Next step**: Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field to check these values.
+- **Next step**: Upload the PDF again on Check Paper (/check) and fill in the optional "Public GitHub repository URL" field {{ "to check these values." if ns.numeric_total > 0 else "if you want to inspect the repository." }}
 
 ## Tables found (not checked)
 

@@ -431,7 +431,7 @@ def test_extract_pdf_no_repo_and_bad_repo_url_make_zero_llm_calls() -> None:
     assert res.repo is None
     assert res.claims == []
     assert res.skipped[0].reason_code == ReasonCode.NO_REPO
-    assert len(llm.requests) == 0
+    assert [r for r in llm.requests if r.prompt_name != "claim_statements"] == []
 
 
 def test_extract_pdf_blocks_prompt_injected_commands_from_argv() -> None:
@@ -651,7 +651,7 @@ def test_extract_pdf_no_repo_lists_tables_no_tables_cap_and_escapes_html(tmp_pat
     res_tables = extractor_tables.extract_pdf(PDF_DIR / "no_repo.pdf")
     assert res_tables.repo is None
     assert res_tables.claims == []
-    assert len(llm.requests) == 0
+    assert [r for r in llm.requests if r.prompt_name != "claim_statements"] == []
     assert len(res_tables.skipped) == 3  # 1 repo notice + 2 table items
     assert all(item.reason_code == ReasonCode.NO_REPO for item in res_tables.skipped)
     assert len(res_tables.skipped[1].hint) <= 300
@@ -741,7 +741,7 @@ def test_extract_pdf_no_repo_lists_tables_no_tables_cap_and_escapes_html(tmp_pat
     assert len(res_empty.skipped) == 2
     assert res_empty.skipped[1].hint == "No parseable tables found in paper."
     assert res_empty.skipped[1].reason_code == ReasonCode.NO_REPO
-    assert len(llm.requests) == 0
+    assert [r for r in llm.requests if r.prompt_name != "claim_statements"] == []
 
     # 3) No repo + 23 tables -> capped at 20 table items + final omission item.
     many_tables = tuple(_make_sample_table(i, caption=f"Table {i}", page=1) for i in range(1, 24))
@@ -767,7 +767,7 @@ def test_extract_pdf_no_repo_lists_tables_no_tables_cap_and_escapes_html(tmp_pat
     res_many = extractor_many.extract_pdf(PDF_DIR / "no_repo.pdf")
     assert len(res_many.skipped) == 22  # 1 repo + 20 tables + 1 omission notice
     assert res_many.skipped[-1].hint == "3 additional table(s) omitted (showing first 20)."
-    assert len(llm.requests) == 0
+    assert [r for r in llm.requests if r.prompt_name != "claim_statements"] == []
 
 
 def test_no_repo_drops_zero_numeric_uses_page_captions_and_missing_header_label(
@@ -845,7 +845,7 @@ def test_no_repo_drops_zero_numeric_uses_page_captions_and_missing_header_label(
         pdf_inspector=_inspector,
     )
     res = extractor.extract_pdf(PDF_DIR / "no_repo.pdf")
-    assert len(llm.requests) == 0
+    assert [r for r in llm.requests if r.prompt_name != "claim_statements"] == []
     # 1 repo notice + 1 numeric table item + 1 zero-numeric summary (NOT 3 per-table items)
     assert len(res.skipped) == 3
     assert "Table 7: Main results on benchmark (page 1): 1 numeric cells" in res.skipped[1].hint

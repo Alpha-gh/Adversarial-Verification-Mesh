@@ -12,6 +12,7 @@ from mesh.reporter.engine import (
     inject_text_statements_from_file,
     inject_text_statements_section,
     load_text_statements,
+    load_text_statements_payload,
 )
 from mesh.reporter.issue_formatter import format_github_issue_draft
 from mesh.reporter.rules import SIGNATURE_RULES, HypothesisRule, all_rule_texts, evaluate_hypotheses
@@ -37,4 +38,5 @@ __all__ = [
     "inject_text_statements_section",
     "lint_reporter_assets",
     "load_text_statements",
+    "load_text_statements_payload",
 ]

@@ -23,3 +23,11 @@ Status: Measured result aligns within the tolerance band.
 
 #### Likely-Cause Hypotheses
 - **[match_in_band]** The measured value fell within the configured tolerance band, which is consistent with the reported table entry. _No follow-up action is needed for this claim._
+
+## What the paper claims (stated in text, not checked)
+
+No statements were extracted (language model not enabled).
+
+Mesh checks table values against code and does not evaluate these sentences.
+
+Statements: none (language model not enabled)

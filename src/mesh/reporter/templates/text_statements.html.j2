@@ -1,8 +1,5 @@
 <section class="card text-statements">
   <h2>What the paper claims (stated in text, not checked)</h2>
-  {% if note %}
-  <p><em>{{ note }}</em></p>
-  {% endif %}
   {% if statements %}
   <ol>
     {% for item in statements %}
@@ -13,7 +10,8 @@
     {% endfor %}
   </ol>
   {% else %}
-  <p>No statements were extracted.</p>
+  <p>No statements were extracted ({{ empty_reason or "language model not enabled" }}).</p>
   {% endif %}
   <p>Mesh checks table values against code and does not evaluate these sentences.</p>
+  <p class="meta">{{ diagnostic or "Statements: none (language model not enabled)" }}</p>
 </section>

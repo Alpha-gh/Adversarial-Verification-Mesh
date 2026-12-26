@@ -332,6 +332,20 @@ def _normalize_text_statement_items(
     return cleaned_items
 
 
+_TEXT_STATEMENTS_MD_HEADING = "## What the paper claims (stated in text, not checked)"
+_TEXT_STATEMENTS_HTML_RE = re.compile(
+    r'<section class="card text-statements">.*?</section>\n?',
+    re.DOTALL,
+)
+
+
+def _clean_line(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = " ".join(_CONTROL_CHARS_RE.sub(" ", raw).split())
+    return cleaned or None
+
+
 def load_text_statements_payload(
     path: Path,
 ) -> tuple[list[dict[str, str | int | None]], str | None] | None:
@@ -349,13 +363,58 @@ def load_text_statements_payload(
         return None
     dict_items = [entry for entry in items if isinstance(entry, dict)]
     normalized = _normalize_text_statement_items(dict_items)
-    raw_note = raw.get("note")
-    note = (
-        " ".join(_CONTROL_CHARS_RE.sub(" ", raw_note).split())
-        if isinstance(raw_note, str) and raw_note.strip()
-        else None
-    )
+    note = _clean_line(raw.get("note"))
     return normalized, note
+
+
+def load_text_statements_metadata(path: Path) -> dict[str, Any] | None:
+    """Load full side-file payload including reason and diagnostic counts."""
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    items = raw.get("statements")
+    if not isinstance(items, list):
+        return None
+    dict_items = [entry for entry in items if isinstance(entry, dict)]
+    normalized = _normalize_text_statement_items(dict_items)
+    note = _clean_line(raw.get("note"))
+    empty_reason = _clean_line(raw.get("empty_reason"))
+    diagnostic = _clean_line(raw.get("diagnostic"))
+    if diagnostic is None:
+        if note is not None:
+            diagnostic = f"Statements: {note}"
+        elif normalized:
+            proposed = raw.get("proposed_count")
+            verified = raw.get("verified_count")
+            dropped = raw.get("dropped_count")
+            if isinstance(proposed, int) and isinstance(verified, int):
+                if isinstance(dropped, int) and dropped > 0:
+                    diagnostic = (
+                        f"Statements: model call used; {proposed} proposed, {verified} verified "
+                        f"({dropped} dropped: quote not found in text)"
+                    )
+                else:
+                    diagnostic = (
+                        f"Statements: model call used; {proposed} proposed, {verified} verified"
+                    )
+            else:
+                diagnostic = f"Statements: {len(normalized)} verified"
+        else:
+            reason_label = empty_reason or "language model not enabled"
+            diagnostic = f"Statements: none ({reason_label})"
+    if not normalized and empty_reason is None:
+        empty_reason = "model call failed" if note is not None else "none passed verification"
+    return {
+        "statements": normalized,
+        "note": note,
+        "empty_reason": empty_reason,
+        "diagnostic": diagnostic,
+    }
 
 
 def load_text_statements(path: Path) -> list[dict[str, str | int | None]]:
@@ -369,16 +428,25 @@ def inject_text_statements_section(
     statements: Sequence[Mapping[str, Any]],
     *,
     note: str | None = None,
-    show_when_empty: bool = False,
+    empty_reason: str | None = None,
+    diagnostic: str | None = None,
+    show_when_empty: bool = True,
     templates_dir: Path = TEMPLATES_DIR,
 ) -> dict[str, str]:
-    """Append the 'What the paper claims (stated in text, not checked)' section."""
+    """Render/replace the 'What the paper claims (stated in text, not checked)' section."""
     normalized = _normalize_text_statement_items(statements)
-    clean_note = (
-        " ".join(_CONTROL_CHARS_RE.sub(" ", note).split())
-        if isinstance(note, str) and note.strip()
-        else None
-    )
+    clean_note = _clean_line(note)
+    clean_reason = _clean_line(empty_reason)
+    clean_diagnostic = _clean_line(diagnostic)
+    if not normalized and clean_reason is None:
+        clean_reason = "model call failed" if clean_note else "language model not enabled"
+    if clean_diagnostic is None:
+        if clean_note:
+            clean_diagnostic = f"Statements: {clean_note}"
+        elif normalized:
+            clean_diagnostic = f"Statements: {len(normalized)} verified"
+        else:
+            clean_diagnostic = f"Statements: none ({clean_reason})"
 
     if not normalized and not show_when_empty:
         return rendered
@@ -400,22 +468,36 @@ def inject_text_statements_section(
     if "report.md" in updated:
         section_md = md_env.get_template("text_statements.md.j2").render(
             statements=normalized,
-            note=clean_note,
+            empty_reason=clean_reason,
+            diagnostic=clean_diagnostic,
         )
-        updated["report.md"] = updated["report.md"].rstrip() + "\n\n" + section_md.strip() + "\n"
+        base_md = updated["report.md"]
+        idx_md = base_md.find(_TEXT_STATEMENTS_MD_HEADING)
+        if idx_md != -1:
+            updated["report.md"] = base_md[:idx_md].rstrip() + "\n\n" + section_md.strip() + "\n"
+        else:
+            updated["report.md"] = base_md.rstrip() + "\n\n" + section_md.strip() + "\n"
 
     if "report.html" in updated:
         section_html = html_env.get_template("text_statements.html.j2").render(
             statements=normalized,
-            note=clean_note,
+            empty_reason=clean_reason,
+            diagnostic=clean_diagnostic,
         )
         doc = updated["report.html"]
-        closing = "</body>"
-        idx = doc.rfind(closing)
-        if idx != -1:
-            updated["report.html"] = f"{doc[:idx]}{section_html.strip()}\n{doc[idx:]}"
+        if _TEXT_STATEMENTS_HTML_RE.search(doc):
+            updated["report.html"] = _TEXT_STATEMENTS_HTML_RE.sub(
+                lambda _m: section_html.strip() + "\n",
+                doc,
+                count=1,
+            )
         else:
-            updated["report.html"] = f"{doc}\n{section_html.strip()}\n"
+            closing = "</body>"
+            idx = doc.rfind(closing)
+            if idx != -1:
+                updated["report.html"] = f"{doc[:idx]}{section_html.strip()}\n{doc[idx:]}"
+            else:
+                updated["report.html"] = f"{doc}\n{section_html.strip()}\n"
 
     return updated
 
@@ -426,15 +508,23 @@ def inject_text_statements_from_file(
     *,
     templates_dir: Path = TEMPLATES_DIR,
 ) -> dict[str, str]:
-    """Read ``text_statements.json`` and inject the section if present; else unchanged."""
-    loaded = load_text_statements_payload(path)
-    if loaded is None:
-        return rendered
-    statements, note = loaded
+    """Read ``text_statements.json`` and replace/inject the section (always present)."""
+    meta = load_text_statements_metadata(path)
+    if meta is None:
+        return inject_text_statements_section(
+            rendered,
+            [],
+            empty_reason="language model not enabled",
+            diagnostic="Statements: none (language model not enabled)",
+            show_when_empty=True,
+            templates_dir=templates_dir,
+        )
     return inject_text_statements_section(
         rendered,
-        statements,
-        note=note,
+        meta["statements"],
+        note=meta["note"],
+        empty_reason=meta["empty_reason"],
+        diagnostic=meta["diagnostic"],
         show_when_empty=True,
         templates_dir=templates_dir,
     )

@@ -232,7 +232,7 @@ def _scan_pdf_links_and_captions(
                                     urls.append(uri)
                         except Exception as exc:
                             page_failed = True
-                            logger.warning(
+                            logger.debug(
                                 "Could not read %s on page %d (%s).",
                                 attr_name,
                                 page_idx,
@@ -253,6 +253,10 @@ def _scan_pdf_links_and_captions(
                     ]
                     if found:
                         captions_by_page[page_idx] = found
+            if trace_notes:
+                count = len(trace_notes)
+                noun = "page" if count == 1 else "pages"
+                logger.warning("link annotations unreadable on %d %s", count, noun)
     except Exception as exc:
         logger.warning("Could not open PDF for link/caption scan (%s).", type(exc).__name__)
         if read_links and not trace_notes:

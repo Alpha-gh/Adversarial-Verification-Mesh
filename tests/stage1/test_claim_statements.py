@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from mesh.contracts import ReasonCode
 from mesh.extractor import (
     CLAIM_STATEMENTS_SCHEMA,
@@ -428,3 +430,132 @@ def test_token_count_propagates_to_claims_file_for_no_repo_and_repo_paths(tmp_pa
     both_claims = both_extractor.extract("https://arxiv.org/abs/2401.05555")
     assert len(both_llm.requests) == 2
     assert both_claims.extraction_trace.tokens == 350
+
+
+def test_merged_word_title_uses_spaced_page1_text() -> None:
+    page1 = "A Model for Sustainable Urban Transit\nAbstract: We study city buses."
+    assert (
+        resolve_verified_title(
+            "ModelforSustainable",
+            page1_text=page1,
+            fallback_title="ModelforSustainable",
+        )
+        == "Model for Sustainable"
+    )
+    assert (
+        resolve_verified_title(
+            "A Model for Sustainable Urban Transit",
+            page1_text=page1,
+        )
+        == "A Model for Sustainable Urban Transit"
+    )
+    # Metadata title without spaces falls back to spaced page-1 text.
+    assert (
+        resolve_verified_title(
+            None,
+            page1_text=page1,
+            fallback_title="AModelforSustainableUrbanTransit",
+        )
+        == "A Model for Sustainable Urban Transit"
+    )
+
+
+def test_prompt_always_includes_pages_1_2_and_last_page_before_references() -> None:
+    pages = [
+        "Page 1 Abstract: overview. " + ("a" * 300),
+        "Page 2 Introduction: motivation. " + ("b" * 300),
+        "Page 3 Method details. " + ("c" * 300),
+        "Page 4 Conclusion: we outperform baselines. " + ("d" * 300),
+        "References\n[1] Smith 2020. " + ("r" * 300),
+    ]
+    selected = select_pages_for_prompt(pages, max_chars=450)
+    page_nums = [p for p, _ in selected]
+    assert page_nums == [1, 2, 4]
+
+
+def test_diagnostic_counts_and_annotation_summary_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: Any,
+    tmp_path: Path,
+) -> None:
+    import importlib
+    import logging
+    from types import SimpleNamespace
+
+    from mesh.extractor.extractor import _scan_pdf_links_and_captions
+
+    # Diagnostic counts for proposed/verified/dropped.
+    pages = ["Title\nAlpha achieves 91% accuracy.\nBeta achieves 82% accuracy."]
+    llm = _ScriptedClaimLLM(
+        [
+            _json_response(
+                {
+                    "title": "Title",
+                    "statements": [
+                        {"quote": "Alpha achieves 91% accuracy.", "page": 1, "kind": "result"},
+                        {"quote": "Gamma achieves 99% accuracy.", "page": 1, "kind": "result"},
+                    ],
+                }
+            )
+        ]
+    )
+    res = extract_claim_statements_with_llm(pages, llm_client=llm)
+    assert res.proposed_count == 2
+    assert res.verified_count == 1
+    assert res.dropped_count == 1
+    assert res.diagnostic == (
+        "Statements: model call used; 2 proposed, 1 verified (1 dropped: quote not found in text)"
+    )
+
+    # Failed model call on text with no pattern-scan hits sets empty_reason="model call failed".
+    fail_llm = _ScriptedClaimLLM([LLMRateLimitError("429")])
+    fail_res = extract_claim_statements_with_llm(
+        ["Pure qualitative prose with zero digits."],
+        llm_client=fail_llm,
+    )
+    assert fail_res.statements == []
+    assert fail_res.empty_reason == "model call failed"
+    assert fail_res.diagnostic == f"Statements: {FALLBACK_NOTE}"
+
+    # Single summary warning line for unreadable annotations; per-page at DEBUG only.
+    class _BrokenPage:
+        @property
+        def annots(self) -> Any:
+            raise ValueError("bad annot")
+
+        @property
+        def hyperlinks(self) -> Any:
+            raise ValueError("bad link")
+
+    class _FakePdf:
+        def __init__(self) -> None:
+            self.pages = [_BrokenPage(), _BrokenPage(), _BrokenPage()]
+
+        def __enter__(self) -> _FakePdf:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+    orig_import = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name: (
+            SimpleNamespace(open=lambda _p: _FakePdf())
+            if name == "pdfplumber"
+            else orig_import(name)
+        ),
+    )
+    dummy = tmp_path / "broken.pdf"
+    dummy.write_bytes(b"%PDF-1.4\n")
+    with caplog.at_level(logging.DEBUG, logger="mesh.extractor.extractor"):
+        _urls, _caps, notes = _scan_pdf_links_and_captions(
+            dummy, read_links=True, caption_pages=set()
+        )
+    assert len(notes) == 3
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    debugs = [r for r in caplog.records if r.levelno == logging.DEBUG]
+    assert len(warnings) == 1
+    assert warnings[0].getMessage() == "link annotations unreadable on 3 pages"
+    assert any("Could not read annots on page 1" in r.getMessage() for r in debugs)

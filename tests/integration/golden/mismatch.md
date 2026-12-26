@@ -25,3 +25,11 @@ Status: Measured runs fell outside the tolerance band (delta: **-0.0480 (-4.80 p
 
 #### Likely-Cause Hypotheses
 - **[mismatch_outside_band]** This gap may stem from differences in checkpoint selection, preprocessing steps, evaluation split configuration, or library versions relative to the paper setup. _One helpful check is to compare the pinned commit, package versions, and exact evaluation flags against the paper's appendix or README instructions._
+
+## What the paper claims (stated in text, not checked)
+
+No statements were extracted (language model not enabled).
+
+Mesh checks table values against code and does not evaluate these sentences.
+
+Statements: none (language model not enabled)

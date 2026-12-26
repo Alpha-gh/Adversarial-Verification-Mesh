@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import platform
 import shlex
 import time
@@ -66,10 +67,12 @@ from mesh.orchestrator.states import (
 )
 from mesh.orchestrator.store import JobRecord, JobStore, OverlayRecord
 from mesh.reporter import (
+    TEXT_STATEMENTS_FILENAME,
     format_source_line,
     inject_added_deps_header,
     inject_history_section,
     inject_source_header,
+    inject_text_statements_from_file,
 )
 
 JUDGE_VERSION = "0.1.0"
@@ -420,6 +423,26 @@ class Orchestrator:
             claims_file.model_dump_json(indent=2) + "\n",
             encoding="utf-8",
         )
+        stmt_result = getattr(self.extractor, "last_text_statements_result", None)
+        stmt_path = job.artifacts.root / TEXT_STATEMENTS_FILENAME
+        if stmt_result is not None and hasattr(stmt_result, "to_dict"):
+            stmt_path.write_text(
+                json.dumps(stmt_result.to_dict(), indent=2) + "\n",
+                encoding="utf-8",
+            )
+        elif type(self.extractor).__name__ == "FakeClaimExtractor":
+            stmt_path.write_text(
+                json.dumps(
+                    {
+                        "statements": [],
+                        "empty_reason": "stub extractor in use",
+                        "diagnostic": "Statements: none (stub extractor in use)",
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
         self.store.transition(
             job_id,
             JobState.AWAITING_APPROVAL,
@@ -738,6 +761,10 @@ class Orchestrator:
                 job.added_dependencies,
                 job.added_versions,
             )
+        rendered = inject_text_statements_from_file(
+            rendered,
+            job.artifacts.root / TEXT_STATEMENTS_FILENAME,
+        )
         history = self.load_overlay_history(job.job_id)
         if history:
             rendered = inject_history_section(rendered, history)

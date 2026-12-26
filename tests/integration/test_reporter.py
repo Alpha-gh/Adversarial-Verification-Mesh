@@ -401,8 +401,8 @@ def test_text_statements_side_file_absent_shows_reason_without_duplicating(tmp_p
     after = inject_text_statements_from_file(base, missing)
     for fmt in ("report.md", "report.html"):
         assert after[fmt].count("What the paper claims (stated in text, not checked)") == 1
-        assert "No statements were extracted (language model not enabled)." in after[fmt]
-        assert "Statements: none (language model not enabled)" in after[fmt]
+        assert "No statements were extracted (stub extractor in use)." in after[fmt]
+        assert "Statements: none (stub extractor in use)" in after[fmt]
         assert (
             "Mesh checks table values against code and does not evaluate these sentences."
             in after[fmt]

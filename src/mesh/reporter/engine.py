@@ -405,7 +405,7 @@ def load_text_statements_metadata(path: Path) -> dict[str, Any] | None:
             else:
                 diagnostic = f"Statements: {len(normalized)} verified"
         else:
-            reason_label = empty_reason or "language model not enabled"
+            reason_label = empty_reason or "stub extractor in use"
             diagnostic = f"Statements: none ({reason_label})"
     if not normalized and empty_reason is None:
         empty_reason = "model call failed" if note is not None else "none passed verification"
@@ -439,7 +439,7 @@ def inject_text_statements_section(
     clean_reason = _clean_line(empty_reason)
     clean_diagnostic = _clean_line(diagnostic)
     if not normalized and clean_reason is None:
-        clean_reason = "model call failed" if clean_note else "language model not enabled"
+        clean_reason = "model call failed" if clean_note else "stub extractor in use"
     if clean_diagnostic is None:
         if clean_note:
             clean_diagnostic = f"Statements: {clean_note}"
@@ -474,7 +474,13 @@ def inject_text_statements_section(
         base_md = updated["report.md"]
         idx_md = base_md.find(_TEXT_STATEMENTS_MD_HEADING)
         if idx_md != -1:
-            updated["report.md"] = base_md[:idx_md].rstrip() + "\n\n" + section_md.strip() + "\n"
+            next_heading = base_md.find("\n## ", idx_md + len(_TEXT_STATEMENTS_MD_HEADING))
+            tail = base_md[next_heading:].lstrip("\n") if next_heading != -1 else ""
+            before = base_md[:idx_md].rstrip()
+            if tail:
+                updated["report.md"] = f"{before}\n\n{section_md.strip()}\n\n{tail.rstrip()}\n"
+            else:
+                updated["report.md"] = f"{before}\n\n{section_md.strip()}\n"
         else:
             updated["report.md"] = base_md.rstrip() + "\n\n" + section_md.strip() + "\n"
 
@@ -514,8 +520,8 @@ def inject_text_statements_from_file(
         return inject_text_statements_section(
             rendered,
             [],
-            empty_reason="language model not enabled",
-            diagnostic="Statements: none (language model not enabled)",
+            empty_reason="stub extractor in use",
+            diagnostic="Statements: none (stub extractor in use)",
             show_when_empty=True,
             templates_dir=templates_dir,
         )

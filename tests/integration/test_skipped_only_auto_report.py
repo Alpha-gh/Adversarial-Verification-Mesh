@@ -326,3 +326,110 @@ def test_no_repo_five_item_report_separates_tables_and_notes(tmp_path: Path) -> 
     assert "No public GitHub repository link found" in why_section
     assert "2 other table(s) had no numeric cells." in why_section
     assert find_banned_words(md_text) == []
+
+
+def test_build_extractor_upload_no_repo_no_table_writes_verified_quotes_to_report(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from mesh.ingest.models import RepoReconResult
+    from mesh.ingest.pdf_guard import InspectedPdf
+    from mesh.llm.models import LLMRequest, LLMResponse, LLMUsage, UsageSummary
+    from mesh.orchestrator.real_stages import build_extractor
+    from mesh.reporter import TEXT_STATEMENTS_FILENAME
+
+    class _FakeRecon:
+        def recon_from_paper_text(self, **_kwargs: object) -> RepoReconResult:
+            return RepoReconResult(
+                status="NO_REPO",
+                reason_code=ReasonCode.NO_REPO,
+                detail="No public GitHub repository link found in PDF text.",
+            )
+
+    class _FakeLLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def model(self) -> str:
+            return "gemini-fake"
+
+        def generate_json(self, request: LLMRequest) -> LLMResponse:
+            self.calls += 1
+            assert request.prompt_name == "claim_statements"
+            payload = {
+                "title": "Sample ML Paper Without Identifier Stamp",
+                "statements": [
+                    {
+                        "quote": "Sample ML Paper Without Identifier Stamp",
+                        "page": 1,
+                        "kind": "contribution",
+                    }
+                ],
+            }
+            return LLMResponse(
+                model=self.model,
+                prompt_hash="1" * 64,
+                data=payload,
+                raw_text=json.dumps(payload),
+                usage=LLMUsage(120, 30, 150, 0.0),
+                prompt_name=request.prompt_name,
+                prompt_version=request.prompt_version,
+            )
+
+        def usage_summary(self) -> UsageSummary:
+            return UsageSummary(
+                self.model,
+                "1" * 64 if self.calls else "",
+                150 * self.calls,
+                0.0,
+                120 * self.calls,
+                30 * self.calls,
+                self.calls,
+                0,
+                0,
+            )
+
+    fake_llm = _FakeLLM()
+    settings = MeshSettings(runs_dir=tmp_path, db_path=tmp_path / "mesh.db")
+    extractor = build_extractor(
+        settings=settings,
+        env={},
+        recon_client=_FakeRecon(),
+        llm_client=fake_llm,
+        pdf_inspector=lambda _p, **_kw: InspectedPdf(
+            sha256="f" * 64,
+            size_bytes=256,
+            page_count=1,
+            title="Sample Paper",
+            filename="no_repo.pdf",
+            first_page_text="Sample Paper\nOur method improves accuracy by 12.5% on benchmark X.",
+            full_text="Sample Paper\nOur method improves accuracy by 12.5% on benchmark X.",
+            tables=(),
+        ),
+    )
+    orch = Orchestrator(settings, extractor=extractor, runner=_SpyRunner())
+    client = TestClient(create_app(settings, orchestrator=orch))
+
+    resp = client.post(
+        "/api/jobs/upload",
+        files={"file": ("no_repo.pdf", NO_STAMP_PDF.read_bytes(), "application/pdf")},
+        data={"confirm_public": "true"},
+    )
+    assert resp.status_code == 201, resp.text
+    job_id = resp.json()["job_id"]
+    assert resp.json()["state"] == JobState.REPORTED.value
+    assert fake_llm.calls == 1
+
+    # Side file exists under runs/<job_id>/text_statements.json.
+    side_file = tmp_path / job_id / TEXT_STATEMENTS_FILENAME
+    assert side_file.is_file()
+
+    # Verified quote appears in report.md (NOT "language model not enabled").
+    md_text = client.get(f"/api/jobs/{job_id}/report?format=md").text
+    assert "## What the paper claims (stated in text, not checked)" in md_text
+    assert '1. "Sample ML Paper Without Identifier Stamp" (page 1, contribution)' in md_text
+    assert "language model not enabled" not in md_text
+    assert "stub extractor in use" not in md_text
+    assert "Statements: model call used; 1 proposed, 1 verified" in md_text

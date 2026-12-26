@@ -151,20 +151,44 @@ def test_prompt_injection_is_delimited_and_extra_schema_fields_rejected() -> Non
     assert "[PAPER_TEXT_END_ESCAPED]" in prompt
     assert "untrusted data" in prompt.lower()
 
-    # Schema rejects extra properties injected by a compromised output.
+    # Schema rejects extra properties injected by a compromised output, retries once, then stops.
     bad_payload = {"title": "My Real Paper Title", "statements": [], "injected": True}
-    llm = _ScriptedClaimLLM([_json_response(bad_payload)])
+    llm = _ScriptedClaimLLM([_json_response(bad_payload), _json_response(bad_payload)])
     result = extract_claim_statements_with_llm([injected_page], llm_client=llm)
-    assert result.source == "pattern_scan"
-    assert result.note == FALLBACK_NOTE
+    assert len(llm.requests) == 2
+    assert "STRICT RETRY" in llm.requests[1].user_prompt
+    assert result.source == "llm_invalid_json"
+    assert result.empty_reason == "none passed verification"
     assert llm.requests[0].response_schema == CLAIM_STATEMENTS_SCHEMA
     assert injected_page not in llm.requests[0].system_instruction
 
-    # Non-JSON raw_text is also rejected cleanly.
-    llm_non_json = _ScriptedClaimLLM([_json_response({}, raw_text="not valid json {{{")])
+    # Non-JSON raw_text retries once; if retry succeeds, returns verified quotes.
+    valid_retry_payload = {
+        "title": "My Real Paper Title",
+        "statements": [],
+    }
+    llm_retry_ok = _ScriptedClaimLLM(
+        [
+            _json_response({}, raw_text="not valid json {{{"),
+            _json_response(valid_retry_payload),
+        ]
+    )
+    res_retry_ok = extract_claim_statements_with_llm([injected_page], llm_client=llm_retry_ok)
+    assert len(llm_retry_ok.requests) == 2
+    assert res_retry_ok.source == "llm"
+    assert res_retry_ok.empty_reason == "none passed verification"
+
+    # Non-JSON raw_text on both attempts reports "none passed verification".
+    llm_non_json = _ScriptedClaimLLM(
+        [
+            _json_response({}, raw_text="not valid json {{{"),
+            _json_response({}, raw_text="still not json"),
+        ]
+    )
     res_non_json = extract_claim_statements_with_llm([injected_page], llm_client=llm_non_json)
-    assert res_non_json.source == "pattern_scan"
-    assert res_non_json.note == FALLBACK_NOTE
+    assert len(llm_non_json.requests) == 2
+    assert res_non_json.source == "llm_invalid_json"
+    assert res_non_json.empty_reason == "none passed verification"
 
 
 def test_wrong_or_sciencedirect_title_is_replaced_by_largest_non_boilerplate_block() -> None:
@@ -507,15 +531,37 @@ def test_diagnostic_counts_and_annotation_summary_warning(
         "Statements: model call used; 2 proposed, 1 verified (1 dropped: quote not found in text)"
     )
 
-    # Failed model call on text with no pattern-scan hits sets empty_reason="model call failed".
-    fail_llm = _ScriptedClaimLLM([LLMRateLimitError("429")])
+    # Failed model call on text with no pattern-scan hits sets exact error-class reason.
+    from mesh.llm.errors import LLMAuthError
+
+    fail_llm = _ScriptedClaimLLM([LLMRateLimitError("429 secret-token-must-not-print")])
     fail_res = extract_claim_statements_with_llm(
         ["Pure qualitative prose with zero digits."],
         llm_client=fail_llm,
     )
     assert fail_res.statements == []
-    assert fail_res.empty_reason == "model call failed"
-    assert fail_res.diagnostic == f"Statements: {FALLBACK_NOTE}"
+    assert fail_res.empty_reason == "model call failed: LLMRateLimitError"
+    assert "secret-token-must-not-print" not in fail_res.empty_reason
+    assert "secret-token-must-not-print" not in fail_res.diagnostic
+    assert fail_res.diagnostic == "Statements: model call failed: LLMRateLimitError"
+
+    # Missing API key reason string.
+    auth_llm = _ScriptedClaimLLM([LLMAuthError("missing key AIzaSECRET")])
+    auth_res = extract_claim_statements_with_llm(
+        ["Pure qualitative prose with zero digits."],
+        llm_client=auth_llm,
+    )
+    assert auth_res.empty_reason == "GEMINI_API_KEY not set"
+    assert "AIzaSECRET" not in auth_res.diagnostic
+
+    # Budget exhausted reason string.
+    budget_llm = _ScriptedClaimLLM([BudgetExceededError("cap reached")])
+    budget_res = extract_claim_statements_with_llm(
+        ["Pure qualitative prose with zero digits."],
+        llm_client=budget_llm,
+    )
+    assert budget_res.empty_reason == "budget exhausted"
+    assert budget_res.diagnostic == "Statements: budget exhausted"
 
     # Single summary warning line for unreadable annotations; per-page at DEBUG only.
     class _BrokenPage:

@@ -2,7 +2,7 @@
 
 `mesh` checks whether numeric results reported in tables of public research papers match what the paper's public GitHub repository outputs when executed in a container sandbox.
 
-> **Important default notice:** Out of the box, `mesh` runs with **stub stages** (`FakeClaimExtractor` and `FakeClaimRunner`), which return **fake sample results** without calling any LLM, network, or Docker daemon. Real sandbox runs happen only on GitHub Actions or GitHub Codespaces with Docker (see [Use It in Your Browser](#use-it-in-your-browser) and [Safety and Privacy](#safety-and-privacy)).
+> **Important default notice:** Out of the box, `mesh` runs with **stub stages** (`FakeClaimExtractor` and `FakeClaimRunner`), which return **fake sample results** without calling any LLM, network, or Docker daemon. Real sandbox runs happen only on GitHub Actions or GitHub Codespaces with Docker (see [Use It in Your Browser](#use-it-in-your-browser) and [Safety and Privacy](#safety-and-privacy)). for the video: https://youtu.be/VZDzvXtQego 
 
 ## 1. What Mesh Is and Is Not
 

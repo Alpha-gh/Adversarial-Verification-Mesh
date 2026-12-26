@@ -21,3 +21,11 @@ Status: Skipped and not a penalty (NO_REPO).
 
 #### Likely-Cause Hypotheses
 - **[unverifiable_no_repo]** No public repository link was identified for this item, so automated execution could not be attempted. _This claim is skipped and is not a penalty. If a public repository is available, supplying its URL enables verification._
+
+## What the paper claims (stated in text, not checked)
+
+No statements were extracted (language model not enabled).
+
+Mesh checks table values against code and does not evaluate these sentences.
+
+Statements: none (language model not enabled)

@@ -392,16 +392,21 @@ def test_shared_hypotheses_grouped_once_for_three_failed_claims() -> None:
     assert "unverifiable_timeout" in mixed_out["report.md"]
 
 
-def test_text_statements_side_file_absent_leaves_report_unchanged(tmp_path: Path) -> None:
+def test_text_statements_side_file_absent_shows_reason_without_duplicating(tmp_path: Path) -> None:
     from mesh.reporter import TEXT_STATEMENTS_FILENAME, inject_text_statements_from_file
 
     claims_file, verdicts_file = _load_fixtures()
     base = MeshReporter().render(claims_file, verdicts_file)
     missing = tmp_path / TEXT_STATEMENTS_FILENAME
     after = inject_text_statements_from_file(base, missing)
-    assert after == base
-    assert "What the paper claims (stated in text, not checked)" not in after["report.md"]
-    assert "What the paper claims (stated in text, not checked)" not in after["report.html"]
+    for fmt in ("report.md", "report.html"):
+        assert after[fmt].count("What the paper claims (stated in text, not checked)") == 1
+        assert "No statements were extracted (language model not enabled)." in after[fmt]
+        assert "Statements: none (language model not enabled)" in after[fmt]
+        assert (
+            "Mesh checks table values against code and does not evaluate these sentences."
+            in after[fmt]
+        )
 
 
 def test_text_statements_section_renders_and_escapes_script(tmp_path: Path) -> None:
@@ -453,16 +458,48 @@ def test_text_statements_section_renders_and_escapes_script(tmp_path: Path) -> N
     speedup_line = next(line for line in out["report.md"].splitlines() if "Speedup of 2.5x" in line)
     assert len(speedup_line) <= 340
 
-    # Empty statements list in an existing side file renders explicit empty message.
+    # Empty statements list with model failure reason renders explicit reason and diagnostic.
     empty_side = tmp_path / "empty_text_statements.json"
-    empty_side.write_text(json.dumps({"statements": []}), encoding="utf-8")
+    empty_side.write_text(
+        json.dumps(
+            {
+                "statements": [],
+                "empty_reason": "model call failed",
+                "diagnostic": "Statements: pattern scan (language model unavailable)",
+            }
+        ),
+        encoding="utf-8",
+    )
     empty_out = inject_text_statements_from_file(base, empty_side)
     for fmt in ("report.md", "report.html"):
-        assert "What the paper claims (stated in text, not checked)" in empty_out[fmt]
-        assert "No statements were extracted." in empty_out[fmt]
+        assert empty_out[fmt].count("What the paper claims (stated in text, not checked)") == 1
+        assert "No statements were extracted (model call failed)." in empty_out[fmt]
+        assert "Statements: pattern scan (language model unavailable)" in empty_out[fmt]
         assert (
             "Mesh checks table values against code and does not evaluate these sentences."
             in empty_out[fmt]
+        )
+
+    # Proposed/verified/dropped diagnostic line rendered accurately.
+    diag_side = tmp_path / "diag_text_statements.json"
+    diag_side.write_text(
+        json.dumps(
+            {
+                "statements": [
+                    {"quote": "We achieve 81.4% accuracy.", "page": 1, "kind": "result"}
+                ],
+                "proposed_count": 9,
+                "verified_count": 6,
+                "dropped_count": 3,
+            }
+        ),
+        encoding="utf-8",
+    )
+    diag_out = inject_text_statements_from_file(base, diag_side)
+    for fmt in ("report.md", "report.html"):
+        assert (
+            "Statements: model call used; 9 proposed, 6 verified "
+            "(3 dropped: quote not found in text)" in diag_out[fmt]
         )
 
 

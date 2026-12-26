@@ -26,3 +26,11 @@ ModuleNotFoundError: No module named 'timm'
 
 #### Likely-Cause Hypotheses
 - **[build_import_error]** An undeclared dependency or optional package extra may be missing from the repository's dependency specification. _Consider checking the traceback for the missing module name. The authors could add the dependency to the repository's requirements file; overlay dependency pins are recorded only and are not applied yet._
+
+## What the paper claims (stated in text, not checked)
+
+No statements were extracted (language model not enabled).
+
+Mesh checks table values against code and does not evaluate these sentences.
+
+Statements: none (language model not enabled)

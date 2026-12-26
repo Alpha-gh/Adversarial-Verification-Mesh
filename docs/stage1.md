@@ -24,7 +24,7 @@ Stage 1 turns either a public arXiv paper URL (or bare arXiv ID) into a validate
 ### Key Settings
 - **`LLMSettings` (`mesh.llm`):** `max_tokens` defaults to `DEFAULT_MAX_TOKENS = 100_000` (conservative active guard). Missing `price_table` entry logs a warning because cost defaults to `0.0` and cost caps cannot fire.
 - **`ExtractorSettings` (`mesh.extractor`):** `schema_version="1.0"` (arXiv), `pdf_schema_version="1.1"` (uploaded PDF), `max_claims=3`, `default_tolerance_value=0.005` (`abs`), `min_timeout_s=30`, `max_timeout_s=600`, `max_schema_retries=2`, `skip_gpu_claims=True`, `latex_confidence=0.9`, `pdf_confidence=0.6`, configurable `ContextLimits`, and `PdfGuardSettings`.
-- **`PdfGuardSettings` (`mesh.ingest`):** `max_bytes=20 MiB`, `max_pages=200`, `parse_timeout_s=15.0`, `max_memory_mb=512`, `min_text_chars=1`, `max_title_length=200`.
+- **`PdfGuardSettings` (`mesh.ingest`):** `max_bytes=20 MiB`, `max_pages=200`, `parse_timeout_s=60.0`, `max_memory_mb=512`, `min_text_chars=1`, `max_title_length=200`.
 
 ## Usage
 

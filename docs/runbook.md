@@ -33,7 +33,7 @@ uv run mesh eval --limit 3 --output-dir runs/eval
 | --- | --- | --- |
 | `max_bytes` | `MESH_PDF_MAX_BYTES` | `20971520` (20 MB) |
 | `max_pages` | `MESH_PDF_MAX_PAGES` | `200` |
-| `parse_timeout_s` | `MESH_PDF_PARSE_TIMEOUT_S` | `5.0` s *(orchestrator intake; Stage 1 `PdfGuardSettings.parse_timeout_s` defaults to `15.0` s)* |
+| `parse_timeout_s` | `MESH_PDF_PARSE_TIMEOUT_S` | `15.0` s *(orchestrator intake; Stage 1 `PdfGuardSettings.parse_timeout_s` defaults to `60.0` s)* |
 
 ## Configuration & Stage Registry
 Settings load with precedence: defaults < optional TOML file (`--config` or `MESH_CONFIG`) < `MESH_*` environment variables.
@@ -54,7 +54,7 @@ Other key env vars: `MESH_RUNS_DIR`, `MESH_DB_PATH`, `MESH_MAX_CLAIMS`, `MESH_MA
 - **FastAPI** (`uvicorn mesh.api:app`, all routes mounted under `/api`):
   - `GET /api/health`, `GET /api/config`, `GET /api/benchmark`
   - `GET /api/jobs`, `POST /api/jobs` (JSON URL), `POST /api/jobs/upload` (multipart PDF), `GET /api/jobs/{job_id}`
-  - `GET /api/jobs/{job_id}/claims`, `GET /api/jobs/{job_id}/verdicts`, `GET /api/jobs/{job_id}/report?format=md|html`, `GET /api/jobs/{job_id}/missing-deps`
+  - `GET /api/jobs/{job_id}/claims`, `GET /api/jobs/{job_id}/verdicts`, `GET /api/jobs/{job_id}/report?format=md|html` *(downloaded in the browser via `fetch` + `Blob` as `mesh-report-<job_id>.md` / `.html`; formatted HTML renders in `<iframe sandbox="" srcDoc=...>`)*, `GET /api/jobs/{job_id}/missing-deps`
   - `GET /api/jobs/{job_id}/source/pdf` (stored uploads only), `GET /api/jobs/{job_id}/source/tables`, `GET /api/jobs/{job_id}/repo/file?path=...`
   - `POST /api/jobs/{job_id}/approve` (runs selected claims on single-worker background executor), `POST /api/jobs/{job_id}/cancel`
   - `GET /api/jobs/{job_id}/events?since_seq=N`, `GET /api/jobs/{job_id}/events/stream`
@@ -140,6 +140,8 @@ The root `tests/conftest.py` defines an `autouse` fixture that clears all ambien
 - **Non-arXiv PDF uploads require explicit confirmation**: non-arXiv PDFs are accepted only with `--confirm-public` (`confirm_public=true` in the API) and send paper text to a third-party LLM (`schema_version: "1.1"`, `source_kind: "pdf_upload"`).
 - **CLI `--repo-url` requires `--pdf`**: `src/mesh/cli.py` rejects `--repo-url` (and `--confirm-public`) when passed with an arXiv URL instead of `--pdf`.
 - **PDF source preview**: `GET /api/jobs/{job_id}/source/pdf` serves only stored uploads under `runs/<job_id>/input/` and returns `404` for arXiv URL jobs.
+- **No-repo / skipped-only jobs**: when extraction emits `claims=[]` and non-empty `skipped`, the orchestrator auto-finalizes the job to `REPORTED` with `runner_kind="none"` (zero execution events) and generates a `"Reproducibility report: no code was run"` report.
+- **Side file `text_statements.json`**: Stage 1 runs one experimental `LLMClient` call (`prompt_name="claim_statements"`) for verbatim quotes and title verification, persisted as `runs/<job_id>/text_statements.json` (outside frozen contracts) and rendered under `What the paper claims (stated in text, not checked)` with diagnostic reasons when empty.
 - **No Gemini price table configured**: `real_stages.py` does not pass `price_table` or `max_cost` to `LLMSettings`, so the cost cap does not trigger (the token cap does).
 - **Overlay pins & env overrides**: under frozen contracts v0.1, `Claim` has no fields for `dependency_pins` or `env` overrides; only validated `extra_flags` are appended to `Claim.entry.argv`. Pins and redacted env vars are recorded in `status_log.jsonl` and noted in the report `History` section (proposal in `docs/decisions.md`).
 - **Draft-only issue formatter**: `format_github_issue_draft()` produces text only and never posts to GitHub.

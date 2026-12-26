@@ -37,6 +37,7 @@ Every transition is persisted in SQLite (`runs/mesh.db` by default, schema versi
 
 Per-job directory layout:
 - `runs/<job_id>/claims.json`
+- `runs/<job_id>/text_statements.json` (side file; verbatim quotes or empty reason/diagnostic, outside frozen contracts)
 - `runs/<job_id>/verdicts.json`
 - `runs/<job_id>/runs/`
 - `runs/<job_id>/report.md`
@@ -47,6 +48,8 @@ Per-job directory layout:
 - `runs/<job_id>/input/` (validated uploaded PDFs)
 
 Jobs resume from their last persisted state: a job interrupted in `RUNNING` resumes from `claims.json` and never repeats extraction.
+
+When extraction returns `claims=[]` and non-empty `skipped` (for example, a paper with no public GitHub repository), the orchestrator auto-finalizes the job (`AWAITING_APPROVAL -> RUNNING -> JUDGED -> REPORTED`) with `runner_kind="none"`, zero execution events, and a `"Reproducibility report: no code was run"` report.
 
 ## CLI
 - `mesh extract <arxiv_url>` or `mesh extract --pdf <path> [--arxiv-id <id> | --confirm-public] [--repo-url <github_url>]` — validates input, extracts claims, pauses at `AWAITING_APPROVAL`. (`--repo-url` and `--confirm-public` are accepted only with `--pdf`.)

@@ -6,6 +6,12 @@
 - **Templates** (`src/mesh/reporter/templates/`):
   - `report.md.j2`: deterministic Markdown Reproducibility Diff (no timestamps, sorted package keys).
   - `report.html.j2`: static self-contained HTML (`autoescape=True`, inline CSS, no external assets).
+  - `text_statements.md.j2` / `text_statements.html.j2`: always-rendered **"What the paper claims (stated in text, not checked)"** section listing verbatim quotes from `runs/<job_id>/text_statements.json` (or explicit empty reason + diagnostic line).
+- **Special rendering rules**:
+  - **No-code-run reports** (`no_code_run`): when `repo` is missing and all verdicts are `UNVERIFIABLE_NO_ARTIFACTS`, renders `"Reproducibility report: no code was run"`, `Tables found (not checked)`, `Why nothing was checked`, and omits per-item execution fields. Next-step wording adapts when `0` numeric values are found.
+  - **Unmeasured claims** (`BUILD_FAILED`, `UNVERIFIABLE_*`, `TIMEOUT`, or null measured/delta): prints `Reported: <value>. Not measured: <short reason> (<CODE>).` instead of `measured n/a | delta n/a`.
+  - **Shared hypotheses**: hypotheses shared across multiple claims in one report print once under `Likely causes (apply to all failed claims above)` (or `Shared likely causes (apply to multiple claims above)` for subsets).
+  - **Paper header**: uses `paper.title` when known and keeps the ID in the `Source:` line.
 - **Rule engine** (`src/mesh/reporter/rules.py`):
   - Data-driven `SIGNATURE_RULES` table mapping `(verdict, reason_code)` (and small-delta non-deterministic runs) to constructive hypotheses phrased as possibilities (`may`, `one possible explanation`).
 - **GitHub-issue draft formatter** (`src/mesh/reporter/issue_formatter.py`):

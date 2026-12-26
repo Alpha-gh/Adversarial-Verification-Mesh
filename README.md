@@ -2,114 +2,130 @@
 
 `mesh` checks whether numeric results reported in tables of public research papers match what the paper's public GitHub repository outputs when executed in a container sandbox.
 
-> **Important default notice:** Out of the box, `mesh` runs with **stub stages** (`FakeClaimExtractor` and `FakeClaimRunner`), which return **fake fixture results** without calling any LLM, network, or Docker daemon. Real sandbox runs happen only on GitHub Actions or Codespaces when opted into explicitly (see [How to Run](#how-to-run) and [Safety and Privacy](#safety-and-privacy)).
+> **Important default notice:** Out of the box, `mesh` runs with **stub stages** (`FakeClaimExtractor` and `FakeClaimRunner`), which return **fake sample results** without calling any LLM, network, or Docker daemon. Real sandbox runs happen only on GitHub Actions or GitHub Codespaces with Docker (see [Use It in Your Browser](#use-it-in-your-browser) and [Safety and Privacy](#safety-and-privacy)).
 
-## What It Is and Is Not
+## 1. What Mesh Is and Is Not
 
 **What it is:**
-- A reproducibility checker that extracts candidate claims from a public arXiv paper (or an uploaded PDF) and its public GitHub repository metadata, runs approved commands in a container sandbox at a pinned commit, and compares measured outputs against reported paper numbers.
-- Backed by a **deterministic Python judge** (`mesh.judge`) that parses metrics, normalizes units, applies tolerance bands, and classifies failures without any LLM.
+- A deterministic checker of numeric table values in a public arXiv paper (or an uploaded PDF) against what the paper's public GitHub repository outputs when executed at a pinned commit.
+- Backed by a **plain Python judge** (`src/mesh/judge/`) that parses metrics, normalizes units, applies tolerance bands, and classifies failures without any language model.
+- The language model (Google Gemini, through `src/mesh/llm/`) is used **only** in Stage 1 (claim extraction and optional verbatim text-statement extraction) and Stage 3 wording helpers, never to decide a verdict.
 - Wired through versioned, frozen JSON contracts (`src/mesh/contracts/`, exported to `contracts/schema/` and `contracts/openapi.json`).
 
 **What it is not:**
-- **Not an AI fact-checker:** Stage 2 (`mesh.runner` and `mesh.judge`) uses zero LLM calls (enforced by `import-linter`).
+- **Not an AI fact-checker** and **does not judge whether a paper is right**.
 - Does not accuse authors of misconduct or infer intent; Stage 3 reports phrase possible causes as hypotheses.
 - Does not execute untrusted repository code on the host machine.
 - Does not silently patch upstream repositories (for example, adding unlisted packages to `requirements.txt`).
 - Does not post GitHub issues or comments automatically (the formatter produces draft text only).
-- Does not report real-world claim-extraction accuracy numbers: the seeded benchmark covers 8 small synthetic toy-repo cases for Stage 2, and CORE-Bench and PaperBench were not run.
 
-## The Four Verdicts
+## 2. The Four Verdicts
 
-Every verdict uses one of four values defined in [`src/mesh/contracts/enums.py`](src/mesh/contracts/enums.py), paired with an allowed reason code:
+Every verdict uses one of the four values defined in [`src/mesh/contracts/enums.py`](src/mesh/contracts/enums.py), paired with an allowed reason code from `VERDICT_REASON_CODES`:
 
 | Verdict | Allowed Reason Codes | Meaning |
 | --- | --- | --- |
 | `MATCH_WITHIN_TOLERANCE` | `IN_BAND`, `EXACT` | Measured value matches the reported value within the configured tolerance band (after unit normalization). |
 | `MISMATCH` | `OUTSIDE_BAND` | Execution succeeded and produced a parsed value outside the configured tolerance band. |
 | `BUILD_FAILED` | `DEP_INSTALL_FAILED`, `IMPORT_ERROR`, `MISSING_FLAG`, `ENTRYPOINT_NOT_FOUND`, `RUNTIME_ERROR` | The repository could not be built or executed cleanly in the sandbox. |
-| `UNVERIFIABLE_NO_ARTIFACTS` | `NO_REPO`, `PRIVATE_DATA`, `GPU_REQUIRED`, `TIMEOUT`, `OOM`, `METRIC_NOT_FOUND` | The claim could not be verified due to missing artifacts, resource limits, or an unparsed output metric. Not treated as a penalty. |
+| `UNVERIFIABLE_NO_ARTIFACTS` | `NO_REPO`, `PRIVATE_DATA`, `GPU_REQUIRED`, `TIMEOUT`, `OOM`, `METRIC_NOT_FOUND` | The claim could not be verified due to missing artifacts, resource limits, or an unparsed output metric. Skipped and not treated as a penalty. |
 
-Skipped items reported by Stage 1 are automatically recorded as `UNVERIFIABLE_NO_ARTIFACTS` verdicts.
+Stage 1 skipped items (for example, when no public repository is linked) are automatically recorded as `UNVERIFIABLE_NO_ARTIFACTS` verdicts.
 
-## The Three Stages
+## 3. The Three Stages
 
 The three stages communicate only through frozen JSON contracts (`schema_version` `"1.0"` or `"1.1"`):
 
-| Stage | Purpose | LLM Allowed? | Primary Output |
-| --- | --- | --- | --- |
-| **Stage 1 · Extractor** | Reads paper source + public GitHub repo metadata to emit claims and skipped items. | Yes (via `mesh.llm`) | `claims.json` |
-| **Stage 2 · Sandbox Runner + Judge** | Clones the pinned commit, runs Phase A (allowlisted install) and Phase B (offline execution) in Docker, parses metrics, normalizes units, applies tolerance rules, and classifies failures. | **No** (enforced by `import-linter`) | `verdicts.json` |
-| **Stage 3 · Reporter** | Renders deterministic Jinja2 templates and rule-based hypotheses for every verdict, plus draft GitHub issue text. | No in default reporter | `report.md`, `report.html` |
+| Stage | Purpose | Where the Code Lives | LLM Allowed? | Primary Output |
+| --- | --- | --- | --- | --- |
+| **Stage 1 · Extractor** | Fetches/reads paper source and public GitHub metadata, extracts candidate claims and skipped items, and extracts verbatim text statements (side file). | `src/mesh/ingest/`, `src/mesh/llm/`, `src/mesh/extractor/` | Yes (via `mesh.llm`) | `claims.json`, `text_statements.json` (side file) |
+| **Stage 2 · Sandbox Runner + Judge** | Clones the pinned commit, runs Phase A (allowlisted install) and Phase B (offline execution) in Docker, parses metrics, normalizes units, applies tolerance rules, and classifies failures. | `src/mesh/runner/`, `src/mesh/judge/`, `docker/` | **No** (enforced by `import-linter`) | `verdicts.json` |
+| **Stage 3 · Reporter** | Renders deterministic Jinja2 templates, rule-based hypotheses, and draft GitHub issue text, plus unverified text statements. | `src/mesh/reporter/` | Wording helpers only; default reporter uses none | `report.md`, `report.html` |
 
-Each job stores its artifacts under `runs/<job_id>/` (job state lives in SQLite `runs/mesh.db`, schema version `5` in `src/mesh/orchestrator/migrations.py`):
+Supporting platform code lives in `src/mesh/contracts/`, `src/mesh/orchestrator/`, `src/mesh/api/`, `src/mesh/eval/`, `src/mesh/cli.py`, and `web/`.
+
+Each job stores its artifacts under `runs/<job_id>/` (job state lives in SQLite `runs/mesh.db`, schema version `5` in [`src/mesh/orchestrator/migrations.py`](src/mesh/orchestrator/migrations.py)):
 - `claims.json` — Stage 1 output contract
+- `text_statements.json` — side file holding verbatim quotes (or fallback/reason metadata), **not** part of the frozen contracts
 - `verdicts.json` — Stage 2 output contract (including skipped items mapped to `UNVERIFIABLE_NO_ARTIFACTS`)
 - `report.md` and `report.html` — Stage 3 Reproducibility Diff reports
-- `events.jsonl` — optional runner progress events (`phase_started`, `claim_started`, `resource_sample`, `verdict_ready`, `job_failed`)
+- `events.jsonl` — runner progress events (`phase_started`, `claim_started`, `resource_sample`, `verdict_ready`, `job_failed`)
 - `trace.jsonl` — job state transitions (`QUEUED`, `EXTRACTING`, `AWAITING_APPROVAL`, `RUNNING`, `JUDGED`, `REPORTED`, `FAILED`, `CANCELLED`)
 - `status_log.jsonl` — append-only log for author overlay submissions, decisions, and reruns
 - `runs/` — per-claim execution logs
 - `input/` — validated uploaded PDFs (when submitted with `--pdf`)
 
-## How to Run
+## 4. Use It in Your Browser
 
-### Prerequisites
-- **Python 3.11** (`requires-python = ">=3.11,<3.12"` in [`pyproject.toml`](pyproject.toml))
-- **[`uv`](https://docs.astral.sh/uv/)**
-- Optional: **Docker** (only for real sandbox runs on GitHub Actions or Codespaces)
-- Optional: **Node.js and `pnpm`** (only for the `web/` frontend)
+### 4a. Demo Mode (Offline — Fake Sample Results)
 
-### Clean-Clone Quickstart (Offline Default Stubs — Fake Results)
-Default stages are `mesh.orchestrator.stubs:FakeClaimExtractor`, `mesh.orchestrator.stubs:FakeClaimRunner`, and `mesh.reporter:MeshReporter`. No API key, network access, or Docker daemon is needed, and the verdicts produced are **fake stub outputs** for exercising the pipeline:
+**Results in demo mode are FAKE sample results, and the web UI labels them clearly as demo/mock data.** No API key, backend server, or Docker daemon is needed — Mock Service Worker serves committed fixtures inside the browser.
+
+```powershell
+pnpm --dir web install
+pnpm --dir web run dev
+```
+
+Open `http://localhost:5173`. By default `VITE_DEMO_MODE` is not `"false"`, so mock mode is active automatically.
+
+You can also run the offline CLI stub quickstart (fake stub outputs) with Python 3.11 and [`uv`](https://docs.astral.sh/uv/):
 
 ```powershell
 git clone https://github.com/Alpha-gh/Adversarial-Verification-Mesh.git
 cd Adversarial-Verification-Mesh
 uv sync --frozen
 
-# End-to-end stub run from a public arXiv URL
 uv run mesh all https://arxiv.org/abs/2401.01234 --execute
-
-# End-to-end stub run from the sample arXiv-stamped PDF fixture
 uv run mesh all --pdf fixtures/sample_arxiv_paper.pdf --execute
-
-# Inspect recorded events for a job
 uv run mesh events <job_id>
-uv run mesh events <job_id> --since-seq 2
 ```
 
-### Step-by-Step Pipeline, Overlays, Evaluation, and API
-Extraction stops at `AWAITING_APPROVAL`; Stage 2 runs only with explicit approval and `--execute`:
+### 4b. Real Mode in GitHub Codespaces
 
-```powershell
-# Extract -> approve & run -> report
-uv run mesh extract https://arxiv.org/abs/2401.01234
-uv run mesh run <job_id> --approve --execute
-uv run mesh report <job_id>
+1. **Create a Codespace** from this repository (Ubuntu environment with Docker available).
+2. **Install Python and web dependencies:**
+   ```bash
+   uv sync --frozen
+   pnpm --dir web install
+   ```
+3. **Set environment variables in your shell** (use `read -s` so the key is never echoed, written to a file, or committed):
+   ```bash
+   read -s -p "GEMINI_API_KEY: " GEMINI_API_KEY; echo
+   export GEMINI_API_KEY
+   export GEMINI_MODEL="gemini-3.5-flash"
+   export MESH_EXTRACTOR="mesh.orchestrator.real_stages:build_extractor"
+   export MESH_RUNNER="sandbox"
+   ```
+   *(Optional: export `GITHUB_TOKEN` with `read -s` to raise GitHub REST API rate limits; it is never passed into PDF worker subprocesses or sandbox containers.)*
+4. **Build the 4 sandbox images** (required before `MESH_RUNNER=sandbox` can execute claims):
+   ```bash
+   docker build -f docker/Dockerfile.py310 -t mesh/sandbox-py310:latest docker
+   docker build -f docker/Dockerfile.py311 -t mesh/sandbox-py311:latest docker
+   docker build -f docker/Dockerfile.py312 -t mesh/sandbox-py312:latest docker
+   docker build -f docker/egress-proxy/Dockerfile -t mesh/egress-proxy:latest docker/egress-proxy
+   ```
+5. **Start the FastAPI backend** (all routes mounted under `/api`, from [`docs/runbook.md`](docs/runbook.md)):
+   ```bash
+   uv run uvicorn mesh.api:app --host 127.0.0.1 --port 8000
+   ```
+6. **In a second terminal, start the web frontend** pointed at the API (from [`docs/ui/web.md`](docs/ui/web.md)):
+   ```bash
+   VITE_DEMO_MODE=false VITE_API_BASE_URL="http://127.0.0.1:8000/api" pnpm --dir web run dev
+   ```
+   *(When using separate Codespaces forwarded ports, set `VITE_API_BASE_URL` to your forwarded port-8000 URL ending in `/api` and make sure CORS allows your forwarded frontend origin.)*
+7. **Open the forwarded port for `5173`** and walk through the flow:
+   1. **Check Paper (`/check`):** Upload a PDF or enter a public arXiv URL (optionally supplying a public GitHub repository URL for PDF uploads).
+   2. **Confirm public:** Tick the confirmation checkbox that the paper is public.
+   3. **Review (`/jobs/:jobId/review`):** Inspect extracted claims (and any undeclared dependencies detected at the pinned commit).
+   4. **Approve:** Click Approve (`POST /api/jobs/{job_id}/approve` enqueues the job on a single-worker background executor).
+   5. **Run (`/jobs/:jobId/run`):** Watch live SSE progress events (`GET /api/jobs/{job_id}/events/stream`, with `Last-Event-ID` replay and polling fallback).
+   6. **Results (`/jobs/:jobId/results`):** Review verdicts, recorded `runner_kind` (`stub`, `sandbox`, `none`, or `unknown`), and any added dependencies.
+   7. **Report (`/jobs/:jobId/report`):** View the formatted report inside a sandboxed `<iframe sandbox="" srcDoc=...>`, toggle **Formatted / Source**, download `mesh-report-<job_id>.md` or `mesh-report-<job_id>.html` (via `fetch` + `Blob`), or click **Print / Save as PDF**.
 
-# Submit, approve, or reject an author overlay YAML (append-only status log)
-uv run mesh rerun --overlay <path-to-overlay.yaml> --job <job_id>
-uv run mesh approve <overlay_id>
-uv run mesh reject <overlay_id> --reason "invalid flag"
+### 4c. Where Real Runs Happen & Upload Privacy
 
-# Fixture-backed harness self-test (NOT a real accuracy measurement)
-uv run mesh eval --self-test --limit 3 --output-dir runs/eval
-
-# Start the FastAPI server (all routes mounted under /api)
-uv run uvicorn mesh.api:app --host 127.0.0.1 --port 8000
-```
-
-### Environment Variables (Names Only — Never Commit Values)
-| Variable | Purpose | Default / Notes |
-| --- | --- | --- |
-| `MESH_EXTRACTOR` | Stage 1 extractor import spec or alias (`stub`, `real`) | Default: `mesh.orchestrator.stubs:FakeClaimExtractor`. Use `mesh.orchestrator.real_stages:build_extractor` (or `real`) for live/replay extraction. |
-| `MESH_RUNNER` | Stage 2 runner import spec or alias (`stub`, `sandbox`, `real`) | Default: `mesh.orchestrator.stubs:FakeClaimRunner` (**fake results**). Use `sandbox` (or `mesh.runner:SandboxClaimRunner`) for Docker execution. |
-| `GEMINI_API_KEY` | Gemini API key read by `mesh.llm.GeminiLLMClient` | Required only for live/record Stage 1 extraction (not needed for stubs or replay). |
-| `GEMINI_MODEL` | Gemini model name for Stage 1 extraction | Required when using `real_stages:build_extractor` (no hardcoded default in `GeminiLLMClient`). |
-| `GITHUB_TOKEN` | Optional GitHub token for `mesh.ingest.GitHubReconClient` | Raises GitHub REST API rate limits; never passed into PDF worker subprocesses or sandbox containers. |
-
-Offline Stage 1 replay uses `MESH_LLM_MODE=replay` and `MESH_LLM_CASSETTE`. Additional `MESH_*` settings are documented in [`docs/runbook.md`](docs/runbook.md).
+- **Real sandbox runs happen only on GitHub Actions or Codespaces with Docker** (not on developer laptops). Unless `MESH_RUNNER=sandbox` is explicitly set, both CLI and web approval default to the offline stub runner (`FakeClaimRunner`), which returns fake results.
+- **PDF upload privacy:** Non-arXiv PDF uploads rely on the user's explicit public-paper confirmation (`--confirm-public` in CLI, checkbox in the web UI) and **send extracted paper text to a third-party language model (Google Gemini)**. Do **not** upload unpublished, confidential, or private manuscripts.
 
 ### Developer Checks (Matching `.github/workflows/ci.yml`)
 ```powershell
@@ -123,51 +139,42 @@ uv run pytest -q
 ```
 `pytest` deselects `docker` and `network` markers by default (`addopts = "-m 'not docker and not network'"`).
 
-## Web Run Flow (`web/`)
+## 5. What You Get for Each Kind of Paper
 
-Run the frontend locally with:
+- **(a) Paper with a public GitHub repository:** Stage 1 extracts runnable table-cell claims (`claims.json`) and pauses at `AWAITING_APPROVAL`. After approval, Stage 2 runs the selected claims inside Docker at the pinned commit and writes `verdicts.json`. Stage 3 generates a **Reproducibility Diff** (`report.md` and `report.html`) showing reported vs. measured vs. delta for `MATCH_WITHIN_TOLERANCE` and `MISMATCH`, concise `Reported: <value>. Not measured: <reason> (<CODE>).` lines for unmeasured claims, shared hypotheses grouped once when multiple failed claims share them, and the `What the paper claims (stated in text, not checked)` section.
+- **(b) Paper with no public GitHub repository:** Jobs with `claims=[]` and non-empty `skipped` **auto-complete without approval or execution** (`runner_kind: "none"`, zero `phase_started` / `claim_started` events) and produce a **"Reproducibility report: no code was run"** report listing:
+  - `Tables found (not checked)` (numeric table summaries, capped at 20; zero-numeric tables collapsed into one count note)
+  - `Why nothing was checked` (neutral explanation stating no code ran, skipped items are not a penalty, and no claim is made about the paper's correctness)
+  - `What the paper claims (stated in text, not checked)` (verified verbatim quotes or an explicit reason if none were extracted)
 
-```powershell
-pnpm --dir web install
-pnpm --dir web dev         # Vite dev server on http://localhost:5173
-pnpm --dir web lint
-pnpm --dir web typecheck
-pnpm --dir web test
-pnpm --dir web build
-pnpm --dir web test:e2e
-```
+## 6. Statements in the Text (Experimental)
 
-By default, `VITE_DEMO_MODE` is enabled (`VITE_DEMO_MODE !== "false"`), so Mock Service Worker serves committed fixtures offline. Set `VITE_DEMO_MODE=false` and `VITE_API_BASE_URL=http://127.0.0.1:8000/api` (including `/api`) to talk to the FastAPI backend.
+In addition to table-cell claims, Stage 1 makes one `LLMClient` call (`prompt_name="claim_statements"`) per paper to extract up to 12 short verbatim English quotes (with page number and `kind`: `result`, `comparison`, `contribution`, or `limitation`) and verify the paper title.
 
-The live API exposes 22 HTTP operations across 20 paths under `/api` (matching [`contracts/openapi.json`](contracts/openapi.json)), and `GET /api/config` reports `runner_kind`, `runner_available`, and `runner_detail`. The header badge shows `Runner · Stub (not real)`, `Runner · Sandbox ready`, or `Runner · Sandbox unavailable` (falling back to `Sandbox · Status not reported` only when `runner_kind` is missing). `JobFrame.tsx` guards `onUseDemo` behind `isDemoModeEnabled()`.
+- **Strict verbatim verification:** Code keeps a quote **only** if it appears word-for-word on the stated page after normalising whitespace, ligatures, and line-end hyphenation (capped at 300 characters at a word boundary, deduplicated). Model paraphrases are dropped.
+- **Shown as context only:** Reports always render the section **"What the paper claims (stated in text, not checked)"** with the closing note: *"Mesh checks table values against code and does not evaluate these sentences."* Statements are stored in the side file `runs/<job_id>/text_statements.json` (not in frozen contracts) and are **never** turned into claims or verdicts.
+- **Explicit fallback and reasons:** When no statements are extracted, the report states why (`stub extractor in use`, `GEMINI_API_KEY not set`, `model call failed: <error class only>`, `budget exhausted`, `none passed verification`, or `no text`) plus a one-line diagnostic count. On LLM failure or budget exhaustion, it falls back to a deterministic pattern scan labelled `statements found by pattern scan (language model unavailable)`.
+- **Experimental status:** This feature is experimental and has not been benchmarked for recall or precision.
 
-The five stages of the web run flow are:
-1. **Approve (`/jobs/:jobId/review`):** Selects claims and optionally checks missing-dependency installation (unticked by default). `POST /api/jobs/{job_id}/approve` persists the selected claims and enqueues the job on a single-worker background executor (`auto_run_on_approve = True` in `src/mesh/api/app.py`).
-2. **Run (`/jobs/:jobId/run`):** Streams progress events over SSE (`GET /api/jobs/{job_id}/events/stream`, with `Last-Event-ID` replay) and falls back to polling `GET /api/jobs/{job_id}/events?since_seq=...`.
-3. **Results (`/jobs/:jobId/results`):** Displays verdicts returned by `GET /api/jobs/{job_id}/verdicts` alongside the recorded `runner_kind` (`stub`, `sandbox`, or `unknown` for legacy jobs) and any `added_dependencies`.
-4. **Report (`/jobs/:jobId/report`):** Renders `GET /api/jobs/{job_id}/report`, generated only when the job reaches `JUDGED`.
-5. **Replies (`/jobs/:jobId/results` drawer & `/overlays`):** Submits, approves, or rejects YAML overlays (`POST /api/jobs/{job_id}/overlays`, `POST /api/overlays/{overlay_id}/approve`, `POST /api/overlays/{overlay_id}/reject`) with an append-only `status_log.jsonl`. Earlier verdicts are never overwritten.
+## 7. Optional Installation of Undeclared Dependencies
 
-The default runner for web approval is still the stub runner (`FakeClaimRunner`), unless the server is started with `MESH_RUNNER=sandbox`.
-
-## Opt-In Installation of Undeclared Dependencies
-
-Repositories sometimes omit packages they import. Before approval, `GET /api/jobs/{job_id}/missing-deps` inspects the entry script and local imports at the pinned commit via `src/mesh/orchestrator/dep_inspector.py` without executing repository code:
+Repositories sometimes omit packages they import. Before approval, `GET /api/jobs/{job_id}/missing-deps` inspects the entry script and local imports at the pinned commit via [`src/mesh/orchestrator/dep_inspector.py`](src/mesh/orchestrator/dep_inspector.py) without executing repository code:
 
 - Excludes Python standard-library modules and local files; caps inspection at 25 files and import depth 4.
-- Checks each undeclared import against a **19-package reviewed PyPI allowlist** for Python 3.10 (`REVIEWED_MISSING_DEP_ALLOWLIST` in `src/mesh/orchestrator/dep_inspector.py`):
+- Checks each undeclared import against a **19-package reviewed PyPI allowlist** for Python 3.10 (`REVIEWED_MISSING_DEP_ALLOWLIST`):
   `click==8.3.1`, `opencv-python-headless==4.11.0.86` (`cv2`), `python-dateutil==2.9.0.post0` (`dateutil`), `Jinja2==3.1.6` (`jinja2`), `joblib==1.5.2`, `matplotlib==3.10.7`, `networkx==3.4.2`, `numpy==2.2.6`, `packaging==25.0`, `pandas==2.3.3`, `Pillow==12.0.0` (`PIL`), `requests==2.32.5`, `scipy==1.15.3`, `six==1.17.0`, `scikit-learn==1.7.2` (`sklearn`), `sympy==1.14.0`, `threadpoolctl==3.6.0`, `tqdm==4.67.1`, `PyYAML==6.0.3` (`yaml`).
 - Marks `torch`, `torchvision`, and `torchaudio` as **not installable** (`DISALLOWED_HOST_PACKAGES`) because CPU-only wheels require `download.pytorch.org`, which is not in the egress allowlist. Any unknown import is also marked not installable.
-- If lookup fails (for example due to rate limiting or fetch error), the API reports an error status (`could not check` rather than `nothing missing`) without blocking a normal run.
-- **Opt-in only:** the Review checkbox (`install_missing_deps`) is unticked by default. When enabled, the server installs only packages from its own analysis (never package names sent by the browser), refuses to overwrite already-declared packages, installs them only inside **Phase A** of the sandbox, records `install_missing_deps`, `added_dependencies`, and `added_versions` on the job (SQLite schema v5), and includes `added_dependencies` in the dependency cache key so cached environments stay separate.
-- **Network and sandbox limits are unchanged:** [`docker/egress-proxy/allowlist.txt`](docker/egress-proxy/allowlist.txt) still permits only the 9 domains (`.pypi.org`, `.pythonhosted.org`, `.huggingface.co`, `.hf.co`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com`, `codeload.github.com`), and container resource/security limits are unchanged.
+- If lookup fails (for example due to rate limiting or fetch error), the API reports `could not check` (never `nothing missing`) without blocking a normal run.
+- **Opt-in only:** the Review checkbox (`install_missing_deps`) is unticked by default. When enabled, the server installs only packages from its own analysis (never package names sent by the browser), refuses to overwrite already-declared packages, installs them only inside **Phase A** of the sandbox, records `install_missing_deps`, `added_dependencies`, and `added_versions` on the job (SQLite schema v5), and includes `added_dependencies` in the dependency cache key.
+- **Network and sandbox limits are unchanged:** [`docker/egress-proxy/allowlist.txt`](docker/egress-proxy/allowlist.txt) permits only 9 domains (`.pypi.org`, `.pythonhosted.org`, `.huggingface.co`, `.hf.co`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com`, `codeload.github.com`), and container resource/security limits are unchanged.
 
-## Evaluation
+## 8. Evaluation
 
 ### Seeded-Error Benchmark (8 Small Synthetic Cases)
-The seeded benchmark uses **8 small synthetic cases** generated by `benchmark/mutations/run_all.py` from `fixtures/repos/toy_honest/` and executed via `.github/workflows/benchmark-eval.yml`. It **tests the Stage 2 sandbox runner and deterministic judge, not claim extraction**. The 6 static YAML files in `benchmark/cases/` are self-test fixtures only (`mesh eval --self-test` is not an accuracy measurement).
+The seeded benchmark uses **8 small synthetic cases** generated by `benchmark/mutations/run_all.py` from `fixtures/repos/toy_honest/` and executed via [`.github/workflows/benchmark-eval.yml`](.github/workflows/benchmark-eval.yml). It **tests the Stage 2 sandbox runner and deterministic judge, not claim extraction**. The 6 static YAML files in `benchmark/cases/` are self-test fixtures only (`mesh eval --self-test` is not an accuracy measurement).
 
-**CORE-Bench and PaperBench were not run.**
+- **CORE-Bench and PaperBench were not run.**
+- **Stage 1 claim-extraction accuracy was not measured.**
 
 | Metric | Result | Notes |
 | --- | --- | --- |
@@ -176,53 +183,43 @@ The seeded benchmark uses **8 small synthetic cases** generated by `benchmark/mu
 | True Mismatch Recall | `2/2` | Expected `MISMATCH` cases detected as `MISMATCH`. |
 | False Alarm Rate | `0/2` | `valid_control` cases flagged as `MISMATCH`. |
 | Build Recovery | `6/8` | Maximum possible on this set (`2` cases are seeded `BUILD_FAILED`). |
-| Cost | `cost: not available (no model price configured)` | No Gemini model price is configured; `registry_runner` sets `cost_usd = None` and `mean_cost_usd = "n/a"` in `src/mesh/eval/harness.py` (`.github/workflows/benchmark-eval.yml` summary text still mentions `cost_usd = 0.0`). |
+| Cost | `cost: not available (no model price configured)` | No Gemini price is configured; `registry_runner` sets `cost_usd = None` and `mean_cost_usd = "n/a"` in `src/mesh/eval/harness.py` and `.github/workflows/benchmark-eval.yml`. |
 
-- **Commit provenance:** the initial seeded benchmark run scored `7/8` and exposed an unenforced per-claim timeout (`claim.entry.timeout_s`), fixed in commit **`262b611`** (**PR #37**, merged as `d812bf1`).
-- **Workflow run IDs:** GitHub Actions run IDs/URLs for the `7/8` and `8/8` runs are **not stored in this repository** and are intentionally not invented here.
+- **Commit provenance:** the initial seeded benchmark run scored `7/8` and exposed an unenforced per-claim timeout (`claim.entry.timeout_s`), fixed in commit **`262b611`** (**PR #37**).
+- **Workflow run IDs:** GitHub Actions run IDs/URLs for these runs are not stored in this repository.
 
-## Real-Paper Run (`arXiv 1902.07153` / `Tiiiger/SGC`)
+## 9. Real-Paper Result and Synthetic `MISMATCH` Example
 
-In one real end-to-end run against **`arXiv 1902.07153`** with the **`Tiiiger/SGC`** repository, all three extracted claims returned **`BUILD_FAILED` (`IMPORT_ERROR`)** because `torch` is undeclared in the repository's requirements file and is not installable under the sandbox network allowlist (`download.pytorch.org` is disallowed).
+- **Real paper (`arXiv 1902.07153`, `Tiiiger/SGC`):** In one real end-to-end run, all three extracted claims returned **`BUILD_FAILED` (`IMPORT_ERROR`)** because `torch` is undeclared in the repository's requirements file and is not installable under the sandbox network allowlist (`download.pytorch.org` is disallowed). This is a **correct verdict** (accurately reflecting that the repo could not be built and executed as declared), **not** a success claim and **not** evidence that the paper's numbers are right or wrong.
+- **Synthetic `MISMATCH` example (`mesh-synthetic-demo`):** To exercise the `MISMATCH` path end to end, we also built a separate 1-page synthetic demo repository (`eval.py` using scikit-learn's built-in `load_digits` dataset, `seed=42`, with exact pinned Python 3.10 dependencies) containing a **planted +5.00 pp error** — Decision Tree reports `77.11%` (matches measured `0.7711`), while Gaussian Naive Bayes deliberately reports `87.89%` against measured `0.8289`. It is a repo we built for testing, not a real research paper.
 
-This is reported as a **correct verdict** (accurately reflecting that the repository could not be built and executed in the sandbox as declared), **not** as a success claim and **not** as evidence that the paper's reported numbers are right or wrong.
+## 10. Safety and Privacy
 
-*(The GitHub Actions run ID for this run is not stored in the repository.)*
+- **Default runner is a stub returning fake results:** Unless you set `MESH_RUNNER=sandbox` (or `--runner sandbox`), both CLI and web approval run `FakeClaimRunner`, which executes no repository code and returns fake fixture verdicts.
+- **Where real sandbox runs happen:** Real Docker sandbox runs are executed **only on GitHub Actions or Codespaces with Docker**.
+- **Rootful Docker (do not claim rootless):** All GitHub Actions Docker runs (`security-docker.yml`, `benchmark-eval.yml`, and `e2e-paper.yml`) run on GitHub-hosted `ubuntu-latest` with **rootful Docker** (`/var/run/docker.sock`).
+- **What the tests prove:**
+  - Offline tests verify frozen contract schemas, argv allowlists, PDF magic-byte/size/page/timeout guards, append-only overlay logs, secret redaction, HTML/Markdown `<script>` escaping, verbatim quote verification, and the `import-linter` rule forbidding `mesh.runner` and `mesh.judge` from importing `mesh.llm`.
+  - Container containment tests (`tests/security`, ≥ 67 collected, and `-m docker`, ≥ 14 collected) run via `.github/workflows/security-docker.yml` inside disposable GitHub-hosted Ubuntu VMs with rootful Docker; containers run as unprivileged `USER 10001:10001` with `cap_drop=["ALL"]`, `no-new-privileges:true`, read-only rootfs in Phase B, `network_mode=none` in Phase B, and named volumes only.
+- **PDF upload privacy:** Non-arXiv PDF uploads rely on the user's explicit `confirm_public` confirmation (`--confirm-public` in CLI, checkbox in the web UI) and send extracted paper text to Google Gemini. Do not upload confidential or unpublished manuscripts.
+- **Secrets:** API keys (`GEMINI_API_KEY`, `GITHUB_TOKEN`) come only from environment variables, are excluded from PDF worker subprocesses and sandbox containers, and are scanned before artifact upload in `e2e-paper.yml`.
 
-## GitHub Actions Workflows
+## 11. Known Limitations
 
-| Workflow | Trigger | Summary |
-| --- | --- | --- |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Push & PRs | `uv sync --frozen`, `ruff check .`, `mypy src/mesh/contracts`, `lint-imports`, contract schema check, OpenAPI/events schema check, offline `pytest -q`. |
-| [`.github/workflows/nightly-eval.yml`](.github/workflows/nightly-eval.yml) | Nightly (`0 3 * * *`) & manual | Runs the 3-case fixture self-test (`mesh eval --self-test --limit 3`). |
-| [`.github/workflows/security-docker.yml`](.github/workflows/security-docker.yml) | Manual (`workflow_dispatch`) | No secrets, read-only permissions, `persist-credentials: false`, 30-min timeout. Builds the 4 images, sets `MESH_REQUIRE_DOCKER=1`, runs `tests/security` (requires ≥ 67 collected) and `-m docker` (requires ≥ 14 collected). |
-| [`.github/workflows/e2e-paper.yml`](.github/workflows/e2e-paper.yml) | Manual (`workflow_dispatch`) | Two-job secret isolation (`GEMINI_API_KEY` scoped to Job 1 `extract` only; pre-upload key scan; Job 2 has zero secrets, builds the 4 images, runs `mesh run --approve --execute --runner sandbox` and `mesh report`). |
-| [`.github/workflows/benchmark-eval.yml`](.github/workflows/benchmark-eval.yml) | Manual (`workflow_dispatch`) | No secrets, read-only permissions, `persist-credentials: false`, 45-min timeout. Builds the 4 images, generates the 8 mutation cases, and runs `mesh eval --use-registry-runner --runner sandbox`. |
-
-## Safety and Privacy
-
-- **Default runner is a stub returning fake results:** Unless you explicitly configure `MESH_RUNNER=sandbox` (or `--runner sandbox`), both CLI and web approval run `FakeClaimRunner`, which executes no repository code and returns fake fixture verdicts.
-- **Where real sandbox runs happen:** Real Docker sandbox runs are executed **only on GitHub Actions or Codespaces**, not on developer laptops.
-- **Rootful Docker caveat (do not claim rootless):** All GitHub Actions Docker runs (`security-docker.yml`, `benchmark-eval.yml`, and `e2e-paper.yml`) run on GitHub-hosted `ubuntu-latest` with **rootful Docker** (`/var/run/docker.sock`), **not** rootless Docker.
-- **What the tests prove:** Offline tests verify contract schemas, argv allowlists, PDF magic-byte/size/page/timeout guards, append-only overlay logs, secret redaction, and the `import-linter` rule forbidding `mesh.runner` and `mesh.judge` from importing `mesh.llm`. Container containment tests (`tests/security` and `-m docker`) run on rootful GitHub-hosted Ubuntu runners inside disposable VMs; containers run as unprivileged `USER 10001:10001` with `cap_drop=["ALL"]`, `no-new-privileges:true`, read-only rootfs in Phase B, `network_mode=none` in Phase B, and named volumes only.
-- **PDF upload privacy:** Non-arXiv PDF uploads rely on the user's explicit `confirm_public` confirmation (`--confirm-public` in CLI, checkbox in the web UI) and send extracted paper text to a third-party language model (Google Gemini). Do not upload confidential or private manuscripts.
-- **Secrets:** API keys (`GEMINI_API_KEY`, `GITHUB_TOKEN`) come only from environment variables. In `e2e-paper.yml`, `GEMINI_API_KEY` is never exposed to Job 2 and a pre-upload byte scan checks handoff artifacts for key leakage.
-
-## Known Limitations
-
-- **`torch` is not installable and SGC pins `networkx==1.11`:** CPU-only `torch` wheels require `download.pytorch.org`, which is not in the sandbox allowlist. In addition, `Tiiiger/SGC` pins `networkx==1.11`, which fails on newer Python versions.
-- **Overlay dependency pins are not applied:** Under frozen contracts v0.1, `dependency_pins` and `env` overrides in author overlays are recorded in `status_log.jsonl` only; only validated `extra_flags` are appended to `Claim.entry.argv`.
-- **PDF table reading has limited testing:** PDF table extraction has been tried on only a few files and may miss or misread complex layouts; scanned PDFs without a text layer are rejected.
-- **PDF source preview failed on a real run:** `GET /api/jobs/{job_id}/source/pdf` serves only stored uploads under `runs/<job_id>/input/` and returns `404` for jobs without a stored PDF (such as arXiv URL jobs).
-- **Run tab showed no CPU or memory samples on real runs:** Real sandbox runs did not display CPU/memory samples in the Run tab when `resource_sample` events were absent.
-- **No Gemini model price configured:** `src/mesh/orchestrator/real_stages.py` does not pass a `price_table` or `max_cost` to `LLMSettings`, so the cost cap does not trigger (the token cap, `max_llm_tokens` defaulting to `100,000`, does trigger). Disk-cache hits in `mesh.llm.gemini` also record `0` tokens.
-- **CLI rejects `--repo-url` with an arXiv URL:** `src/mesh/cli.py` rejects `--repo-url` unless `--pdf` is passed (`--repo-url` works with `--pdf`). In addition, when `--pdf` is passed with `--arxiv-id` (or an arXiv-stamped PDF), `extract_job()` routes through `extract(arxiv_url)` and ignores the uploaded PDF and any `--repo-url`.
-- **Shell `MESH_*` variables can affect tests:** Some tests historically failed if `MESH_*` variables were set in the shell. Root `tests/conftest.py` (PR #46) now clears ambient `MESH_*`, `GEMINI_*`, and `GITHUB_TOKEN` variables for every test; note that this also clears `MESH_REQUIRE_DOCKER=1` set by `.github/workflows/security-docker.yml` unless exempted in a follow-up.
-- **Single-thread PDF timeout in orchestrator intake:** A Python worker thread cannot forcibly terminate a CPU-bound hang inside a C PDF parser (`settings.py` defaults to `5.0 s`; Stage 1's isolated subprocess worker guard `PdfGuardSettings` defaults to `15.0 s`).
-- **Draft-only issue formatter:** `mesh` generates draft issue text only and never posts to GitHub.
+- **`torch` is not installable under the egress allowlist:** CPU-only `torch` wheels require `download.pytorch.org`, which is not in `docker/egress-proxy/allowlist.txt`.
+- **SGC pins `networkx==1.11`:** `Tiiiger/SGC` pins `networkx==1.11`, which fails on newer Python versions.
+- **Overlay dependency pins are recorded but not applied:** Under frozen contracts v0.1, `dependency_pins` and `env` overrides in author overlays are recorded in `status_log.jsonl` only; only validated `extra_flags` are appended to `Claim.entry.argv`.
+- **PDF table reading tested on few papers; image tables are not read:** Table extraction has been exercised on only a small number of PDFs; complex layouts may fail, and scanned PDFs or image-only tables without a selectable text layer cannot be read.
+- **Papers with no table text yield no table values:** Papers without parseable text tables finish with `0 tables with 0 numeric values found` and only unchecked text statements (if extracted).
+- **Statement extraction is experimental and checks nothing:** Verbatim quotes are context only, never create claims or verdicts, and have no measured recall/precision.
+- **No Gemini model price configured:** `real_stages.py` does not pass `price_table` or `max_cost` to `LLMSettings`, so the cost cap cannot trigger (the token cap, `max_llm_tokens`, defaulting to `100,000`, does trigger).
+- **CLI rejects `--repo-url` with an arXiv URL:** `src/mesh/cli.py` accepts `--repo-url` only with `--pdf`. Passing `--pdf` together with `--arxiv-id` (or an arXiv-stamped PDF) routes through `extract(arxiv_url)` and ignores the uploaded PDF and `--repo-url`.
+- **Tests reading `MESH_*` variables:** Root `tests/conftest.py` clears ambient `MESH_*`, `GEMINI_*`, and `GITHUB_TOKEN` variables for every test so shell settings cannot break offline tests; note that this also clears `MESH_REQUIRE_DOCKER=1` set by `.github/workflows/security-docker.yml`.
+- **PDF source preview for arXiv URL jobs:** `GET /api/jobs/{job_id}/source/pdf` serves only stored uploads under `runs/<job_id>/input/` and returns `404` for arXiv URL jobs.
 - **Fixed handoff path in `e2e-paper.yml`:** Workflow jobs share `--runs-dir /tmp/mesh-e2e-runs`, so downloaded DB rows still reference `/tmp/mesh-e2e-runs/<job_id>`.
+- **Draft-only issue formatter:** `mesh` generates draft issue text only and never posts to GitHub.
 
-## Credits
+## 12. Credits
 
 Ownership matches [`CODEOWNERS`](CODEOWNERS) and [`AGENTS.md`](AGENTS.md):
 
@@ -234,13 +231,19 @@ Ownership matches [`CODEOWNERS`](CODEOWNERS) and [`AGENTS.md`](AGENTS.md):
 
 *Disclosure: This project was built with AI coding agents under human architectural design, code review, and verification.*
 
+## GitHub Actions Workflows
+
+| Workflow | Trigger | Summary |
+| --- | --- | --- |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Push & PRs | `uv sync --frozen`, `ruff check .`, `mypy src/mesh/contracts`, `lint-imports`, contract schema check, OpenAPI/events schema check, offline `pytest -q`. |
+| [`.github/workflows/nightly-eval.yml`](.github/workflows/nightly-eval.yml) | Nightly (`0 3 * * *`) & manual | Runs the 3-case fixture self-test (`mesh eval --self-test --limit 3`). |
+| [`.github/workflows/security-docker.yml`](.github/workflows/security-docker.yml) | Manual (`workflow_dispatch`) | No secrets, read-only permissions, `persist-credentials: false`, 30-min timeout. Builds the 4 images, runs `tests/security` (≥ 67 collected) and `-m docker` (≥ 14 collected). |
+| [`.github/workflows/e2e-paper.yml`](.github/workflows/e2e-paper.yml) | Manual (`workflow_dispatch`) | Two-job secret isolation (`GEMINI_API_KEY` scoped to Job 1 `extract` only; pre-upload key scan; Job 2 has zero secrets, builds the 4 images, runs `mesh run --approve --execute --runner sandbox` and `mesh report`). |
+| [`.github/workflows/benchmark-eval.yml`](.github/workflows/benchmark-eval.yml) | Manual (`workflow_dispatch`) | No secrets, read-only permissions, `persist-credentials: false`, 45-min timeout. Builds the 4 images, generates the 8 mutation cases, and runs `mesh eval --use-registry-runner --runner sandbox`. |
+
 ## Further Reading
 
-- [Runbook (`docs/runbook.md`)](docs/runbook.md) — configuration, migrations (schema v5), run events, and workflow operations
-- [Orchestrator (`docs/orchestrator.md`)](docs/orchestrator.md) — state machine, CLI, FastAPI `/api` routes, and artifacts
-- [Contracts (`docs/contracts.md`)](docs/contracts.md) — frozen v0.1 contract details and regex output rules
-- [Evaluation (`docs/eval.md`)](docs/eval.md) — benchmark metrics and unconfigured cost reporting
-- [Decisions (`docs/decisions.md`)](docs/decisions.md) — recorded design decisions and proposals
-- [Author Overlays (`docs/rebuttal.md`)](docs/rebuttal.md) · [Reporter (`docs/reporter.md`)](docs/reporter.md)
+- [Runbook (`docs/runbook.md`)](docs/runbook.md) · [Orchestrator (`docs/orchestrator.md`)](docs/orchestrator.md) · [Contracts (`docs/contracts.md`)](docs/contracts.md)
+- [Evaluation (`docs/eval.md`)](docs/eval.md) · [Reporter (`docs/reporter.md`)](docs/reporter.md) · [Author Overlays (`docs/rebuttal.md`)](docs/rebuttal.md) · [Decisions (`docs/decisions.md`)](docs/decisions.md)
 - [Stage 1 guide (`docs/stage1.md`)](docs/stage1.md) · [Stage 2 guide (`docs/stage2.md`)](docs/stage2.md) · [Stage 2 contribution record](docs/contributions/arnab-patra.md) · [Stage 2 verification ledger](docs/verification/stage2-member-b.md)
 - [Authors (`AUTHORS.md`)](AUTHORS.md) · [Contributors (`CONTRIBUTORS.md`)](CONTRIBUTORS.md) · [Project conventions (`AGENTS.md`)](AGENTS.md)

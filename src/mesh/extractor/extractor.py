@@ -23,16 +23,17 @@ from mesh.contracts.models import (
     SkippedItem,
     Tolerance,
 )
+from mesh.extractor.claim_statements import (
+    ClaimStatementsResult,
+    extract_claim_statements_with_llm,
+    read_pdf_pages_text,
+)
 from mesh.extractor.schema import (
     LLM_PROPOSAL_SCHEMA,
     ContextLimits,
     build_claim_extraction_prompt,
 )
-from mesh.extractor.text_statements import (
-    TextStatement,
-    scan_pdf_text_statements,
-    scan_text_for_text_statements,
-)
+from mesh.extractor.text_statements import TextStatement
 from mesh.extractor.validators import (
     DroppedClaimRecord,
     adjust_confidence_for_mentions,
@@ -460,6 +461,7 @@ class ArxivClaimExtractor:
         self.last_dropped: list[DroppedClaimRecord] = []
         self.last_trace_notes: list[str] = []
         self.last_text_statements: list[TextStatement] = []
+        self.last_text_statements_result: ClaimStatementsResult | None = None
 
     def _trace_from_usage(self) -> ExtractionTrace:
         summary = self._llm_client.usage_summary()
@@ -826,10 +828,30 @@ class ArxivClaimExtractor:
             extraction_trace=self._trace_from_usage(),
         )
 
+    def _run_claim_statements(
+        self,
+        pages: Sequence[str],
+        *,
+        pdf_path: Path | None,
+        fallback_title: str,
+        source_hash: str | None,
+    ) -> ClaimStatementsResult:
+        result = extract_claim_statements_with_llm(
+            pages,
+            llm_client=self._llm_client,
+            pdf_path=pdf_path,
+            fallback_title=fallback_title,
+            source_hash=source_hash,
+        )
+        self.last_text_statements_result = result
+        self.last_text_statements = list(result.statements)
+        return result
+
     def extract(self, arxiv_url: str) -> ClaimsFile:
         """Extract validated reproducibility claims from a public arXiv URL or ID (v1.0)."""
         self.last_dropped = []
         self.last_text_statements = []
+        self.last_text_statements_result = None
 
         # 1. Input guard BEFORE any fetch, recon, or LLM call.
         parsed_input = parse_arxiv_input(arxiv_url)
@@ -845,19 +867,18 @@ class ArxivClaimExtractor:
         tables = _parse_paper_tables(paper)
         if paper.source_kind == "latex":
             abstract, footnotes, body = _extract_tex_sections(paper)
-            self.last_text_statements = scan_text_for_text_statements(
-                f"{abstract}\n{body}", page=None
-            )
+            stmt_pages = [f"{abstract}\n{body}"] if (abstract or body) else []
+            stmt_pdf_path: Path | None = None
         else:
             abstract, footnotes, body = paper.metadata.summary, [], ""
             if paper.pdf_path is not None:
-                self.last_text_statements = scan_pdf_text_statements(
-                    paper.pdf_path, fallback_full_text=abstract
-                )
+                stmt_pages = read_pdf_pages_text(paper.pdf_path, fallback_full_text=abstract)
+                stmt_pdf_path = paper.pdf_path
             else:
-                self.last_text_statements = scan_text_for_text_statements(abstract, page=None)
+                stmt_pages = [abstract] if abstract else []
+                stmt_pdf_path = None
 
-        # 4. GitHub reconnaissance (NO_REPO returns immediately with 0 LLM calls).
+        # 4. GitHub reconnaissance (NO_REPO skips table-claim LLM calls).
         recon = self._recon_client.recon_from_paper_text(
             abstract=abstract,
             footnotes=footnotes,
@@ -865,6 +886,13 @@ class ArxivClaimExtractor:
             paper_title=paper_info.title,
         )
         if recon.status == "NO_REPO" or recon.repo is None or recon.commit_sha is None:
+            stmt_res = self._run_claim_statements(
+                stmt_pages,
+                pdf_path=stmt_pdf_path,
+                fallback_title=paper_info.title,
+                source_hash=None,
+            )
+            paper_info = paper_info.model_copy(update={"title": stmt_res.title})
             return ClaimsFile(
                 schema_version=self._settings.schema_version,
                 paper=paper_info,
@@ -879,7 +907,7 @@ class ArxivClaimExtractor:
                 extraction_trace=self._trace_from_usage(),
             )
 
-        return self._run_extraction_pipeline(
+        claims_file = self._run_extraction_pipeline(
             schema_version=self._settings.schema_version,
             paper_info=paper_info,
             repo_ref=RepoRef(url=recon.repo.canonical_url, commit=recon.commit_sha),
@@ -890,6 +918,18 @@ class ArxivClaimExtractor:
                 paper.metadata.arxiv_id, tbl, idx, r, c
             ),
             source_hash=None,
+        )
+        stmt_res = self._run_claim_statements(
+            stmt_pages,
+            pdf_path=stmt_pdf_path,
+            fallback_title=paper_info.title,
+            source_hash=None,
+        )
+        return claims_file.model_copy(
+            update={
+                "paper": claims_file.paper.model_copy(update={"title": stmt_res.title}),
+                "extraction_trace": self._trace_from_usage(),
+            }
         )
 
     def extract_pdf(
@@ -903,6 +943,7 @@ class ArxivClaimExtractor:
         self.last_dropped = []
         self.last_trace_notes = []
         self.last_text_statements = []
+        self.last_text_statements_result = None
 
         # 1. Validate explicit repo_url immediately (before parsing or any LLM call).
         validated_repo_url: str | None = None
@@ -917,10 +958,7 @@ class ArxivClaimExtractor:
             settings=self._settings.pdf_guard,
             extract_tables=True,
         )
-        self.last_text_statements = scan_pdf_text_statements(
-            Path(pdf_path),
-            fallback_full_text=inspected.full_text,
-        )
+        stmt_pages = read_pdf_pages_text(Path(pdf_path), fallback_full_text=inspected.full_text)
 
         caption_pages = {
             tbl.page
@@ -961,6 +999,13 @@ class ArxivClaimExtractor:
             )
 
         if recon.status == "NO_REPO" or recon.repo is None or recon.commit_sha is None:
+            stmt_res = self._run_claim_statements(
+                stmt_pages,
+                pdf_path=Path(pdf_path),
+                fallback_title=inspected.title,
+                source_hash=inspected.sha256,
+            )
+            paper_info = paper_info.model_copy(update={"title": stmt_res.title})
             return ClaimsFile(
                 schema_version=self._settings.pdf_schema_version,
                 paper=paper_info,
@@ -985,7 +1030,7 @@ class ArxivClaimExtractor:
             summary=inspected.first_page_text,
         )
 
-        return self._run_extraction_pipeline(
+        claims_file = self._run_extraction_pipeline(
             schema_version=self._settings.pdf_schema_version,
             paper_info=paper_info,
             repo_ref=RepoRef(url=recon.repo.canonical_url, commit=recon.commit_sha),
@@ -994,4 +1039,16 @@ class ArxivClaimExtractor:
             recon=recon,
             claim_id_fn=lambda tbl, idx, r, c: build_pdf_claim_id(inspected.sha256, tbl, idx, r, c),
             source_hash=inspected.sha256,
+        )
+        stmt_res = self._run_claim_statements(
+            stmt_pages,
+            pdf_path=Path(pdf_path),
+            fallback_title=inspected.title,
+            source_hash=inspected.sha256,
+        )
+        return claims_file.model_copy(
+            update={
+                "paper": claims_file.paper.model_copy(update={"title": stmt_res.title}),
+                "extraction_trace": self._trace_from_usage(),
+            }
         )

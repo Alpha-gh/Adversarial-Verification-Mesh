@@ -307,23 +307,12 @@ def inject_history_section(
     return updated
 
 
-def load_text_statements(path: Path) -> list[dict[str, str | int | None]]:
-    """Load validated text statements from a side JSON file; return [] if absent."""
-    if not path.is_file():
-        return []
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    items = raw.get("statements") if isinstance(raw, dict) else None
-    if not isinstance(items, list):
-        return []
-
+def _normalize_text_statement_items(
+    items: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str | int | None]]:
     cleaned_items: list[dict[str, str | int | None]] = []
     for entry in items:
-        if not isinstance(entry, dict):
-            continue
-        raw_text = entry.get("text")
+        raw_text = entry.get("quote") if isinstance(entry.get("quote"), str) else entry.get("text")
         if not isinstance(raw_text, str):
             continue
         text = " ".join(_CONTROL_CHARS_RE.sub(" ", raw_text).split())[:MAX_TEXT_STATEMENT_CHARS]
@@ -331,34 +320,67 @@ def load_text_statements(path: Path) -> list[dict[str, str | int | None]]:
             continue
         raw_page = entry.get("page")
         page = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else None
-        cleaned_items.append({"text": text, "page": page})
+        raw_kind = entry.get("kind")
+        kind = (
+            " ".join(_CONTROL_CHARS_RE.sub(" ", raw_kind).split())
+            if isinstance(raw_kind, str) and raw_kind.strip()
+            else None
+        )
+        cleaned_items.append({"text": text, "page": page, "kind": kind})
         if len(cleaned_items) >= MAX_TEXT_STATEMENTS:
             break
     return cleaned_items
+
+
+def load_text_statements_payload(
+    path: Path,
+) -> tuple[list[dict[str, str | int | None]], str | None] | None:
+    """Load statements and optional fallback note; return None if side file is absent/invalid."""
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    items = raw.get("statements")
+    if not isinstance(items, list):
+        return None
+    dict_items = [entry for entry in items if isinstance(entry, dict)]
+    normalized = _normalize_text_statement_items(dict_items)
+    raw_note = raw.get("note")
+    note = (
+        " ".join(_CONTROL_CHARS_RE.sub(" ", raw_note).split())
+        if isinstance(raw_note, str) and raw_note.strip()
+        else None
+    )
+    return normalized, note
+
+
+def load_text_statements(path: Path) -> list[dict[str, str | int | None]]:
+    """Load validated text statements from a side JSON file; return [] if absent."""
+    loaded = load_text_statements_payload(path)
+    return loaded[0] if loaded is not None else []
 
 
 def inject_text_statements_section(
     rendered: dict[str, str],
     statements: Sequence[Mapping[str, Any]],
     *,
+    note: str | None = None,
+    show_when_empty: bool = False,
     templates_dir: Path = TEMPLATES_DIR,
 ) -> dict[str, str]:
-    """Append the 'Statements in the text (not checked)' section when statements exist."""
-    normalized: list[dict[str, str | int | None]] = []
-    for entry in statements:
-        raw_text = entry.get("text")
-        if not isinstance(raw_text, str):
-            continue
-        text = " ".join(_CONTROL_CHARS_RE.sub(" ", raw_text).split())[:MAX_TEXT_STATEMENT_CHARS]
-        if not text:
-            continue
-        raw_page = entry.get("page")
-        page = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else None
-        normalized.append({"text": text, "page": page})
-        if len(normalized) >= MAX_TEXT_STATEMENTS:
-            break
+    """Append the 'What the paper claims (stated in text, not checked)' section."""
+    normalized = _normalize_text_statement_items(statements)
+    clean_note = (
+        " ".join(_CONTROL_CHARS_RE.sub(" ", note).split())
+        if isinstance(note, str) and note.strip()
+        else None
+    )
 
-    if not normalized:
+    if not normalized and not show_when_empty:
         return rendered
 
     updated = dict(rendered)
@@ -376,12 +398,16 @@ def inject_text_statements_section(
     )
 
     if "report.md" in updated:
-        section_md = md_env.get_template("text_statements.md.j2").render(statements=normalized)
+        section_md = md_env.get_template("text_statements.md.j2").render(
+            statements=normalized,
+            note=clean_note,
+        )
         updated["report.md"] = updated["report.md"].rstrip() + "\n\n" + section_md.strip() + "\n"
 
     if "report.html" in updated:
         section_html = html_env.get_template("text_statements.html.j2").render(
-            statements=normalized
+            statements=normalized,
+            note=clean_note,
         )
         doc = updated["report.html"]
         closing = "</body>"
@@ -400,8 +426,15 @@ def inject_text_statements_from_file(
     *,
     templates_dir: Path = TEMPLATES_DIR,
 ) -> dict[str, str]:
-    """Read ``text_statements.json`` and inject the section if non-empty; otherwise unchanged."""
-    statements = load_text_statements(path)
-    if not statements:
+    """Read ``text_statements.json`` and inject the section if present; else unchanged."""
+    loaded = load_text_statements_payload(path)
+    if loaded is None:
         return rendered
-    return inject_text_statements_section(rendered, statements, templates_dir=templates_dir)
+    statements, note = loaded
+    return inject_text_statements_section(
+        rendered,
+        statements,
+        note=note,
+        show_when_empty=True,
+        templates_dir=templates_dir,
+    )

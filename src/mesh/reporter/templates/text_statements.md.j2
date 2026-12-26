@@ -1,7 +1,18 @@
-## Statements in the text (not checked)
+## What the paper claims (stated in text, not checked)
 
-Mesh checks table values against code and does not evaluate sentences.
+{% if note %}
+_{{ note | e }}_
 
+{% endif %}
+{% if statements %}
 {% for item in statements %}
-- {{ item.text | e }}{{ " (page " ~ item.page ~ ")" if item.page is not none else "" }}
+{% set meta_parts = [] %}
+{% if item.page is not none %}{% set _ = meta_parts.append("page " ~ item.page) %}{% endif %}
+{% if item.kind %}{% set _ = meta_parts.append(item.kind) %}{% endif %}
+{{ loop.index }}. "{{ item.text | e }}"{{ " (" ~ meta_parts | join(", ") ~ ")" if meta_parts else "" }}
 {% endfor %}
+{% else %}
+No statements were extracted.
+{% endif %}
+
+Mesh checks table values against code and does not evaluate these sentences.

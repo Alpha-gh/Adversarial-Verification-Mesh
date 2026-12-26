@@ -263,6 +263,16 @@ def test_extractor_end_to_end_keeps_documented_flags_from_long_readme() -> None:
             self.seen_prompt = ""
 
         def generate_json(self, request: LLMRequest) -> LLMResponse:
+            if request.prompt_name == "claim_statements":
+                return LLMResponse(
+                    model="fake-offline",
+                    prompt_hash="f" * 64,
+                    data={"title": "Benchmark Paper", "statements": []},
+                    raw_text='{"title": "Benchmark Paper", "statements": []}',
+                    usage=LLMUsage(10, 5, 15, 0.0),
+                    prompt_name=request.prompt_name,
+                    prompt_version=request.prompt_version,
+                )
             self.seen_prompt = request.user_prompt
             match = re.search(r"Table id='([^']+)'", request.user_prompt)
             table_id = match.group(1) if match else "tab:results"

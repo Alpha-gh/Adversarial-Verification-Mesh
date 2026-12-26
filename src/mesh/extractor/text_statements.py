@@ -26,13 +26,21 @@ _METRIC_WORD_RE = re.compile(
 
 @dataclass(frozen=True)
 class TextStatement:
-    """Single verbatim sentence mentioning a number/percentage and a metric word."""
+    """Single verbatim sentence/quote extracted from paper text (side file only)."""
 
     text: str
     page: int | None
+    kind: str | None = None
 
     def to_dict(self) -> dict[str, str | int | None]:
-        return {"text": self.text, "page": self.page}
+        out: dict[str, str | int | None] = {
+            "quote": self.text,
+            "text": self.text,
+            "page": self.page,
+        }
+        if self.kind is not None:
+            out["kind"] = self.kind
+        return out
 
 
 def _clean_text(raw: str) -> str:
@@ -162,7 +170,7 @@ def load_text_statements(path: Path) -> list[TextStatement]:
     for entry in items:
         if not isinstance(entry, dict):
             continue
-        raw_text = entry.get("text")
+        raw_text = entry.get("quote") if isinstance(entry.get("quote"), str) else entry.get("text")
         if not isinstance(raw_text, str):
             continue
         cleaned = _clean_text(raw_text)[:MAX_TEXT_STATEMENT_CHARS]
@@ -170,7 +178,9 @@ def load_text_statements(path: Path) -> list[TextStatement]:
             continue
         raw_page = entry.get("page")
         page = raw_page if isinstance(raw_page, int) and not isinstance(raw_page, bool) else None
-        statements.append(TextStatement(text=cleaned, page=page))
+        raw_kind = entry.get("kind")
+        kind = raw_kind if isinstance(raw_kind, str) and raw_kind.strip() else None
+        statements.append(TextStatement(text=cleaned, page=page, kind=kind))
         if len(statements) >= MAX_TEXT_STATEMENTS:
             break
     return statements

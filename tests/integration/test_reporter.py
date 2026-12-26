@@ -400,8 +400,8 @@ def test_text_statements_side_file_absent_leaves_report_unchanged(tmp_path: Path
     missing = tmp_path / TEXT_STATEMENTS_FILENAME
     after = inject_text_statements_from_file(base, missing)
     assert after == base
-    assert "Statements in the text (not checked)" not in after["report.md"]
-    assert "Statements in the text (not checked)" not in after["report.html"]
+    assert "What the paper claims (stated in text, not checked)" not in after["report.md"]
+    assert "What the paper claims (stated in text, not checked)" not in after["report.html"]
 
 
 def test_text_statements_section_renders_and_escapes_script(tmp_path: Path) -> None:
@@ -415,16 +415,19 @@ def test_text_statements_section_renders_and_escapes_script(tmp_path: Path) -> N
     side_file.write_text(
         json.dumps(
             {
+                "note": "statements found by pattern scan (language model unavailable)",
                 "statements": [
                     {
-                        "text": "Our method improves accuracy to 88.2% <script>alert(1)</script>.",
+                        "quote": "Our method improves accuracy to 88.2% <script>alert(1)</script>.",
                         "page": 3,
+                        "kind": "result",
                     },
                     {
-                        "text": "Speedup of 2.5x\x00\x07 " + ("x" * 400),
+                        "quote": "Speedup of 2.5x\x00\x07 " + ("x" * 400),
                         "page": None,
+                        "kind": "comparison",
                     },
-                ]
+                ],
             }
         ),
         encoding="utf-8",
@@ -433,15 +436,73 @@ def test_text_statements_section_renders_and_escapes_script(tmp_path: Path) -> N
     out = inject_text_statements_from_file(base, side_file)
     for fmt in ("report.md", "report.html"):
         text = out[fmt]
-        assert "Statements in the text (not checked)" in text
-        assert "Mesh checks table values against code and does not evaluate sentences." in text
+        assert "What the paper claims (stated in text, not checked)" in text
+        assert "statements found by pattern scan (language model unavailable)" in text
+        assert (
+            "Mesh checks table values against code and does not evaluate these sentences." in text
+        )
         assert "<script>alert(1)</script>" not in text
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text
-        assert "(page 3)" in text
+        assert "(page 3, result)" in text
+        assert "(comparison)" in text
         assert "\x00" not in text
         assert "\x07" not in text
         assert find_banned_words(text) == []
 
     # Defensive 300-char cap applied even when the side file holds longer text.
     speedup_line = next(line for line in out["report.md"].splitlines() if "Speedup of 2.5x" in line)
-    assert len(speedup_line.removeprefix("- ")) <= 300
+    assert len(speedup_line) <= 340
+
+    # Empty statements list in an existing side file renders explicit empty message.
+    empty_side = tmp_path / "empty_text_statements.json"
+    empty_side.write_text(json.dumps({"statements": []}), encoding="utf-8")
+    empty_out = inject_text_statements_from_file(base, empty_side)
+    for fmt in ("report.md", "report.html"):
+        assert "What the paper claims (stated in text, not checked)" in empty_out[fmt]
+        assert "No statements were extracted." in empty_out[fmt]
+        assert (
+            "Mesh checks table values against code and does not evaluate these sentences."
+            in empty_out[fmt]
+        )
+
+
+def test_zero_values_no_repo_next_step_wording() -> None:
+    from mesh.contracts import ReasonCode, SkippedItem
+
+    claims_file, verdicts_file = _load_fixtures()
+    no_table_claims = claims_file.model_copy(
+        update={
+            "repo": None,
+            "claims": [],
+            "skipped": [
+                SkippedItem(
+                    hint="No public GitHub repository link found in PDF text.",
+                    reason_code=ReasonCode.NO_REPO,
+                ),
+                SkippedItem(
+                    hint="No parseable tables found in paper.",
+                    reason_code=ReasonCode.NO_REPO,
+                ),
+            ],
+        }
+    )
+    base_unv = next(
+        v for v in verdicts_file.verdicts if v.verdict == VerdictKind.UNVERIFIABLE_NO_ARTIFACTS
+    )
+    no_table_verdicts = verdicts_file.model_copy(
+        update={
+            "verdicts": [
+                base_unv.model_copy(
+                    update={
+                        "claim_id": f"pdf:1234567890ab#skipped.{i}",
+                        "reason_code": ReasonCode.NO_REPO,
+                    }
+                )
+                for i in range(2)
+            ]
+        }
+    )
+    out = MeshReporter().render(no_table_claims, no_table_verdicts)
+    for fmt in ("report.md", "report.html"):
+        assert "to check these values" not in out[fmt]
+        assert "if you want to inspect the repository." in out[fmt]

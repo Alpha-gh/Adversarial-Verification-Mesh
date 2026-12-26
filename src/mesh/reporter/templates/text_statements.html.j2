@@ -1,9 +1,19 @@
 <section class="card text-statements">
-  <h2>Statements in the text (not checked)</h2>
-  <p>Mesh checks table values against code and does not evaluate sentences.</p>
-  <ul>
+  <h2>What the paper claims (stated in text, not checked)</h2>
+  {% if note %}
+  <p><em>{{ note }}</em></p>
+  {% endif %}
+  {% if statements %}
+  <ol>
     {% for item in statements %}
-    <li>{{ item.text }}{% if item.page is not none %} (page {{ item.page }}){% endif %}</li>
+    {% set meta_parts = [] %}
+    {% if item.page is not none %}{% set _ = meta_parts.append("page " ~ item.page) %}{% endif %}
+    {% if item.kind %}{% set _ = meta_parts.append(item.kind) %}{% endif %}
+    <li>"{{ item.text }}"{% if meta_parts %} ({{ meta_parts | join(", ") }}){% endif %}</li>
     {% endfor %}
-  </ul>
+  </ol>
+  {% else %}
+  <p>No statements were extracted.</p>
+  {% endif %}
+  <p>Mesh checks table values against code and does not evaluate these sentences.</p>
 </section>

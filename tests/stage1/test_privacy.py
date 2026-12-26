@@ -30,6 +30,7 @@ from mesh.llm import (
     LLMRequest,
     LLMResponse,
     LLMSettings,
+    LLMUsage,
     UsageSummary,
 )
 from mesh.llm import HttpResponse as LLMHttpResponse
@@ -121,17 +122,54 @@ def test_private_github_repo_returns_no_repo_and_never_calls_llm() -> None:
     recon_client = GitHubReconClient(
         http_get=lambda _url, _headers: IngestHttpResponse(200, private_bytes)
     )
-    llm = _CountingLLM()
+    table_claim_calls = 0
+    statement_calls = 0
+
+    class _StatementsOnlyLLM:
+        @property
+        def model(self) -> str:
+            return "gemini-privacy-test"
+
+        def generate_json(self, request: LLMRequest) -> LLMResponse:
+            nonlocal table_claim_calls, statement_calls
+            if request.prompt_name != "claim_statements":
+                table_claim_calls += 1
+                raise AssertionError("Table-claim LLM must NOT be called for private repos!")
+            statement_calls += 1
+            return LLMResponse(
+                model=self.model,
+                prompt_hash="0" * 64,
+                data={"title": "Privacy Fixture Paper", "statements": []},
+                raw_text='{"title": "Privacy Fixture Paper", "statements": []}',
+                usage=LLMUsage(10, 5, 15, 0.0),
+                prompt_name=request.prompt_name,
+                prompt_version=request.prompt_version,
+            )
+
+        def usage_summary(self) -> UsageSummary:
+            return UsageSummary(
+                model=self.model,
+                prompt_hash="0" * 64 if statement_calls else "",
+                tokens=15 * statement_calls,
+                cost=0.0,
+                prompt_tokens=10 * statement_calls,
+                completion_tokens=5 * statement_calls,
+                live_calls=statement_calls,
+                cached_calls=0,
+                replayed_calls=0,
+            )
+
     extractor = ArxivClaimExtractor(
         fetcher=_SimpleFetcher(),
         recon_client=recon_client,
-        llm_client=llm,
+        llm_client=_StatementsOnlyLLM(),
     )
     result = extractor.extract("2401.01234v2")
     assert result.repo is None
     assert result.claims == []
     assert result.skipped[0].reason_code == ReasonCode.NO_REPO
-    assert llm.calls == 0
+    assert table_claim_calls == 0
+    assert statement_calls == 1
 
 
 def test_non_github_repo_links_rejected_and_ignored() -> None:
